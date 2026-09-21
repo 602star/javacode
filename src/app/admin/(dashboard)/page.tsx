@@ -1,0 +1,292 @@
+import Link from "next/link";
+import { getDb } from "@/lib/db";
+import ChangePassword from "@/components/admin/ChangePassword";
+
+function lastNDays(n: number): string[] {
+  const out: string[] = [];
+  const now = new Date();
+  for (let i = n - 1; i >= 0; i--) {
+    const d = new Date(now.getTime() - i * 86400000);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    out.push(`${y}-${m}-${day}`);
+  }
+  return out;
+}
+
+// 从 "¥99" / "99元" 这类文本里取出金额
+function parsePrice(v: string | null): number {
+  if (!v) return 0;
+  const m = String(v).match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : 0;
+}
+
+export default function Dashboard() {
+  const db = getDb();
+  const count = (sql: string) => (db.prepare(sql).get() as { c: number }).c;
+
+  const stats = {
+    projects: count("SELECT COUNT(*) AS c FROM projects"),
+    published: count(
+      "SELECT COUNT(*) AS c FROM projects WHERE status = 'published'"
+    ),
+    codes: count("SELECT COUNT(*) AS c FROM redeem_codes"),
+    usedCodes: count(
+      "SELECT COUNT(*) AS c FROM redeem_codes WHERE status = 'used'"
+    ),
+    unusedCodes: count(
+      "SELECT COUNT(*) AS c FROM redeem_codes WHERE status = 'unused'"
+    ),
+    totalViews: count("SELECT COALESCE(SUM(views), 0) AS c FROM projects"),
+    redeemSuccess: count(
+      "SELECT COUNT(*) AS c FROM redeem_logs WHERE result = 'success'"
+    ),
+    redeemFail: count(
+      "SELECT COUNT(*) AS c FROM redeem_logs WHERE result = 'fail'"
+    ),
+    pageViews: count("SELECT COUNT(*) AS c FROM page_views"),
+    todayViews: count(
+      "SELECT COUNT(*) AS c FROM page_views WHERE date(created_at) = date('now','localtime')"
+    ),
+    emails: count("SELECT COUNT(*) AS c FROM email_outbox"),
+    emailsPending: count(
+      "SELECT COUNT(*) AS c FROM email_outbox WHERE status IN ('skipped','failed','pending')"
+    ),
+    users: count("SELECT COUNT(*) AS c FROM users"),
+    activeGrants: count(
+      `SELECT COUNT(*) AS c FROM access_grants g
+        WHERE g.revoked = 0
+          AND (g.expires_at IS NULL OR g.expires_at > datetime('now','localtime'))
+          AND (g.max_downloads = 0 OR g.download_count < g.max_downloads)`
+    ),
+    revokedGrants: count(
+      "SELECT COUNT(*) AS c FROM access_grants WHERE revoked = 1"
+    ),
+    downloads: count("SELECT COUNT(*) AS c FROM download_logs WHERE result = 'success'"),
+    deniedDownloads: count(
+      "SELECT COUNT(*) AS c FROM download_logs WHERE result = 'denied'"
+    ),
+    noDelivery: count(
+      `SELECT COUNT(*) AS c FROM projects
+        WHERE status = 'published'
+          AND (delivery_url IS NULL OR delivery_url = '')
+          AND (delivery_note IS NULL OR delivery_note = '')
+          AND (delivery_file IS NULL OR delivery_file = '')`
+    ),
+  };
+
+  // 收入估算：已核销兑换码 × 项目价格（无订单模块，仅供粗略参考）
+  const priceRows = db
+    .prepare(
+      `SELECT p.price AS price, COUNT(*) AS c
+         FROM redeem_codes rc
+         JOIN projects p ON p.id = rc.project_id
+        WHERE rc.status = 'used'
+        GROUP BY p.price`
+    )
+    .all() as Array<{ price: string | null; c: number }>;
+  const revenue = priceRows.reduce(
+    (sum, r) => sum + parsePrice(r.price) * r.c,
+    0
+  );
+
+  const cards = [
+    {
+      label: "项目总数",
+      value: stats.projects,
+      sub: `${stats.published} 已发布`,
+      href: "/admin/projects",
+    },
+    {
+      label: "兑换码",
+      value: stats.codes,
+      sub: `${stats.unusedCodes} 未用 / ${stats.usedCodes} 已用`,
+      href: "/admin/redeem-codes",
+    },
+    {
+      label: "今日访问",
+      value: stats.todayViews,
+      sub: `累计 ${stats.pageViews} 次`,
+      href: "/admin",
+    },
+    {
+      label: "兑换成功",
+      value: stats.redeemSuccess,
+      sub: `${stats.redeemFail} 次失败`,
+      href: "/admin/records",
+    },
+    {
+      label: "注册用户",
+      value: stats.users,
+      sub: `${stats.activeGrants} 个有效凭证`,
+      href: "/admin/users",
+    },
+    {
+      label: "交付下载",
+      value: stats.downloads,
+      sub:
+        stats.deniedDownloads > 0
+          ? `${stats.deniedDownloads} 次被拒`
+          : "无被拒记录",
+      href: "/admin/downloads",
+    },
+    {
+      label: "交付邮件",
+      value: stats.emails,
+      sub: stats.emailsPending > 0 ? `${stats.emailsPending} 封待处理` : "全部已处理",
+      href: "/admin/emails",
+    },
+  ];
+
+  // 近 14 天访问趋势
+  const days = lastNDays(14);
+  const dayRows = db
+    .prepare(
+      `SELECT date(created_at) AS day, COUNT(*) AS c
+       FROM page_views
+       WHERE date(created_at) >= ?
+       GROUP BY date(created_at)`
+    )
+    .all(days[0]) as Array<{ day: string; c: number }>;
+  const dayMap = new Map(dayRows.map((r) => [r.day, r.c]));
+  const trend = days.map((d) => ({ day: d, c: dayMap.get(d) ?? 0 }));
+  const maxTrend = Math.max(1, ...trend.map((t) => t.c));
+
+  // 热门页面 Top 8
+  const topPages = db
+    .prepare(
+      `SELECT path, COUNT(*) AS c
+       FROM page_views
+       GROUP BY path
+       ORDER BY c DESC
+       LIMIT 8`
+    )
+    .all() as Array<{ path: string; c: number }>;
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-semibold text-ink">仪表盘</h1>
+      <p className="mt-1 text-sm text-muted">数据总览与快捷入口</p>
+
+      <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {cards.map((c) => (
+          <Link
+            key={c.label}
+            href={c.href}
+            className="rounded-2xl border border-line bg-surface p-5 transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-sm"
+          >
+            <div className="text-sm text-muted">{c.label}</div>
+            <div className="mt-2 font-display text-3xl font-semibold text-ink">
+              {c.value}
+            </div>
+            <div className="mt-1 text-xs text-muted">{c.sub}</div>
+          </Link>
+        ))}
+      </div>
+
+      {/* 收入估算 */}
+      <div className="mt-6 rounded-2xl border border-line bg-surface p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <div className="text-sm text-muted">收入估算</div>
+            <div className="mt-1 font-display text-3xl font-semibold text-ink">
+              ¥ {revenue.toLocaleString()}
+            </div>
+          </div>
+          <p className="max-w-md text-xs text-muted">
+            按「已核销兑换码数量 × 项目标价」估算。未接入订单模块，
+            实际收入请以第三方平台账单为准。
+          </p>
+        </div>
+      </div>
+
+      {stats.noDelivery > 0 && (
+        <div className="mt-6 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          ⚠️ 有 <strong>{stats.noDelivery}</strong> 个已发布项目尚未配置交付内容，用户兑换后看不到下载信息。
+          <Link href="/admin/projects" className="ml-1 underline">
+            前往配置
+          </Link>
+        </div>
+      )}
+
+      {stats.revokedGrants > 0 && (
+        <div className="mt-4 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink-soft">
+          当前有 <strong>{stats.revokedGrants}</strong> 个已撤销的交付凭证。
+          <Link href="/admin/grants?status=revoked" className="ml-1 text-primary underline">
+            查看凭证
+          </Link>
+        </div>
+      )}
+
+      {/* 访问统计 */}
+      <div className="mt-8 rounded-2xl border border-line bg-surface p-6">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-lg font-semibold text-ink">访问统计</h2>
+          <span className="text-xs text-muted">近 14 天前台浏览</span>
+        </div>
+
+        {/* 柱状图 */}
+        <div className="mt-5 flex h-32 items-end gap-1">
+          {trend.map((t) => (
+            <div key={t.day} className="group flex flex-1 flex-col items-center gap-1">
+              <span className="text-[10px] text-muted opacity-0 transition-opacity group-hover:opacity-100">
+                {t.c}
+              </span>
+              <div
+                className="w-full rounded-t bg-primary/70 transition-colors group-hover:bg-primary"
+                style={{ height: `${Math.max(2, (t.c / maxTrend) * 100)}%` }}
+                title={`${t.day}: ${t.c} 次`}
+              />
+              <span className="text-[10px] text-muted">{t.day.slice(5)}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* 热门页面 */}
+        {topPages.length > 0 && (
+          <div className="mt-5 border-t border-line pt-4">
+            <h3 className="text-sm font-medium text-ink-soft">热门页面</h3>
+            <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {topPages.map((p) => (
+                <div
+                  key={p.path}
+                  className="flex items-center justify-between rounded-lg bg-bg px-3 py-2 text-sm"
+                >
+                  <span className="truncate font-mono text-xs text-ink-soft">
+                    {p.path === "/" ? "首页 /" : p.path}
+                  </span>
+                  <span className="ml-3 shrink-0 text-xs text-muted">
+                    {p.c} 次
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-8 rounded-2xl border border-line bg-surface p-6">
+        <h2 className="font-display text-lg font-semibold text-ink">快捷操作</h2>
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Link href="/admin/projects" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
+            ➕ 新增项目
+          </Link>
+          <Link href="/admin/redeem-codes" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
+            🎟️ 生成兑换码
+          </Link>
+          <Link href="/admin/grants" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
+            🔑 交付凭证
+          </Link>
+          <Link href="/admin/settings" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
+            ⚙️ 站点设置
+          </Link>
+        </div>
+      </div>
+
+      <div className="mt-8 max-w-md">
+        <ChangePassword />
+      </div>
+    </div>
+  );
+}
