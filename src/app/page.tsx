@@ -1,69 +1,78 @@
-import Image from "next/image";
+import { Suspense } from "react";
+import Hero from "@/components/Hero";
+import ProjectList from "@/components/ProjectList";
+import { getProjects } from "@/lib/projects";
+import { getSettings } from "@/lib/settings";
+import { getTags } from "@/lib/tags";
+import { getCategoryLabels } from "@/lib/categories";
+
+// 项目与站点设置均由数据库驱动，必须每次请求实时渲染，
+// 否则生产构建会把首页内容固化在构建时刻（改后台不生效）。
+export const dynamic = "force-dynamic";
 
 export default function Home() {
+  const allProjects = getProjects();
+  const s = getSettings();
+  const tags = getTags();
+  const categoryLabels = getCategoryLabels();
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <>
+      <Hero settings={s} />
+
+      {/* 项目列表（含搜索/筛选，用 Suspense 包裹 useSearchParams） */}
+      <Suspense fallback={<ProjectSkeleton />}>
+        <ProjectList
+          projects={allProjects}
+          tags={tags}
+          categoryLabels={categoryLabels}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
+      </Suspense>
+
+      {/* 定制服务区 */}
+      <section id="custom" className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+        <div className="rounded-3xl bg-gradient-to-br from-primary to-primary-hover p-8 text-white sm:p-12">
+          <h2 className="font-display text-3xl font-semibold sm:text-4xl">
+            {s.custom_title}
+          </h2>
+          <p className="mt-3 max-w-lg text-white/90">{s.custom_desc}</p>
           <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+            href="/redeem"
+            className="mt-6 inline-block rounded-lg bg-white px-6 py-3 text-base font-semibold text-primary transition-transform hover:-translate-y-0.5"
           >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
+            立即咨询
           </a>
         </div>
-      </main>
+      </section>
+    </>
+  );
+}
+
+// 骨架屏（Suspense fallback）
+function ProjectSkeleton() {
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+      <div className="mb-8 h-9 w-40 animate-pulse rounded-lg bg-line" />
+      <div className="mb-8 flex flex-wrap gap-2">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div key={i} className="h-8 w-16 animate-pulse rounded-full bg-line" />
+        ))}
+      </div>
+      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div
+            key={i}
+            className="overflow-hidden rounded-2xl border border-line bg-surface"
+          >
+            <div className="aspect-[16/10] animate-pulse bg-line" />
+            <div className="space-y-3 p-4">
+              <div className="h-5 w-2/3 animate-pulse rounded bg-line" />
+              <div className="h-4 w-full animate-pulse rounded bg-line" />
+              <div className="h-4 w-1/2 animate-pulse rounded bg-line" />
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

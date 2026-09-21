@@ -1,26 +1,59 @@
 @import "tailwindcss";
 
+@theme {
+  /* 暖色系设计令牌 —— 对齐原站 codenice.cn 风格 */
+  --color-primary: #e05c2a;        /* 主橙色 */
+  --color-primary-hover: #c94f1f;  /* 橙色 hover */
+  --color-primary-soft: #fdf0e9;   /* 橙色浅底 */
+  --color-ink: #3d3730;            /* 深棕文字 */
+  --color-ink-soft: #6b625a;       /* 次级文字 */
+  --color-muted: #9a9084;          /* 弱化文字 */
+  --color-bg: #f9f6f1;             /* 米白背景 */
+  --color-surface: #ffffff;        /* 卡片表面 */
+  --color-line: #e8e2d9;           /* 描边 */
+  --color-line-strong: #d9d1c5;    /* 强描边 */
+  --color-success: #2f9e63;
+
+  --font-serif: var(--font-noto-serif), "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --font-sans: var(--font-inter), "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: var(--color-bg);
+  --foreground: var(--color-ink);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  scroll-behavior: smooth;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 衬线标题字体 */
+.font-display {
+  font-family: var(--font-serif);
+}
+
+/* 自定义滚动条（贴合暖色主题） */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-line-strong);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-muted);
+}
+
+/* 文本选中 */
+::selection {
+  background: var(--color-primary);
+  color: #fff;
 }

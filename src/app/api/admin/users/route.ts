@@ -1,0 +1,49 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
+import { requireAdmin, unauthorized } from "@/lib/auth";
+
+export async function GET(req: NextRequest) {
+  const session = await requireAdmin();
+  if (!session) return unauthorized();
+
+  const q = (req.nextUrl.searchParams.get("q") ?? "").trim();
+  const status = (req.nextUrl.searchParams.get("status") ?? "").trim();
+  const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
+  const pageSize = Math.min(
+    Math.max(Number(req.nextUrl.searchParams.get("pageSize") ?? 20) || 20, 1),
+    100
+  );
+
+  const db = getDb();
+  let where = "WHERE 1=1";
+  const args: string[] = [];
+  if (q) {
+    where += " AND (u.email LIKE ? OR u.nickname LIKE ?)";
+    args.push(`%${q}%`, `%${q}%`);
+  }
+  if (status === "active" || status === "banned") {
+    where += " AND u.status = ?";
+    args.push(status);
+  }
+
+  const total = (
+    db.prepare(`SELECT COUNT(*) AS c FROM users u ${where}`).get(...args) as {
+      c: number;
+    }
+  ).c;
+
+  const users = db
+    .prepare(
+      `SELECT u.id, u.email, u.nickname, u.status, u.created_at, u.last_login_at,
+              (SELECT COUNT(*) FROM access_grants g WHERE g.user_id = u.id) AS grant_count,
+              (SELECT COUNT(*) FROM access_grants g
+                WHERE g.user_id = u.id AND g.revoked = 0) AS active_grant_count
+         FROM users u
+         ${where}
+        ORDER BY u.id DESC
+        LIMIT ? OFFSET ?`
+    )
+    .all(...args, pageSize, (page - 1) * pageSize);
+
+  return NextResponse.json({ users, total, page, pageSize });
+}

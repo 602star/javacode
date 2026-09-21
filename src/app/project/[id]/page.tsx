@@ -1,0 +1,358 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { cookies } from "next/headers";
+import { notFound } from "next/navigation";
+import {
+  getProjectById,
+  getProjects,
+  incrementViews,
+  hasDelivery,
+} from "@/lib/projects";
+import { grantCookieName } from "@/lib/crypto";
+import {
+  checkGrantState,
+  findUserGrantForProject,
+  resolveGrant,
+  type GrantRow,
+} from "@/lib/grants";
+import { getUserSession } from "@/lib/user-auth";
+import { getCategoryLabels } from "@/lib/categories";
+import ProjectCover from "@/components/ProjectCover";
+import ProjectCard from "@/components/ProjectCard";
+import ProjectDetailSections from "@/components/ProjectDetailSections";
+import JsonLd from "@/components/JsonLd";
+
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+  const project = getProjectById(id);
+  if (!project) return { title: "项目不存在" };
+  return {
+    title: `${project.title} - 青戈技术小栈`,
+    description: project.summary,
+  };
+}
+
+// 交付区块：已解锁显示限时下载入口，未解锁提示兑换 / 登录找回
+function DeliveryBlock({
+  project,
+  unlocked,
+  grant,
+  notice,
+  loggedIn,
+}: {
+  project: NonNullable<ReturnType<typeof getProjectById>>;
+  unlocked: boolean;
+  grant: GrantRow | null;
+  notice: string | null;
+  loggedIn: boolean;
+}) {
+  const configured = hasDelivery(project);
+
+  if (!unlocked) {
+    return (
+      <div className="rounded-xl border border-dashed border-line bg-bg p-4">
+        <div className="flex items-center gap-2 text-sm font-medium text-ink">
+          <span>🔒</span> 交付内容未解锁
+        </div>
+        {notice ? (
+          <p className="mt-1 text-xs text-amber-700">{notice}</p>
+        ) : (
+          <p className="mt-1 text-xs text-ink-soft">
+            使用兑换码兑换后，即可在此查看下载地址与提取码。
+          </p>
+        )}
+        <Link
+          href="/redeem"
+          className="mt-3 block rounded-lg bg-primary px-4 py-2 text-center text-sm font-semibold text-white transition-colors hover:bg-primary-hover"
+        >
+          去兑换
+        </Link>
+        {!loggedIn && (
+          <p className="mt-2 text-center text-xs text-muted">
+            已兑换过？<Link href="/login" className="text-primary hover:underline">登录</Link>
+            后可在「我的兑换」跨设备找回
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (!configured) {
+    return (
+      <div className="rounded-xl border border-dashed border-line bg-bg p-4 text-sm text-ink-soft">
+        <div className="flex items-center gap-2 font-medium text-ink">
+          <span>📦</span> 交付内容待补充
+        </div>
+        <p className="mt-1 text-xs">
+          管理员尚未为该项目配置下载内容，请联系管理员获取。
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-success/30 bg-success/5 p-4">
+      <div className="flex items-center gap-2 text-sm font-semibold text-success">
+        <span>✅</span> 交付内容已解锁
+      </div>
+
+      {grant && (
+        <a
+          href={`/api/download/${grant.token}`}
+          className="mt-3 block rounded-lg bg-success px-4 py-2.5 text-center text-sm font-semibold text-white transition-colors hover:opacity-90"
+        >
+          ⬇ 下载交付内容{project.deliveryFile ? "" : " / 打开网盘地址"}
+        </a>
+      )}
+
+      {grant && (grant.expires_at || grant.max_downloads > 0) && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-soft">
+          {grant.expires_at && <span>链接有效期至 {grant.expires_at}</span>}
+          {grant.max_downloads > 0 && (
+            <span>
+              下载次数 {grant.download_count}/{grant.max_downloads}
+            </span>
+          )}
+        </div>
+      )}
+
+      {project.deliveryCode && (
+        <div className="mt-3 flex items-center justify-between rounded-lg bg-surface px-3 py-2 text-sm">
+          <span className="text-muted">提取码</span>
+          <span className="font-mono font-semibold text-ink">
+            {project.deliveryCode}
+          </span>
+        </div>
+      )}
+
+      {project.deliveryNote && (
+        <p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-ink-soft">
+          {project.deliveryNote}
+        </p>
+      )}
+
+      <p className="mt-3 text-xs text-muted">
+        请勿转发下载链接。链接带有访问凭证，可被管理员撤销。
+      </p>
+    </div>
+  );
+}
+
+export default async function ProjectPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const project = getProjectById(id);
+  if (!project) notFound();
+
+  // 浏览量真实累加（服务端 +1）
+  incrementViews(project.id);
+  project.views += 1;
+
+  // 解锁判定：账号凭证（跨设备）优先，其次本机 cookie 凭证
+  const cookieStore = await cookies();
+  const user = await getUserSession();
+
+  let grant = resolveGrant(
+    project.id,
+    cookieStore.get(grantCookieName(project.id))?.value
+  );
+
+  if (user) {
+    const userGrant = findUserGrantForProject(user.id, project.id);
+    if (userGrant) {
+      const userState = checkGrantState(userGrant);
+      const localState = grant ? checkGrantState(grant) : null;
+      // 账号凭证有效就用账号的；否则退回本机凭证
+      if (userState.ok || !localState?.ok) grant = userGrant;
+    }
+  }
+
+  const state = grant ? checkGrantState(grant) : null;
+  const unlocked = Boolean(grant && state?.ok);
+  const notice =
+    grant && state && !state.ok ? `${state.message}，请联系管理员重新发放。` : null;
+
+  const related = getProjects()
+    .filter(
+      (p) => p.id !== project.id && p.tags.some((t) => project.tags.includes(t))
+    )
+    .slice(0, 3);
+
+  const categoryLabels = getCategoryLabels();
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+      {/* 项目结构化数据（富媒体搜索结果） */}
+      <JsonLd
+        data={{
+          "@context": "https://schema.org",
+          "@type": "Product",
+          name: project.title,
+          description: project.summary,
+          ...(project.tags.length > 0
+            ? { keywords: project.tags.join(",") }
+            : {}),
+          ...(project.gallery.length > 0 || project.cover
+            ? { image: project.gallery.length > 0 ? project.gallery : [project.cover] }
+            : {}),
+          ...(project.price
+            ? {
+                offers: {
+                  "@type": "Offer",
+                  price: String(project.price).replace(/[^\d.]/g, "") || undefined,
+                  priceCurrency: "CNY",
+                  availability: "https://schema.org/InStock",
+                },
+              }
+            : {}),
+        }}
+      />
+
+      {/* 面包屑 */}
+      <nav className="mb-6 text-sm text-muted">
+        <Link href="/" className="hover:text-primary">
+          首页
+        </Link>
+        <span className="mx-2">/</span>
+        <Link href="/#projects" className="hover:text-primary">
+          项目
+        </Link>
+        <span className="mx-2">/</span>
+        <span className="text-ink-soft">{project.title}</span>
+      </nav>
+
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-5">
+        {/* 封面 */}
+        <div className="lg:col-span-3">
+          <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
+            <ProjectCover project={project} />
+          </div>
+
+          {/* 项目相册 */}
+          {project.gallery.length > 0 && (
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {project.gallery.map((src, i) => (
+                <a
+                  key={`${src}-${i}`}
+                  href={src}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group overflow-hidden rounded-xl border border-line bg-surface"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={src}
+                    alt={`${project.title} 截图 ${i + 1}`}
+                    className="aspect-[16/10] w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    loading="lazy"
+                  />
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 信息 */}
+        <div className="lg:col-span-2">
+          <h1 className="font-display text-3xl font-semibold text-ink">
+            {project.title}
+          </h1>
+          <p className="mt-4 leading-relaxed text-ink-soft">{project.summary}</p>
+
+          <div className="mt-6 flex flex-wrap gap-2">
+            {project.tags.map((t) => (
+              <span
+                key={t}
+                className="rounded-md bg-primary-soft px-3 py-1 text-sm font-medium text-primary"
+              >
+                {t}
+              </span>
+            ))}
+          </div>
+
+          <div className="mt-6 flex items-center gap-6 text-sm text-muted">
+            <span>👁 {project.views.toLocaleString()} 次浏览</span>
+            <span>更新于 {project.updatedAt}</span>
+          </div>
+
+          {/* 行动区 */}
+          <div className="mt-8 space-y-3">
+            {unlocked ? (
+              <div className="rounded-xl bg-success/10 px-6 py-3 text-center font-semibold text-success">
+                ✅ 已兑换，可查看交付内容
+              </div>
+            ) : (
+              <Link
+                href="/redeem"
+                className="block rounded-xl bg-primary px-6 py-3 text-center font-semibold text-white transition-colors hover:bg-primary-hover"
+              >
+                {project.price
+                  ? `使用兑换码兑换（${project.price}）`
+                  : "使用兑换码兑换"}
+              </Link>
+            )}
+
+            {project.demoUrl && (
+              <a
+                href={project.demoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block rounded-xl border border-primary/40 px-6 py-3 text-center font-semibold text-primary transition-colors hover:bg-primary-soft"
+              >
+                🔗 查看在线演示
+              </a>
+            )}
+
+            {project.videoId && (
+              <a
+                href={`https://www.bilibili.com/video/${project.videoId}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block rounded-xl border border-line px-6 py-3 text-center font-semibold text-ink transition-colors hover:border-primary hover:text-primary"
+              >
+                观看配套视频
+              </a>
+            )}
+          </div>
+
+          {/* 交付内容 */}
+          <div className="mt-6">
+            <DeliveryBlock
+              project={project}
+              unlocked={unlocked}
+              grant={grant}
+              notice={notice}
+              loggedIn={Boolean(user)}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* 详情内容模块（公开） */}
+      <ProjectDetailSections detail={project.detail} />
+
+      {/* 相关项目 */}
+      {related.length > 0 && (
+        <div className="mt-16">
+          <h2 className="font-display text-2xl font-semibold text-ink">
+            相关项目
+          </h2>
+          <div className="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {related.map((p) => (
+              <ProjectCard key={p.id} project={p} categoryLabels={categoryLabels} />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

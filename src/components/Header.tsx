@@ -1,0 +1,53 @@
+import Link from "next/link";
+import UserMenu from "@/components/UserMenu";
+import { getSettings } from "@/lib/settings";
+
+const NAV = [
+  { label: "精选项目", href: "/#projects" },
+  { label: "定制服务", href: "/#custom" },
+  { label: "兑换码", href: "/redeem" },
+];
+
+export default function Header() {
+  const s = getSettings();
+
+  return (
+    <header className="sticky top-0 z-50 border-b border-line/70 bg-bg/80 backdrop-blur-md">
+      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+        {/* Logo */}
+        <Link href="/" className="flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-lg font-bold text-white shadow-sm">
+            {s.site_logo_text || "青"}
+          </span>
+          <span className="font-display text-lg font-semibold text-ink">
+            {s.site_name}
+          </span>
+        </Link>
+
+        {/* 导航 */}
+        <nav className="hidden items-center gap-1 md:flex">
+          {NAV.map((item) => (
+            <Link
+              key={item.label}
+              href={item.href}
+              className="rounded-lg px-3.5 py-2 text-sm font-medium text-ink-soft transition-colors hover:bg-primary-soft hover:text-primary"
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+
+        {/* 右侧按钮 */}
+        <div className="flex items-center gap-2.5">
+          <UserMenu />
+          <Link
+            href="/redeem"
+            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary-hover"
+          >
+            兑换项目
+          </Link>
+        </div>
+      </div>
+    </header>
+  );
+}

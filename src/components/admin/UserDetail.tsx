@@ -1,0 +1,358 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+
+type Detail = {
+  user: {
+    id: number;
+    email: string;
+    nickname: string | null;
+    status: string;
+    created_at: string;
+    last_login_at: string | null;
+  };
+  redeems: Array<{
+    id: number;
+    code: string;
+    project_id: string;
+    ip: string | null;
+    result: string;
+    created_at: string;
+  }>;
+  downloads: Array<{
+    id: number;
+    project_id: string;
+    ip: string | null;
+    user_agent: string | null;
+    result: string;
+    created_at: string;
+  }>;
+  grants: Array<{
+    id: number;
+    project_id: string;
+    code: string | null;
+    max_downloads: number;
+    download_count: number;
+    expires_at: string | null;
+    revoked: number;
+    created_at: string;
+    last_download_at: string | null;
+  }>;
+  counts: { redeems: number; downloads: number; grants: number };
+  truncated: { redeems: boolean; downloads: boolean; grants: boolean };
+};
+
+type Tab = "redeems" | "downloads" | "grants";
+
+const RESULT_LABEL: Record<string, string> = {
+  ok: "成功",
+  success: "成功",
+  fail: "失败",
+  failed: "失败",
+  expired: "已过期",
+  revoked: "已撤销",
+  quota: "超出次数",
+};
+
+function resultStyle(r: string): string {
+  const ok = r === "ok" || r === "success";
+  const expired = r === "expired";
+  if (ok) return "bg-success/10 text-success";
+  if (expired) return "bg-line text-muted";
+  return "bg-red-100 text-red-600";
+}
+
+export default function UserDetail({ id }: { id: number }) {
+  const [data, setData] = useState<Detail | null>(null);
+  const [tab, setTab] = useState<Tab>("redeems");
+
+  const { loading } = useFetchOnMount(
+    async () => {
+      const res = await fetch(`/api/admin/users/${id}`);
+      if (!res.ok) throw new Error("load failed");
+      return await res.json();
+    },
+    [id],
+    (d: Detail) => setData(d)
+  );
+
+  async function toggleStatus() {
+    if (!data) return;
+    const next = data.user.status === "active" ? "banned" : "active";
+    const label = next === "banned" ? "禁用" : "启用";
+    if (!confirm(`确定${label}用户「${data.user.email}」？`)) return;
+    await fetch(`/api/admin/users/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: next }),
+    });
+    window.location.reload();
+  }
+
+  if (loading) {
+    return <div className="text-sm text-muted">加载中...</div>;
+  }
+  if (!data) {
+    return (
+      <div>
+        <p className="text-sm text-red-600">用户不存在或加载失败。</p>
+        <Link href="/admin/users" className="mt-2 inline-block text-sm text-primary underline">
+          ← 返回用户列表
+        </Link>
+      </div>
+    );
+  }
+
+  const { user, counts, truncated } = data;
+
+  const tabs: Array<{ key: Tab; label: string; count: number }> = [
+    { key: "redeems", label: "兑换记录", count: counts.redeems },
+    { key: "downloads", label: "下载记录", count: counts.downloads },
+    { key: "grants", label: "交付凭证", count: counts.grants },
+  ];
+
+  return (
+    <div>
+      <Link href="/admin/users" className="text-sm text-muted hover:text-primary hover:underline">
+        ← 返回用户列表
+      </Link>
+
+      <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-ink">
+            {user.nickname || user.email}
+          </h1>
+          <p className="mt-1 text-sm text-muted">{user.email}</p>
+        </div>
+        <button
+          onClick={toggleStatus}
+          className={`rounded-lg border px-4 py-2 text-sm transition-colors ${
+            user.status === "active"
+              ? "border-line text-ink-soft hover:border-amber-400 hover:text-amber-600"
+              : "border-line text-ink-soft hover:border-success hover:text-success"
+          }`}
+        >
+          {user.status === "active" ? "禁用该用户" : "启用该用户"}
+        </button>
+      </div>
+
+      {/* —— 基本信息 —— */}
+      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          {
+            label: "状态",
+            value: user.status === "active" ? "正常" : "已禁用",
+            danger: user.status !== "active",
+          },
+          { label: "注册时间", value: user.created_at },
+          { label: "最近登录", value: user.last_login_at || "从未登录" },
+          { label: "用户 ID", value: `#${user.id}` },
+        ].map((f) => (
+          <div key={f.label} className="rounded-xl border border-line bg-surface px-4 py-3">
+            <div className="text-xs text-muted">{f.label}</div>
+            <div
+              className={`mt-1 text-sm font-medium ${
+                f.danger ? "text-red-600" : "text-ink"
+              }`}
+            >
+              {f.value}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* —— Tab —— */}
+      <div className="mt-6 flex gap-1 border-b border-line">
+        {tabs.map((t) => (
+          <button
+            key={t.key}
+            onClick={() => setTab(t.key)}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
+              tab === t.key
+                ? "border-primary text-primary"
+                : "border-transparent text-muted hover:text-ink"
+            }`}
+          >
+            {t.label}
+            <span className="ml-1.5 text-xs text-muted">{t.count}</span>
+          </button>
+        ))}
+      </div>
+
+      {truncated[tab] && (
+        <p className="mt-3 text-xs text-muted">
+          仅显示最近 50 条，共 {counts[tab]} 条。
+        </p>
+      )}
+
+      {/* —— 内容 —— */}
+      <div className="mt-4 overflow-hidden rounded-2xl border border-line bg-surface">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            {tab === "redeems" && (
+              <>
+                <thead className="bg-bg text-left text-xs text-muted">
+                  <tr>
+                    <th className="px-4 py-2.5 font-medium">时间</th>
+                    <th className="px-4 py-2.5 font-medium">兑换码</th>
+                    <th className="px-4 py-2.5 font-medium">项目</th>
+                    <th className="px-4 py-2.5 font-medium">结果</th>
+                    <th className="px-4 py-2.5 font-medium">IP</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {data.redeems.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-muted">
+                        暂无兑换记录
+                      </td>
+                    </tr>
+                  ) : (
+                    data.redeems.map((r) => (
+                      <tr key={r.id} className="hover:bg-bg">
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
+                          {r.created_at}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-xs text-ink-soft">
+                          {r.code}
+                        </td>
+                        <td className="px-4 py-2.5 text-ink-soft">{r.project_id}</td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-xs font-medium ${resultStyle(
+                              r.result
+                            )}`}
+                          >
+                            {RESULT_LABEL[r.result] ?? r.result}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-xs text-muted">
+                          {r.ip ?? "-"}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </>
+            )}
+
+            {tab === "downloads" && (
+              <>
+                <thead className="bg-bg text-left text-xs text-muted">
+                  <tr>
+                    <th className="px-4 py-2.5 font-medium">时间</th>
+                    <th className="px-4 py-2.5 font-medium">项目</th>
+                    <th className="px-4 py-2.5 font-medium">结果</th>
+                    <th className="px-4 py-2.5 font-medium">IP</th>
+                    <th className="px-4 py-2.5 font-medium">User-Agent</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {data.downloads.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-muted">
+                        暂无下载记录
+                      </td>
+                    </tr>
+                  ) : (
+                    data.downloads.map((d) => (
+                      <tr key={d.id} className="hover:bg-bg">
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
+                          {d.created_at}
+                        </td>
+                        <td className="px-4 py-2.5 text-ink-soft">{d.project_id}</td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-xs font-medium ${resultStyle(
+                              d.result
+                            )}`}
+                          >
+                            {RESULT_LABEL[d.result] ?? d.result}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-xs text-muted">
+                          {d.ip ?? "-"}
+                        </td>
+                        <td
+                          className="max-w-xs truncate px-4 py-2.5 text-xs text-muted"
+                          title={d.user_agent ?? ""}
+                        >
+                          {d.user_agent ?? "-"}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </>
+            )}
+
+            {tab === "grants" && (
+              <>
+                <thead className="bg-bg text-left text-xs text-muted">
+                  <tr>
+                    <th className="px-4 py-2.5 font-medium">创建时间</th>
+                    <th className="px-4 py-2.5 font-medium">项目</th>
+                    <th className="px-4 py-2.5 font-medium">来源码</th>
+                    <th className="px-4 py-2.5 font-medium">下载次数</th>
+                    <th className="px-4 py-2.5 font-medium">过期时间</th>
+                    <th className="px-4 py-2.5 font-medium">状态</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {data.grants.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-6 text-center text-muted">
+                        暂无交付凭证
+                      </td>
+                    </tr>
+                  ) : (
+                    data.grants.map((g) => {
+                      const expired =
+                        g.expires_at && new Date(g.expires_at) < new Date();
+                      const exhausted =
+                        g.max_downloads > 0 && g.download_count >= g.max_downloads;
+                      const state = g.revoked
+                        ? { label: "已撤销", cls: "bg-red-100 text-red-600" }
+                        : expired
+                          ? { label: "已过期", cls: "bg-line text-muted" }
+                          : exhausted
+                            ? { label: "已用尽", cls: "bg-amber-100 text-amber-700" }
+                            : { label: "有效", cls: "bg-success/10 text-success" };
+                      return (
+                        <tr key={g.id} className="hover:bg-bg">
+                          <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
+                            {g.created_at}
+                          </td>
+                          <td className="px-4 py-2.5 text-ink-soft">{g.project_id}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-muted">
+                            {g.code ?? "-"}
+                          </td>
+                          <td className="px-4 py-2.5 text-ink-soft">
+                            {g.download_count}
+                            {g.max_downloads > 0 ? ` / ${g.max_downloads}` : " / 不限"}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
+                            {g.expires_at || "永久"}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-xs font-medium ${state.cls}`}
+                            >
+                              {state.label}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </>
+            )}
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

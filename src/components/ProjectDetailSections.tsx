@@ -1,0 +1,228 @@
+import type { ProjectDetail } from "@/lib/detail";
+
+// 前台项目详情页的内容模块（公开可见，与交付内容无关）
+export default function ProjectDetailSections({
+  detail,
+}: {
+  detail: ProjectDetail;
+}) {
+  const {
+    techStack,
+    versions,
+    features,
+    highlights,
+    included,
+    topics,
+    difficulty,
+    targetAudience = [],
+    suitableFor = [],
+    deliverablesFormat = [],
+  } = detail;
+
+  const nothing =
+    techStack.length === 0 &&
+    versions.length === 0 &&
+    features.length === 0 &&
+    highlights.length === 0 &&
+    included.length === 0 &&
+    topics.length === 0 &&
+    !difficulty &&
+    targetAudience.length === 0 &&
+    suitableFor.length === 0 &&
+    deliverablesFormat.length === 0;
+  if (nothing) return null;
+
+  return (
+    <div className="mt-14 space-y-10">
+      {/* 选型概览：难度 / 适用人群 / 适用专业 */}
+      {(difficulty || targetAudience.length > 0 || suitableFor.length > 0) && (
+        <section className="rounded-2xl border border-line bg-surface p-5">
+          <div className="flex flex-wrap items-center gap-4">
+            {difficulty && (
+              <span className="rounded-lg bg-primary-soft px-3 py-1.5 text-sm font-semibold text-primary">
+                难度 · {difficulty}
+              </span>
+            )}
+            {suitableFor.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-muted">适用专业</span>
+                {suitableFor.map((s, i) => (
+                  <span
+                    key={i}
+                    className="rounded-md border border-line px-2 py-1 text-xs text-ink-soft"
+                  >
+                    {s}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          {targetAudience.length > 0 && (
+            <ul className="mt-3 space-y-1.5">
+              {targetAudience.map((t, i) => (
+                <li key={i} className="flex gap-2 text-sm leading-relaxed">
+                  <span className="text-primary">•</span>
+                  <span className="text-ink-soft">{t}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {/* 技术栈 */}
+      {techStack.length > 0 && (
+        <section>
+          <SectionTitle>技术栈</SectionTitle>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {techStack.map((t, i) => (
+              <div
+                key={i}
+                className="rounded-xl border border-line bg-surface p-4"
+              >
+                {t.label && (
+                  <div className="text-xs font-semibold text-primary">
+                    {t.label}
+                  </div>
+                )}
+                <div className="mt-1 whitespace-pre-line text-sm leading-relaxed text-ink-soft">
+                  {t.value}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 软件版本 */}
+      {versions.length > 0 && (
+        <section>
+          <SectionTitle>软件版本</SectionTitle>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {versions.map((v, i) => (
+              <span
+                key={i}
+                className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink-soft"
+              >
+                {v}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 功能模块 */}
+      {features.length > 0 && (
+        <section>
+          <SectionTitle>功能模块</SectionTitle>
+          <div className="mt-4 space-y-4">
+            {features.map((f, i) => (
+              <div
+                key={i}
+                className="rounded-2xl border border-line bg-surface p-5"
+              >
+                {f.group && (
+                  <h3 className="font-display text-lg font-semibold text-ink">
+                    {f.group}
+                  </h3>
+                )}
+                {f.desc && (
+                  <p className="mt-1 text-sm text-muted">{f.desc}</p>
+                )}
+                <ul className="mt-3 space-y-1.5">
+                  {f.items.map((item, j) => (
+                    <li key={j} className="flex gap-2 text-sm leading-relaxed">
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
+                      <span className="text-ink-soft">{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 核心亮点 */}
+      {highlights.length > 0 && (
+        <section>
+          <SectionTitle>核心亮点</SectionTitle>
+          <ol className="mt-4 space-y-3">
+            {highlights.map((h, i) => (
+              <li key={i} className="flex gap-3">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-white">
+                  {i + 1}
+                </span>
+                <span className="text-sm leading-relaxed text-ink-soft">
+                  {h}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {/* 资料包含 / 适用选题方向 / 交付物形态 */}
+      <div className="grid gap-6 sm:grid-cols-2">
+        {included.length > 0 && (
+          <section className="rounded-2xl border border-line bg-surface p-5">
+            <h2 className="font-display text-lg font-semibold text-ink">
+              资料包含
+            </h2>
+            <ul className="mt-3 space-y-2">
+              {included.map((it, i) => (
+                <li key={i} className="flex gap-2 text-sm leading-relaxed">
+                  <span className="text-success">✓</span>
+                  <span className="text-ink-soft">{it}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {topics.length > 0 && (
+          <section className="rounded-2xl border border-line bg-surface p-5">
+            <h2 className="font-display text-lg font-semibold text-ink">
+              适用选题方向
+            </h2>
+            <ul className="mt-3 space-y-2">
+              {topics.map((it, i) => (
+                <li key={i} className="flex gap-2 text-sm leading-relaxed">
+                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-ink-soft/50" />
+                  <span className="text-ink-soft">{it}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {deliverablesFormat.length > 0 && (
+          <section className="rounded-2xl border border-line bg-surface p-5">
+            <h2 className="font-display text-lg font-semibold text-ink">
+              交付物形态
+            </h2>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {deliverablesFormat.map((it, i) => (
+                <span
+                  key={i}
+                  className="rounded-lg border border-line bg-bg px-3 py-1.5 text-sm text-ink-soft"
+                >
+                  {it}
+                </span>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return (
+    <h2 className="flex items-center gap-2.5 font-display text-2xl font-semibold text-ink">
+      <span className="h-5 w-1 rounded-full bg-primary" />
+      {children}
+    </h2>
+  );
+}

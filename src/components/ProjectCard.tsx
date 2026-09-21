@@ -1,0 +1,71 @@
+import Link from "next/link";
+import type { Project } from "@/lib/projects";
+import ProjectCover from "@/components/ProjectCover";
+
+const categoryBadge = (slug: string, labels?: Record<string, string>) => {
+  const label = labels?.[slug] || slug;
+  // 定制类分类用深色标签，其余用主色；未登记的分类也能安全降级
+  const cls = slug === "custom" ? "bg-ink text-white" : "bg-primary text-white";
+  return { label, cls };
+};
+
+export default function ProjectCard({
+  project,
+  categoryLabels,
+}: {
+  project: Project;
+  categoryLabels?: Record<string, string>;
+}) {
+  const badge = categoryBadge(project.category, categoryLabels);
+
+  return (
+    <Link
+      href={`/project/${project.id}`}
+      className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all hover:-translate-y-1 hover:border-primary/40 hover:shadow-lg"
+    >
+      <div className="relative">
+        <ProjectCover project={project} />
+        <span
+          className={`absolute left-3 top-3 z-10 rounded-md px-2.5 py-1 text-xs font-semibold ${badge.cls}`}
+        >
+          {badge.label}
+        </span>
+        {project.price && (
+          <span className="absolute right-3 top-3 z-10 rounded-md bg-white/90 px-2.5 py-1 text-xs font-bold text-primary shadow-sm">
+            {project.price}
+          </span>
+        )}
+      </div>
+
+      {/* 内容 */}
+      <div className="flex flex-1 flex-col p-4 sm:p-5">
+        <h3 className="font-display text-base font-semibold leading-snug text-ink sm:text-lg">
+          {project.title}
+        </h3>
+        <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-ink-soft">
+          {project.summary}
+        </p>
+
+        {/* 技术栈标签 */}
+        <div className="mt-4 flex flex-wrap gap-1.5">
+          {project.tags.map((tag) => (
+            <span
+              key={tag}
+              className="rounded-md bg-bg px-2 py-0.5 text-xs font-medium text-ink-soft"
+            >
+              {tag}
+            </span>
+          ))}
+        </div>
+
+        {/* 底部信息 */}
+        <div className="mt-auto flex items-center justify-between pt-4 text-xs text-muted">
+          <span className="flex items-center gap-1">
+            👁 {project.views.toLocaleString()}
+          </span>
+          <span>{project.updatedAt}</span>
+        </div>
+      </div>
+    </Link>
+  );
+}

@@ -1,0 +1,257 @@
+import { NextRequest, NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import { getDb } from "@/lib/db";
+import {
+  getProjectById,
+  hasDelivery,
+  resolveExpireDays,
+  resolveMaxDownloads,
+} from "@/lib/projects";
+import { createRateLimiter, getClientIp } from "@/lib/rate-limit";
+import { grantCookieName } from "@/lib/crypto";
+import { isSecureRequest } from "@/lib/cookie-secure";
+import { sendMail } from "@/lib/mailer";
+import { getUserSession } from "@/lib/user-auth";
+import {
+  createGrant,
+  findUserGrantForProject,
+  checkGrantState,
+  type GrantRow,
+} from "@/lib/grants";
+import { getSettings } from "@/lib/settings";
+import { getSiteUrl } from "@/lib/site-url";
+
+// 防暴力破解：同一 IP 每分钟最多 10 次兑换尝试
+const checkRate = createRateLimiter(10, 60 * 1000);
+
+function isEmail(v: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+}
+
+function siteBase(req: NextRequest): string {
+  return getSiteUrl(req.nextUrl.origin);
+}
+
+// 交付内容的对外呈现：不再直接回显裸网盘地址，而是签发限时下载凭证
+function deliveryPayload(
+  project: ReturnType<typeof getProjectById>,
+  grant: GrantRow | null,
+  base: string
+) {
+  if (!project) return null;
+  return {
+    configured: hasDelivery(project),
+    hosted: Boolean(project.deliveryFile),
+    code: project.deliveryCode ?? null,
+    note: project.deliveryNote ?? null,
+    downloadUrl: grant ? `/api/download/${grant.token}` : null,
+    downloadUrlAbsolute: grant ? `${base}/api/download/${grant.token}` : null,
+    expiresAt: grant?.expires_at ?? null,
+    maxDownloads: grant?.max_downloads ?? 0,
+  };
+}
+
+export async function POST(req: NextRequest) {
+  const ip = getClientIp(req);
+
+  const rl = checkRate(ip);
+  if (!rl.ok) {
+    return NextResponse.json(
+      { ok: false, message: `尝试次数过多，请 ${rl.retryAfterSec} 秒后再试` },
+      { status: 429 }
+    );
+  }
+
+  let body: { code?: string; email?: string };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { ok: false, message: "请求格式错误" },
+      { status: 400 }
+    );
+  }
+
+  const code = String(body?.code ?? "").trim().toUpperCase();
+  const email = String(body?.email ?? "").trim();
+  if (!code) {
+    return NextResponse.json(
+      { ok: false, message: "请输入兑换码" },
+      { status: 400 }
+    );
+  }
+  if (email && !isEmail(email)) {
+    return NextResponse.json(
+      { ok: false, message: "邮箱格式不正确" },
+      { status: 400 }
+    );
+  }
+
+  const db = getDb();
+  const base = siteBase(req);
+  const user = await getUserSession();
+
+  const row = db
+    .prepare("SELECT * FROM redeem_codes WHERE code = ?")
+    .get(code) as
+    | { code: string; project_id: string; status: string }
+    | undefined;
+
+  const logRedeem = (projectId: string, result: "success" | "fail") => {
+    db.prepare(
+      "INSERT INTO redeem_logs (code, project_id, ip, email, result) VALUES (?, ?, ?, ?, ?)"
+    ).run(code, projectId, ip, email || null, result);
+  };
+
+  if (!row) {
+    logRedeem("", "fail");
+    return NextResponse.json(
+      { ok: false, message: "兑换码无效" },
+      { status: 404 }
+    );
+  }
+
+  // —— 已使用的兑换码：登录用户若已持有该项目凭证，友好放行 ——
+  if (row.status !== "unused") {
+    if (user) {
+      const existing = findUserGrantForProject(user.id, row.project_id);
+      if (existing) {
+        const project = getProjectById(row.project_id);
+        const state = checkGrantState(existing);
+        return NextResponse.json({
+          ok: true,
+          alreadyOwned: true,
+          message: state.ok
+            ? `你此前已兑换过「${project?.title ?? "该项目"}」，可直接下载`
+            : `你此前已兑换过，但当前凭证${state.message}`,
+          projectId: row.project_id,
+          projectTitle: project?.title ?? "未知项目",
+          projectUrl: `/project/${row.project_id}`,
+          delivery: state.ok
+            ? deliveryPayload(project, existing, base)
+            : null,
+          mailStatus: "none",
+        });
+      }
+    }
+    logRedeem(row.project_id, "fail");
+    return NextResponse.json(
+      {
+        ok: false,
+        message: user
+          ? "兑换码已使用或已失效。若这是你的订单，请确认兑换时使用的账号。"
+          : "兑换码已使用或已失效。如果你此前兑换过，登录后可在「我的兑换」中找回。",
+      },
+      { status: 409 }
+    );
+  }
+
+  // —— 核销 ——
+  db.prepare(
+    "UPDATE redeem_codes SET status = 'used', redeemed_at = datetime('now','localtime'), redeemed_ip = ? WHERE code = ?"
+  ).run(ip, code);
+  logRedeem(row.project_id, "success");
+
+  const project = getProjectById(row.project_id);
+  const settings = getSettings();
+
+  // —— 生成交付凭证（写库，可撤销 / 可过期 / 可计数）——
+  const grant = createGrant({
+    projectId: row.project_id,
+    userId: user?.id ?? null,
+    code,
+    expireDays: resolveExpireDays(
+      project?.deliveryExpireDays,
+      Number(settings.download_expire_days)
+    ),
+    maxDownloads: resolveMaxDownloads(
+      project?.deliveryMaxDownloads,
+      Number(settings.download_max_downloads)
+    ),
+    source: "redeem",
+  });
+
+  // 仍然写 cookie，保证未登录用户也能在本机访问交付内容
+  if (grant) {
+    const cookieStore = await cookies();
+    cookieStore.set(grantCookieName(row.project_id), grant.token, {
+      httpOnly: true,
+      // 按请求真实协议判定，避免 HTTP 部署下浏览器丢弃凭证 cookie
+      secure: isSecureRequest(req),
+      sameSite: "lax",
+      path: "/",
+      maxAge: 30 * 24 * 3600,
+    });
+  }
+
+  const downloadUrl = grant ? `/api/download/${grant.token}` : null;
+  const downloadUrlAbsolute = grant ? `${base}/api/download/${grant.token}` : null;
+
+  // —— 邮件副本 ——
+  const deliveryLines: string[] = [];
+  if (project) {
+    if (downloadUrlAbsolute) {
+      deliveryLines.push(`下载地址（限时有效）：${downloadUrlAbsolute}`);
+    } else if (project.deliveryUrl) {
+      deliveryLines.push(`下载 / 网盘地址：${project.deliveryUrl}`);
+    }
+    if (project.deliveryCode) deliveryLines.push(`提取码：${project.deliveryCode}`);
+    if (project.deliveryNote) deliveryLines.push(`说明：${project.deliveryNote}`);
+    if (grant?.expires_at) deliveryLines.push(`链接有效期至：${grant.expires_at}`);
+    if (grant && grant.max_downloads > 0)
+      deliveryLines.push(`下载次数上限：${grant.max_downloads} 次`);
+  }
+
+  let mailStatus: "sent" | "failed" | "skipped" | "none" = "none";
+  if (email && project) {
+    mailStatus = await sendMail({
+      to: email,
+      subject: `【${settings.site_name}】兑换成功：${project.title}`,
+      text: [
+        `你已成功兑换「${project.title}」。`,
+        "",
+        deliveryLines.length > 0
+          ? deliveryLines.join("\n")
+          : "该项目暂未配置在线交付内容，请联系管理员。",
+        "",
+        `兑换码：${code}`,
+        user
+          ? `跨设备查看：${base}/account`
+          : `提示：注册账号后可跨设备查看，不怕清缓存丢失。${base}/register`,
+        "",
+        "本邮件由系统自动发送，请勿直接回复。",
+      ].join("\n"),
+    });
+  }
+
+  // —— 通知管理员（配置了通知邮箱才发）——
+  if (settings.notify_email) {
+    await sendMail({
+      to: settings.notify_email,
+      subject: `【${settings.site_name}】新兑换：${project?.title ?? row.project_id}`,
+      text: [
+        `项目：${project?.title ?? row.project_id}`,
+        `兑换码：${code}`,
+        `用户：${user ? `${user.email}（ID ${user.id}）` : "未登录访客"}`,
+        `IP：${ip || "未知"}`,
+        `时间：${new Date().toLocaleString("zh-CN")}`,
+      ].join("\n"),
+    });
+  }
+
+  return NextResponse.json({
+    ok: true,
+    message:
+      mailStatus === "sent"
+        ? "兑换成功，交付信息已发送至你的邮箱"
+        : "兑换成功",
+    projectId: row.project_id,
+    projectTitle: project?.title ?? "未知项目",
+    projectUrl: `/project/${row.project_id}`,
+    downloadUrl,
+    granted: true,
+    delivery: deliveryPayload(project, grant, base),
+    mailStatus,
+    boundToAccount: Boolean(user),
+  });
+}
