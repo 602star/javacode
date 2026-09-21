@@ -1,0 +1,163 @@
+import { getDb } from "./db";
+import { TECH_TAGS } from "./constants";
+import { normalizeDetail, type ProjectDetail } from "./detail";
+
+export type Project = {
+  id: string;
+  title: string;
+  summary: string;
+  cover?: string; // 封面图（可放本地 /public/covers/，由后台上传）
+  tags: string[]; // 技术栈标签
+  category: string; // 分类 slug（可后台维护，故不用字面量联合类型）
+  views: number;
+  price?: string; // 如 "¥99"
+  updatedAt: string;
+  videoId?: string; // B 站视频编号，可选
+  demoUrl?: string; // 在线演示地址，可选
+  gallery: string[]; // 项目相册（多图）
+  // —— 交付内容（兑换成功后才展示）——
+  deliveryUrl?: string; // 网盘链接 / 下载地址
+  deliveryCode?: string; // 网盘提取码
+  deliveryNote?: string; // 交付说明（如"解压密码 xxxx"）
+  // —— 交付防护 ——
+  deliveryFile?: string; // 站内托管交付文件（storage 下相对路径）
+  deliveryExpireDays?: number; // 下载凭证有效期（天），0 = 不过期
+  deliveryMaxDownloads?: number; // 下载次数上限，0 = 不限
+  // —— 详情内容模块（公开可见）——
+  detail: ProjectDetail;
+};
+
+type ProjectRow = {
+  id: string;
+  title: string;
+  summary: string;
+  cover: string | null;
+  tags: string;
+  category: string;
+  views: number;
+  price: string | null;
+  video_id: string | null;
+  updated_at: string;
+  status: string;
+  delivery_url: string | null;
+  delivery_code: string | null;
+  delivery_note: string | null;
+  demo_url: string | null;
+  gallery: string | null;
+  delivery_file: string | null;
+  delivery_expire_days: number | null;
+  delivery_max_downloads: number | null;
+  detail: string | null;
+};
+
+function rowToProject(row: ProjectRow): Project {
+  let tags: string[] = [];
+  try {
+    tags = JSON.parse(row.tags || "[]");
+  } catch {
+    tags = [];
+  }
+  return {
+    id: row.id,
+    title: row.title,
+    summary: row.summary,
+    cover: row.cover ?? undefined,
+    tags,
+    category: row.category || "featured",
+    views: row.views,
+    price: row.price ?? undefined,
+    updatedAt: row.updated_at,
+    videoId: row.video_id ?? undefined,
+    deliveryUrl: row.delivery_url ?? undefined,
+    deliveryCode: row.delivery_code ?? undefined,
+    deliveryNote: row.delivery_note ?? undefined,
+    deliveryFile: row.delivery_file ?? undefined,
+    deliveryExpireDays: row.delivery_expire_days ?? 0,
+    deliveryMaxDownloads: row.delivery_max_downloads ?? 0,
+    demoUrl: row.demo_url ?? undefined,
+    gallery: (() => {
+      try {
+        const g = JSON.parse(row.gallery || "[]");
+        return Array.isArray(g) ? g.filter((x) => typeof x === "string") : [];
+      } catch {
+        return [];
+      }
+    })(),
+    detail: normalizeDetail(row.detail),
+  };
+}
+
+// 前台：只读已发布项目
+export function getProjects(): Project[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      "SELECT * FROM projects WHERE status = 'published' ORDER BY updated_at DESC"
+    )
+    .all() as ProjectRow[];
+  return rows.map(rowToProject);
+}
+
+// 按 id 查找已发布项目
+export function getProjectById(id: string): Project | undefined {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM projects WHERE id = ? AND status = 'published'")
+    .get(id) as ProjectRow | undefined;
+  return row ? rowToProject(row) : undefined;
+}
+
+// 浏览量真实累加（详情页服务端调用）
+export function incrementViews(id: string): void {
+  try {
+    getDb()
+      .prepare("UPDATE projects SET views = views + 1 WHERE id = ?")
+      .run(id);
+  } catch {
+    // 统计失败不影响页面渲染
+  }
+}
+
+// 是否已配置交付内容
+// 交付防护策略：项目级覆盖站点默认
+//   -1 = 永久有效；0 = 跟随站点默认；>0 = 指定天数（0 天 = 不限制次数）
+export function resolveExpireDays(
+  projectDays: number | undefined,
+  siteDays: number
+): number {
+  const p = Number(projectDays ?? 0);
+  if (p < 0) return 0; // 永久 -> computeExpiry(0) 返回 null
+  if (p > 0) return p;
+  return Math.max(0, Number(siteDays) || 0);
+}
+
+export function resolveMaxDownloads(
+  projectMax: number | undefined,
+  siteMax: number
+): number {
+  const p = Number(projectMax ?? 0);
+  if (p > 0) return p;
+  return Math.max(0, Number(siteMax) || 0);
+}
+
+export function hasDelivery(project: Project): boolean {
+  return Boolean(
+    project.deliveryUrl ||
+      project.deliveryCode ||
+      project.deliveryNote ||
+      project.deliveryFile
+  );
+}
+
+// 获取全部技术栈标签（去重，按 TECH_TAGS 预定义顺序，用于筛选 chips）
+export function getAllTags(projects: Project[] = getProjects()): string[] {
+  const set = new Set<string>();
+  projects.forEach((p) => p.tags.forEach((t) => set.add(t)));
+  const ordered = TECH_TAGS.filter(
+    (t) => t !== "全部" && set.has(t as string)
+  );
+  const rest = Array.from(set).filter(
+    (t) => !TECH_TAGS.includes(t as (typeof TECH_TAGS)[number])
+  );
+  return [...ordered, ...rest];
+}

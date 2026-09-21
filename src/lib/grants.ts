@@ -1,0 +1,215 @@
+import { randomBytes } from "node:crypto";
+import { getDb } from "./db";
+import { verifyGrant as verifyLegacyGrant } from "./crypto";
+
+export type GrantRow = {
+  id: number;
+  token: string;
+  project_id: string;
+  user_id: number | null;
+  code: string | null;
+  max_downloads: number;
+  download_count: number;
+  expires_at: string | null;
+  revoked: number;
+  source: string;
+  created_at: string;
+  last_download_at: string | null;
+};
+
+export type GrantWithProject = GrantRow & {
+  project_title: string | null;
+  project_cover: string | null;
+};
+
+// 不透明随机凭证，猜不到即拿不到资源
+export function newGrantToken(): string {
+  return randomBytes(24).toString("hex");
+}
+
+// 与 SQLite datetime('now','localtime') 保持同格式，便于字符串直接比较
+function localDateTime(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return (
+    `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
+    `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  );
+}
+
+export function computeExpiry(days: number): string | null {
+  if (!days || days <= 0) return null;
+  return localDateTime(new Date(Date.now() + days * 24 * 3600 * 1000));
+}
+
+export type CreateGrantInput = {
+  projectId: string;
+  userId?: number | null;
+  code?: string | null;
+  expireDays?: number;
+  maxDownloads?: number;
+  source?: string;
+};
+
+export function createGrant(input: CreateGrantInput): GrantRow | null {
+  const db = getDb();
+  const token = newGrantToken();
+
+  const info = db
+    .prepare(
+      `INSERT INTO access_grants
+         (token, project_id, user_id, code, max_downloads, expires_at, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      token,
+      input.projectId,
+      input.userId ?? null,
+      input.code ?? null,
+      Math.max(0, Number(input.maxDownloads) || 0),
+      computeExpiry(Number(input.expireDays) || 0),
+      input.source ?? "redeem"
+    );
+
+  return findGrantById(Number(info.lastInsertRowid)) ?? null;
+}
+
+export function findGrantById(id: number): GrantRow | undefined {
+  return getDb().prepare("SELECT * FROM access_grants WHERE id = ?").get(id) as
+    | GrantRow
+    | undefined;
+}
+
+export function findGrantByToken(token: string): GrantRow | undefined {
+  if (!token) return undefined;
+  return getDb()
+    .prepare("SELECT * FROM access_grants WHERE token = ?")
+    .get(token) as GrantRow | undefined;
+}
+
+export type GrantState =
+  | { ok: true }
+  | { ok: false; reason: "revoked" | "expired" | "exceeded"; message: string };
+
+export function checkGrantState(g: GrantRow): GrantState {
+  if (g.revoked) {
+    return { ok: false, reason: "revoked", message: "该下载凭证已被管理员撤销" };
+  }
+  if (g.expires_at) {
+    const now = localDateTime(new Date());
+    if (g.expires_at <= now) {
+      return { ok: false, reason: "expired", message: "下载链接已过期" };
+    }
+  }
+  if (g.max_downloads > 0 && g.download_count >= g.max_downloads) {
+    return {
+      ok: false,
+      reason: "exceeded",
+      message: `下载次数已达上限（${g.max_downloads} 次）`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * 解析某个项目当前有效（或存在但已失效）的凭证。
+ * 兼容旧版签名 cookie：旧 cookie 没有数据库记录，
+ * 首次使用时把它的值登记为 token，从而平滑升级到新模型。
+ */
+export function resolveGrant(
+  projectId: string,
+  cookieToken: string | undefined | null
+): GrantRow | null {
+  if (!cookieToken) return null;
+
+  const existing = findGrantByToken(cookieToken);
+  if (existing) return existing.project_id === projectId ? existing : null;
+
+  // 旧版签名凭证兼容：验证通过则补登记
+  if (verifyLegacyGrant(projectId, cookieToken)) {
+    try {
+      getDb()
+        .prepare(
+          `INSERT OR IGNORE INTO access_grants
+             (token, project_id, user_id, max_downloads, expires_at, source)
+           VALUES (?, ?, NULL, 0, NULL, 'legacy')`
+        )
+        .run(cookieToken, projectId);
+      return findGrantByToken(cookieToken) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+// 用户已拥有的项目凭证（同一项目只保留最新一条有效记录）
+export function listGrantsByUser(userId: number): GrantWithProject[] {
+  return getDb()
+    .prepare(
+      `SELECT g.*, p.title AS project_title, p.cover AS project_cover
+         FROM access_grants g
+         LEFT JOIN projects p ON p.id = g.project_id
+        WHERE g.user_id = ?
+        ORDER BY g.id DESC`
+    )
+    .all(userId) as GrantWithProject[];
+}
+
+export function findUserGrantForProject(
+  userId: number,
+  projectId: string
+): GrantRow | undefined {
+  return getDb()
+    .prepare(
+      `SELECT * FROM access_grants
+        WHERE user_id = ? AND project_id = ? AND revoked = 0
+        ORDER BY id DESC LIMIT 1`
+    )
+    .get(userId, projectId) as GrantRow | undefined;
+}
+
+export function revokeGrant(id: number): boolean {
+  return (
+    getDb()
+      .prepare("UPDATE access_grants SET revoked = 1 WHERE id = ?")
+      .run(id).changes > 0
+  );
+}
+
+export function restoreGrant(id: number): boolean {
+  return (
+    getDb()
+      .prepare(
+        "UPDATE access_grants SET revoked = 0, download_count = 0 WHERE id = ?"
+      )
+      .run(id).changes > 0
+  );
+}
+
+export function recordDownload(
+  g: GrantRow,
+  ip: string | null,
+  userAgent: string | null,
+  result: "success" | "denied" | "error"
+): void {
+  const db = getDb();
+  try {
+    db.prepare(
+      `INSERT INTO download_logs
+         (grant_id, project_id, user_id, ip, user_agent, result)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(g.id, g.project_id, g.user_id, ip, userAgent, result);
+
+    if (result === "success") {
+      db.prepare(
+        `UPDATE access_grants
+            SET download_count = download_count + 1,
+                last_download_at = datetime('now','localtime')
+          WHERE id = ?`
+      ).run(g.id);
+    }
+  } catch {
+    // 审计失败不影响下载
+  }
+}

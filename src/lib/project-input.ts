@@ -1,0 +1,122 @@
+import { detailToColumn } from "./detail";
+
+// 后台项目表单 -> 数据库字段的统一解析（POST / PUT 共用，避免两处漂移）
+
+export type ParsedProject = {
+  title: string;
+  summary: string;
+  cover: string | null;
+  tags: string;
+  category: string;
+  price: string | null;
+  videoId: string | null;
+  status: string;
+  updatedAt: string;
+  deliveryUrl: string | null;
+  deliveryCode: string | null;
+  deliveryNote: string | null;
+  deliveryFile: string | null;
+  deliveryExpireDays: number;
+  deliveryMaxDownloads: number;
+  demoUrl: string | null;
+  gallery: string;
+  detail: string | null;
+};
+
+export type ParseResult =
+  | { ok: true; data: ParsedProject }
+  | { ok: false; error: string };
+
+const trimOrNull = (v: unknown): string | null => {
+  if (v === null || v === undefined) return null;
+  const s = String(v).trim();
+  return s === "" ? null : s;
+};
+
+// 只保留 http(s) 绝对地址，避免写入 javascript: 等危险协议
+const httpUrlOrNull = (v: unknown): string | null => {
+  const s = trimOrNull(v);
+  if (!s) return null;
+  return /^https?:\/\//i.test(s) ? s : null;
+};
+
+// 相对路径（如 /covers/xxx.png）或 http(s) 地址
+const imageRefOrNull = (v: unknown): string | null => {
+  const s = trimOrNull(v);
+  if (!s) return null;
+  if (s.startsWith("/")) return s;
+  return /^https?:\/\//i.test(s) ? s : null;
+};
+
+const nonNegativeInt = (v: unknown, fallback = 0): number => {
+  const n = Math.floor(Number(v));
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  // 上限防御：避免写入离谱数值
+  return Math.min(n, 100000);
+};
+
+// 有效期：-1 = 永久有效，0 = 跟随站点默认，>0 = 指定天数
+const expireDaysInt = (v: unknown): number => {
+  const n = Math.floor(Number(v));
+  if (!Number.isFinite(n)) return 0;
+  if (n < 0) return -1;
+  return Math.min(n, 100000);
+};
+
+export function parseProjectInput(
+  body: Record<string, unknown>
+): ParseResult {
+  const title = String(body.title ?? "").trim();
+  if (!title) return { ok: false, error: "项目标题不能为空" };
+  if (title.length > 200)
+    return { ok: false, error: "项目标题不能超过 200 个字符" };
+
+  const galleryRaw = Array.isArray(body.gallery) ? body.gallery : [];
+  const gallery = galleryRaw
+    .map((g) => imageRefOrNull(g))
+    .filter((g): g is string => Boolean(g));
+
+  // 交付文件只允许 storage/delivery 下的相对路径
+  let deliveryFile = trimOrNull(body.deliveryFile);
+  if (deliveryFile) {
+    const normalized = deliveryFile.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!normalized.startsWith("delivery/") || normalized.includes("..")) {
+      deliveryFile = null;
+    } else {
+      deliveryFile = normalized;
+    }
+  }
+
+  const status = String(body.status ?? "published");
+  const category = String(body.category ?? "featured").trim() || "featured";
+
+  return {
+    ok: true,
+    data: {
+      title,
+      summary: String(body.summary ?? "").slice(0, 5000),
+      cover: imageRefOrNull(body.cover),
+      tags: JSON.stringify(
+        (Array.isArray(body.tags) ? body.tags : [])
+          .map((t) => String(t).trim())
+          .filter(Boolean)
+          .slice(0, 30)
+      ),
+      category,
+      price: trimOrNull(body.price),
+      videoId: trimOrNull(body.videoId),
+      status: status === "draft" ? "draft" : "published",
+      updatedAt:
+        trimOrNull(body.updatedAt) ?? new Date().toISOString().slice(0, 10),
+      deliveryUrl: httpUrlOrNull(body.deliveryUrl),
+      deliveryCode: trimOrNull(body.deliveryCode),
+      deliveryNote: trimOrNull(body.deliveryNote),
+      deliveryFile,
+      deliveryExpireDays: expireDaysInt(body.deliveryExpireDays),
+      deliveryMaxDownloads: nonNegativeInt(body.deliveryMaxDownloads, 0),
+      demoUrl: httpUrlOrNull(body.demoUrl),
+      gallery: JSON.stringify(gallery.slice(0, 20)),
+      detail: detailToColumn(body.detail),
+    },
+  };
+}

@@ -1,0 +1,107 @@
+import {
+  randomBytes,
+  scryptSync,
+  timingSafeEqual,
+  createHmac,
+} from "node:crypto";
+import { getSessionSecret } from "./secret";
+
+// —— 签名密钥 ——
+// 统一由 lib/secret.ts 解析：密钥必须跨构建 chunk 一致，
+// 否则「签发 token 的模块」与「校验 token 的模块」会各持一份随机值。
+const getSecret = getSessionSecret;
+
+// —— 密码哈希（scrypt，零额外依赖）——
+
+export function hashPassword(password: string): string {
+  const salt = randomBytes(16).toString("hex");
+  const hash = scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${hash}`;
+}
+
+export function verifyPassword(password: string, stored: string): boolean {
+  const [salt, hash] = stored.split(":");
+  if (!salt || !hash) return false;
+  const check = scryptSync(password, salt, 64);
+  const storedBuf = Buffer.from(hash, "hex");
+  if (check.length !== storedBuf.length) return false;
+  return timingSafeEqual(check, storedBuf);
+}
+
+// —— 通用签名 / 校验 ——
+
+function sign(payload: object): string {
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const sig = createHmac("sha256", getSecret())
+    .update(body)
+    .digest("base64url");
+  return `${body}.${sig}`;
+}
+
+function unsign<T extends { exp: number }>(token: string): T | null {
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+
+  const expected = createHmac("sha256", getSecret())
+    .update(body)
+    .digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length) return null;
+  if (!timingSafeEqual(sigBuf, expBuf)) return null;
+
+  try {
+    const payload = JSON.parse(Buffer.from(body, "base64url").toString());
+    if (typeof payload.exp !== "number" || payload.exp < Date.now()) {
+      return null;
+    }
+    return payload as T;
+  } catch {
+    return null;
+  }
+}
+
+// —— 管理员会话 Token ——
+
+export type SessionPayload = {
+  id: number;
+  username: string;
+  exp: number;
+};
+
+export function signToken(
+  payload: { id: number; username: string },
+  ttlMs = 7 * 24 * 3600 * 1000
+): string {
+  return sign({ ...payload, exp: Date.now() + ttlMs });
+}
+
+export function verifyToken(token: string): SessionPayload | null {
+  return unsign<SessionPayload>(token);
+}
+
+// —— 兑换领取凭证 ——
+// 兑换成功后写入签名 cookie，凭它才能在项目页看到交付内容。
+
+export const GRANT_TTL_MS = 30 * 24 * 3600 * 1000; // 30 天
+
+export function grantCookieName(projectId: string): string {
+  // cookie 名只允许 token 安全字符
+  return `grant_${projectId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+}
+
+export function signGrant(
+  projectId: string,
+  ttlMs = GRANT_TTL_MS
+): string {
+  return sign({ p: projectId, exp: Date.now() + ttlMs });
+}
+
+export function verifyGrant(
+  projectId: string,
+  token: string | undefined | null
+): boolean {
+  if (!token) return false;
+  const payload = unsign<{ p: string; exp: number }>(token);
+  return !!payload && payload.p === projectId;
+}

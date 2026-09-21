@@ -1,0 +1,139 @@
+import nodemailer from "nodemailer";
+import { getDb } from "./db";
+
+export type MailInput = {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+};
+
+type SmtpConfig = {
+  host: string;
+  port: number;
+  secure: boolean;
+  auth?: { user: string; pass: string };
+  // 忽略 TLS 证书校验（自建 / 内网证书不通配时才用）
+  tls?: { rejectUnauthorized: boolean };
+  ignoreSsl: boolean;
+};
+
+// 读取原始库值（不走 SETTING_DEFAULTS 回退）
+// 必须用原始值：否则 smtp_port 这类带默认值的字段永远返回 "465"，
+// 会把「用户明确留空」与「从未设置」两种状态混淆。
+function rawDbValue(key: string): string {
+  try {
+    const row = getDb()
+      .prepare("SELECT value FROM site_settings WHERE key = ?")
+      .get(key) as { value: string | null } | undefined;
+    return (row?.value ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function cfgBool(key: string, fallback: boolean): boolean {
+  const raw = rawDbValue(key).toLowerCase();
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  return fallback;
+}
+
+function smtpConfig(): SmtpConfig | null {
+  const host = rawDbValue("smtp_host");
+  if (!host) return null;
+
+  const port = Number(rawDbValue("smtp_port") || 465);
+  const user = rawDbValue("smtp_user");
+  const pass = rawDbValue("smtp_pass");
+  const ignoreSsl = cfgBool("smtp_ignore_ssl", false);
+
+  return {
+    host,
+    port,
+    secure: cfgBool("smtp_secure", port === 465),
+    auth: user ? { user, pass } : undefined,
+    // 仅在开启时注入 tls 选项，避免影响默认行为
+    ...(ignoreSsl ? { tls: { rejectUnauthorized: false } } : {}),
+    ignoreSsl,
+  };
+}
+
+export function isMailConfigured(): boolean {
+  return smtpConfig() !== null;
+}
+
+// 供后台 / 诊断使用：不含密码的配置快照
+export function describeMailConfig(): {
+  configured: boolean;
+  host: string;
+  port: number;
+  secure: boolean;
+  ignoreSsl: boolean;
+  from: string;
+} {
+  const cfg = smtpConfig();
+  return {
+    configured: cfg !== null,
+    host: cfg?.host ?? "",
+    port: cfg?.port ?? 0,
+    secure: cfg?.secure ?? false,
+    ignoreSsl: cfg?.ignoreSsl ?? false,
+    from: rawDbValue("smtp_from") || cfg?.auth?.user || "",
+  };
+}
+
+/**
+ * 所有邮件都会先落到 email_outbox 表（便于排查 / 邮件服务未配置时人工补发），
+ * 再尝试通过 SMTP 发送。
+ * 返回 "sent" | "failed" | "skipped"。
+ */
+export async function sendMail(
+  input: MailInput
+): Promise<"sent" | "failed" | "skipped"> {
+  const db = getDb();
+  const info = db
+    .prepare(
+      "INSERT INTO email_outbox (recipient, subject, body) VALUES (?, ?, ?)"
+    )
+    .run(input.to, input.subject, input.text);
+  const id = Number(info.lastInsertRowid);
+
+  const cfg = smtpConfig();
+  if (!cfg) {
+    db.prepare("UPDATE email_outbox SET status = 'skipped', error = ? WHERE id = ?").run(
+      "未配置 SMTP，请在后台「站点设置 → 邮件发送（SMTP）」中填写并保存",
+      id
+    );
+    return "skipped";
+  }
+
+  try {
+    // nodemailer 不认识自定义的 ignoreSsl 字段，发送前剥离
+    const transportOptions: Omit<SmtpConfig, "ignoreSsl"> = {
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
+      auth: cfg.auth,
+      ...(cfg.tls ? { tls: cfg.tls } : {}),
+    };
+    const transporter = nodemailer.createTransport(transportOptions);
+    await transporter.sendMail({
+      from: rawDbValue("smtp_from") || rawDbValue("smtp_user") || "no-reply@localhost",
+      to: input.to,
+      subject: input.subject,
+      text: input.text,
+      html: input.html,
+    });
+    db.prepare(
+      "UPDATE email_outbox SET status = 'sent', sent_at = datetime('now','localtime') WHERE id = ?"
+    ).run(id);
+    return "sent";
+  } catch (err) {
+    db.prepare("UPDATE email_outbox SET status = 'failed', error = ? WHERE id = ?").run(
+      String(err instanceof Error ? err.message : err).slice(0, 500),
+      id
+    );
+    return "failed";
+  }
+}
