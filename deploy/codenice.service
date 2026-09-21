@@ -1,0 +1,38 @@
+[Unit]
+Description=Codenice project resource site (Next.js)
+Documentation=https://nextjs.org/docs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=codenice
+Group=codenice
+WorkingDirectory=/opt/codenice
+
+Environment=NODE_ENV=production
+Environment=PORT=3789
+Environment=NEXT_TELEMETRY_DISABLED=1
+# 环境变量文件（含 ADMIN_SESSION_SECRET），不存在时忽略
+# 注：站点地址 / SMTP / Cookie Secure 等业务配置在后台「站点设置」里维护
+EnvironmentFile=-/opt/codenice/.env.local
+
+ExecStart=/usr/bin/npm start
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=20
+
+# —— 基础加固 ——
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/codenice/data /opt/codenice/storage
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=codenice
+
+[Install]
+WantedBy=multi-user.target

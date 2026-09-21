@@ -1,0 +1,15 @@
+node_modules
+.next
+.git
+.gitignore
+data
+storage
+backups
+npm-debug.log*
+.env*
+!.env.example
+*.md
+!README.md
+.vscode
+.idea
+.DS_Store
