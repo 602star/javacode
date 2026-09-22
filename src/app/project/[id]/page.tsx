@@ -6,7 +6,7 @@ import {
   getProjectById,
   getProjects,
   incrementViews,
-  hasDelivery,
+  getProjectForDelivery,
 } from "@/lib/projects";
 import { grantCookieName } from "@/lib/crypto";
 import {
@@ -40,19 +40,26 @@ export async function generateMetadata({
 
 // 交付区块：已解锁显示限时下载入口，未解锁提示兑换 / 登录找回
 function DeliveryBlock({
-  project,
+  delivery,
   unlocked,
   grant,
   notice,
   loggedIn,
 }: {
-  project: NonNullable<ReturnType<typeof getProjectById>>;
+  /** 交付相关字段。类型上强制要求调用方显式传入，
+   *  避免把不含交付信息的公开投影误当作已解锁数据。 */
+  delivery: {
+    url?: string;
+    code?: string;
+    note?: string;
+    file?: string;
+  };
   unlocked: boolean;
   grant: GrantRow | null;
   notice: string | null;
   loggedIn: boolean;
 }) {
-  const configured = hasDelivery(project);
+  const configured = Boolean(delivery.url || delivery.code || delivery.note || delivery.file);
 
   if (!unlocked) {
     return (
@@ -107,7 +114,7 @@ function DeliveryBlock({
           href={`/api/download/${grant.token}`}
           className="mt-3 block rounded-lg bg-success px-4 py-2.5 text-center text-sm font-semibold text-white transition-colors hover:opacity-90"
         >
-          ⬇ 下载交付内容{project.deliveryFile ? "" : " / 打开网盘地址"}
+          ⬇ 下载交付内容{delivery.file ? "" : " / 打开网盘地址"}
         </a>
       )}
 
@@ -122,18 +129,18 @@ function DeliveryBlock({
         </div>
       )}
 
-      {project.deliveryCode && (
+      {delivery.code && (
         <div className="mt-3 flex items-center justify-between rounded-lg bg-surface px-3 py-2 text-sm">
           <span className="text-muted">提取码</span>
           <span className="font-mono font-semibold text-ink">
-            {project.deliveryCode}
+            {delivery.code}
           </span>
         </div>
       )}
 
-      {project.deliveryNote && (
+      {delivery.note && (
         <p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-ink-soft">
-          {project.deliveryNote}
+          {delivery.note}
         </p>
       )}
 
@@ -178,6 +185,9 @@ export default async function ProjectPage({
 
   const state = grant ? checkGrantState(grant) : null;
   const unlocked = Boolean(grant && state?.ok);
+
+  // 交付字段只在解锁后才读取，避免进入未授权页面的载荷
+  const deliveryInfo = unlocked ? getProjectForDelivery(project.id) : undefined;
   const notice =
     grant && state && !state.ok ? `${state.message}，请联系管理员重新发放。` : null;
 
@@ -327,7 +337,12 @@ export default async function ProjectPage({
           {/* 交付内容 */}
           <div className="mt-6">
             <DeliveryBlock
-              project={project}
+              delivery={{
+                url: deliveryInfo?.deliveryUrl,
+                code: deliveryInfo?.deliveryCode,
+                note: deliveryInfo?.deliveryNote,
+                file: deliveryInfo?.deliveryFile,
+              }}
               unlocked={unlocked}
               grant={grant}
               notice={notice}

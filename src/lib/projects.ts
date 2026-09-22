@@ -50,6 +50,15 @@ type ProjectRow = {
   detail: string | null;
 };
 
+/**
+ * 公开可见的项目投影。
+ *
+ * 刻意排除 deliveryUrl / deliveryCode / deliveryNote / deliveryFile：
+ * 这些字段一旦进入返回值，就会被服务端组件序列化进 RSC 载荷发给浏览器，
+ * 未登录访客查看网页源码即可拿到网盘地址与提取码，等于绕过付费。
+ *
+ * 需要交付信息时用 withDelivery()，且只在核销校验通过后调用。
+ */
 function rowToProject(row: ProjectRow): Project {
   let tags: string[] = [];
   try {
@@ -68,10 +77,7 @@ function rowToProject(row: ProjectRow): Project {
     price: row.price ?? undefined,
     updatedAt: row.updated_at,
     videoId: row.video_id ?? undefined,
-    deliveryUrl: row.delivery_url ?? undefined,
-    deliveryCode: row.delivery_code ?? undefined,
-    deliveryNote: row.delivery_note ?? undefined,
-    deliveryFile: row.delivery_file ?? undefined,
+    // 交付字段不在此注入，见函数上方说明
     deliveryExpireDays: row.delivery_expire_days ?? 0,
     deliveryMaxDownloads: row.delivery_max_downloads ?? 0,
     demoUrl: row.demo_url ?? undefined,
@@ -85,6 +91,34 @@ function rowToProject(row: ProjectRow): Project {
     })(),
     detail: normalizeDetail(row.detail),
   };
+}
+
+/**
+ * 补上交付字段（仅限已通过核销 / 凭证校验后调用）。
+ * 与 rowToProject 分开，避免"不小心把敏感字段发给所有人"。
+ */
+export function withDelivery(row: ProjectRow): Project {
+  return {
+    ...rowToProject(row),
+    deliveryUrl: row.delivery_url ?? undefined,
+    deliveryCode: row.delivery_code ?? undefined,
+    deliveryNote: row.delivery_note ?? undefined,
+    deliveryFile: row.delivery_file ?? undefined,
+  };
+}
+
+/**
+ * 取「含交付字段」的已发布项目。
+ *
+ * 仅供已通过核销 / 凭证校验的调用方使用（详情页解锁后、兑换接口）。
+ * 常规页面渲染一律用 getProjectById()，避免交付信息进入 RSC 载荷。
+ */
+export function getProjectForDelivery(id: string): Project | undefined {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM projects WHERE id = ? AND status = 'published'")
+    .get(id) as ProjectRow | undefined;
+  return row ? withDelivery(row) : undefined;
 }
 
 // 前台：只读已发布项目

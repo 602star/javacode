@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getDb } from "@/lib/db";
 import {
-  getProjectById,
+  getProjectForDelivery,
   hasDelivery,
   resolveExpireDays,
   resolveMaxDownloads,
@@ -34,7 +34,7 @@ function siteBase(req: NextRequest): string {
 
 // 交付内容的对外呈现：不再直接回显裸网盘地址，而是签发限时下载凭证
 function deliveryPayload(
-  project: ReturnType<typeof getProjectById>,
+  project: ReturnType<typeof getProjectForDelivery>,
   grant: GrantRow | null,
   base: string
 ) {
@@ -116,7 +116,8 @@ export async function POST(req: NextRequest) {
     if (user) {
       const existing = findUserGrantForProject(user.id, row.project_id);
       if (existing) {
-        const project = getProjectById(row.project_id);
+        // 已持有凭证 → 需回显交付信息，故取含交付字段的投影
+        const project = getProjectForDelivery(row.project_id);
         const state = checkGrantState(existing);
         return NextResponse.json({
           ok: true,
@@ -152,7 +153,8 @@ export async function POST(req: NextRequest) {
   ).run(ip, code);
   logRedeem(row.project_id, "success");
 
-  const project = getProjectById(row.project_id);
+  // 核销成功 → 需返回交付信息
+  const project = getProjectForDelivery(row.project_id);
   const settings = getSettings();
 
   // —— 生成交付凭证（写库，可撤销 / 可过期 / 可计数）——
