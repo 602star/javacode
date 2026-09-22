@@ -174,6 +174,15 @@ schtasks /create /tn "Codenice DB Backup" /tr "Z:\路径\scripts\backup-db.bat" 
 | `ADMIN_SESSION_SECRET` | 生产推荐 | 后台会话、用户会话、下载凭证的签名密钥。**未设置时会在 `data/.session-secret` 自动生成并落盘一份随机密钥**（重启不失效）；删除该文件会导致所有登录与下载凭证失效。生成：`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 | `BACKUP_KEEP` | 可选 | 备份保留份数，默认 30 |
 
+> **关于限流**：接口限流取 `X-Forwarded-For` 的**最右段**。反向代理用
+> `$proxy_add_x_forwarded_for`（追加）或 `$remote_addr`（覆写）时，
+> 最右段都是代理看到的真实客户端地址。
+>
+> 若服务**直连公网**（前面没有代理），该头可被客户端伪造，按 IP 的限流
+> 会被绕过——因此所有限流点都额外加了一道**不分 IP 的全站上限**作为兜底，
+> 即使轮换假 IP 也无法获得无限尝试次数。要彻底解决，请在 Nginx 等
+> 入口层再做一层限流。
+
 > `NEXT_PUBLIC_SITE_URL`、`COOKIE_SECURE`、`SMTP_*` **已废弃，不再读取**。
 > 这些配置统一在后台维护，保存后立即生效、无需重启：
 >
@@ -304,7 +313,9 @@ ADMIN_SESSION_SECRET=<你的密钥> npm start
 ## 上线前检查清单
 
 - [ ] 修改默认管理员密码（`admin123`）
+- [ ] 再建一个备用超管，避免密码丢失后无法进入后台（见下方「管理员账号」）
 - [ ] 设置 `ADMIN_SESSION_SECRET` 环境变量
+- [ ] 前面有反向代理时，建议在 Nginx 层再加一道接口限流（应用内已有全站兜底）
 - [ ] 在「站点设置 → 品牌」填写站点名、**站点地址**、Logo 字
 - [ ] 在「站点设置」填写页脚、备案号、客服二维码、通知邮箱
 - [ ] 需要发邮件时，在「站点设置 → 邮件发送（SMTP）」配置并用「发送测试邮件」验证
@@ -314,3 +325,27 @@ ADMIN_SESSION_SECRET=<你的密钥> npm start
 - [ ] 按需收紧「站点设置 → 通知与交付」里的下载有效期与次数上限
 - [ ] 配置 `data/` 与 `storage/` 定期备份
 - [ ] 生产环境使用 HTTPS（会话 cookie 在 production 下为 `secure`）
+
+## 管理员账号
+
+后台「管理员」页面只有已登录的超管能进。如果唯一的超管密码丢失，
+就只能手改数据库。因此建议：
+
+1. 保留**至少两个超管**（后台「管理员」页可直接添加）
+2. 或将备用超管的密码存在密码管理器里
+
+万一完全进不去，用命令行工具抢救：
+
+```bash
+# 创建超管
+npx tsx scripts/create-admin.ts backup '你的强密码'
+
+# 用户名已存在时，用它重置密码
+npx tsx scripts/create-admin.ts admin '新密码'
+
+# 创建普通管理员（看不到系统设置 / 日志 / 管理员页）
+npx tsx scripts/create-admin.ts ops '你的强密码' --role=admin
+```
+
+密码只从命令行参数读取，不会写入日志或落盘。工具执行后会提示当前
+启用的超管数量。
