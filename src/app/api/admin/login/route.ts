@@ -4,11 +4,16 @@ import { getDb } from "@/lib/db";
 import { verifyPassword, signToken } from "@/lib/crypto";
 import { ADMIN_COOKIE } from "@/lib/auth";
 import { isSecureRequest } from "@/lib/cookie-secure";
-import { createRateLimiter, getClientIp } from "@/lib/rate-limit";
+import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { logAdmin, logAnonymous } from "@/lib/admin-log";
 
-// 防暴力破解：同一 IP 5 分钟内最多 8 次登录尝试
-const checkRate = createRateLimiter(8, 5 * 60 * 1000);
+// 防暴力破解：同一 IP 5 分钟 8 次；全站兜底 5 分钟 300 次
+// （后者用于抵御伪造 X-Forwarded-For 轮换 IP 的情况）
+const checkRate = createGuardedLimiter({
+  perIpMax: 8,
+  windowMs: 5 * 60 * 1000,
+  globalMax: 300,
+});
 
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);

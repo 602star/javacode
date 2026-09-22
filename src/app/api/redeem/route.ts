@@ -7,7 +7,7 @@ import {
   resolveExpireDays,
   resolveMaxDownloads,
 } from "@/lib/projects";
-import { createRateLimiter, getClientIp } from "@/lib/rate-limit";
+import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { grantCookieName } from "@/lib/crypto";
 import { isSecureRequest } from "@/lib/cookie-secure";
 import { sendMail } from "@/lib/mailer";
@@ -21,8 +21,13 @@ import {
 import { getSettings } from "@/lib/settings";
 import { getSiteUrl } from "@/lib/site-url";
 
-// 防暴力破解：同一 IP 每分钟最多 10 次兑换尝试
-const checkRate = createRateLimiter(10, 60 * 1000);
+// 防暴力破解：同一 IP 每分钟 10 次；全站兜底每分钟 300 次
+// （兑换码是短字符串，必须挡住轮换 IP 的枚举）
+const checkRate = createGuardedLimiter({
+  perIpMax: 10,
+  windowMs: 60 * 1000,
+  globalMax: 300,
+});
 
 function isEmail(v: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
@@ -147,31 +152,61 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // —— 核销 ——
-  db.prepare(
-    "UPDATE redeem_codes SET status = 'used', redeemed_at = datetime('now','localtime'), redeemed_ip = ? WHERE code = ?"
-  ).run(ip, code);
-  logRedeem(row.project_id, "success");
-
-  // 核销成功 → 需返回交付信息
+  // —— 核销 + 建凭证 + 写日志：三步要么全成，要么全不成 ——
+  //
+  // 中途失败（磁盘满、进程被杀）若不回滚，会出现「码已标记已用、
+  // 用户却拿不到凭证」的资损，且用户无法自行重试。
+  //
+  // UPDATE 带 status='unused' 条件并检查 changes：即使将来改成多进程，
+  // 也只有一个请求能拿到 changes=1，其余视为已被抢先核销。
   const project = getProjectForDelivery(row.project_id);
   const settings = getSettings();
 
-  // —— 生成交付凭证（写库，可撤销 / 可过期 / 可计数）——
-  const grant = createGrant({
-    projectId: row.project_id,
-    userId: user?.id ?? null,
-    code,
-    expireDays: resolveExpireDays(
-      project?.deliveryExpireDays,
-      Number(settings.download_expire_days)
-    ),
-    maxDownloads: resolveMaxDownloads(
-      project?.deliveryMaxDownloads,
-      Number(settings.download_max_downloads)
-    ),
-    source: "redeem",
+  const commit = db.transaction((): GrantRow | null => {
+    const res = db
+      .prepare(
+        `UPDATE redeem_codes
+            SET status = 'used',
+                redeemed_at = datetime('now','localtime'),
+                redeemed_ip = ?
+          WHERE code = ? AND status = 'unused'`
+      )
+      .run(ip, code);
+
+    // 已被并发请求抢先核销
+    if (res.changes === 0) return null;
+
+    logRedeem(row.project_id, "success");
+
+    return createGrant({
+      projectId: row.project_id,
+      userId: user?.id ?? null,
+      code,
+      expireDays: resolveExpireDays(
+        project?.deliveryExpireDays,
+        Number(settings.download_expire_days)
+      ),
+      maxDownloads: resolveMaxDownloads(
+        project?.deliveryMaxDownloads,
+        Number(settings.download_max_downloads)
+      ),
+      source: "redeem",
+    });
   });
+
+  const grant = commit();
+
+  if (!grant) {
+    // 极端并发下的兜底：码刚被别的请求核销掉
+    logRedeem(row.project_id, "fail");
+    return NextResponse.json(
+      {
+        ok: false,
+        message: "兑换码已被使用，请确认是否重复提交。",
+      },
+      { status: 409 }
+    );
+  }
 
   // 仍然写 cookie，保证未登录用户也能在本机访问交付内容
   if (grant) {

@@ -24,6 +24,10 @@ export function getDb(): Database.Database {
   _db = new Database(DB_PATH);
   _db.pragma("journal_mode = WAL");
   _db.pragma("foreign_keys = ON");
+  // 写锁冲突时等待而非立即报错。
+  // 默认 0 会让并发写直接抛 SQLITE_BUSY，而调用方多处 catch{} 会把它
+  // 静默吞掉，表现为日志莫名丢失。5s 足够覆盖 checkpoint 等短暂争用。
+  _db.pragma("busy_timeout = 5000");
   migrate(_db);
   seed(_db);
   return _db;

@@ -3,10 +3,14 @@ import { verifyUserLogin, touchUserLogin } from "@/lib/users";
 import { signUserToken, USER_COOKIE, USER_SESSION_TTL_MS } from "@/lib/session";
 import { userCookieOptions } from "@/lib/user-auth";
 import { isSecureRequest } from "@/lib/cookie-secure";
-import { createRateLimiter, getClientIp } from "@/lib/rate-limit";
+import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 
 // 防撞库：同 IP 每分钟最多 8 次登录尝试
-const checkRate = createRateLimiter(8, 60 * 1000);
+const checkRate = createGuardedLimiter({
+  perIpMax: 8,
+  windowMs: 60 * 1000,
+  globalMax: 600,
+});
 
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
