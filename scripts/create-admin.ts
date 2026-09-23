@@ -43,6 +43,11 @@ if (password.length < 8) {
   process.exit(1);
 }
 
+// 重置密码并作废旧会话（token_version + 1）
+const ADMIN_RESET_SQL =
+  "UPDATE admins SET password_hash = ?, role = ?, status = 'active', " +
+  "token_version = token_version + 1 WHERE id = ?";
+
 const db = getDb();
 
 const exists = db
@@ -50,11 +55,11 @@ const exists = db
   .get(username) as { id: number } | undefined;
 
 if (exists) {
-  // 已存在则重置密码，便于找回访问
-  db.prepare(
-    "UPDATE admins SET password_hash = ?, role = ?, status = 'active' WHERE id = ?"
-  ).run(hashPassword(password), role, exists.id);
-  console.log(`已重置密码: ${username}（角色 ${role}，状态 active）`);
+  // 已存在则重置密码，便于找回访问。
+  // 同时自增 token_version，作废该账号此前签发的所有会话
+  // （密码可能是在账号被盗的情况下才重置的）。
+  db.prepare(ADMIN_RESET_SQL).run(hashPassword(password), role, exists.id);
+  console.log(`已重置密码: ${username}（角色 ${role}，状态 active，旧会话已失效）`);
 } else {
   db.prepare(
     "INSERT INTO admins (username, password_hash, role, status) VALUES (?, ?, ?, 'active')"

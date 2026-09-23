@@ -5,6 +5,7 @@
 //   - sourceId / slug 仅用于对照与追溯，不作为主键；主键由后端生成，绝不冲突
 //   - 整个批量导入包在一个事务里：任一致命错误则整批回滚，不留半成品
 
+import { randomBytes } from "node:crypto";
 import { getDb } from "./db";
 import { createCategory } from "./categories";
 import { createTag } from "./tags";
@@ -25,6 +26,8 @@ export type ImportItemResult = {
 
 export type ImportReport = {
   ok: boolean;
+  /** 部分成功：有项目写入成功、同时也有项目失败（导入即新建，不回滚已成功项） */
+  partial: boolean;
   created: number;
   failed: number;
   items: ImportItemResult[];
@@ -34,14 +37,17 @@ export type ImportReport = {
   error?: string; // 致命错误（结构非法等）
 };
 
-// 生成不与现有记录冲突的主键：Date.now() 递增，必要时追加后缀
+// 生成不与现有记录冲突的主键。
+// 仅靠 Date.now() 时，同一毫秒内的两个导入请求会各自读到相同的 existingIds
+// 而生成同一个 id，第二个 INSERT 抛 UNIQUE 约束失败（导入报告出现莫名单条失败）。
+// 追加随机后缀把碰撞概率降到可忽略。
 function makeId(existing: Set<string>): string {
   const base = Date.now();
-  let id = String(base);
+  let id = `${base}-${randomBytes(3).toString("hex")}`;
   let n = 0;
   while (existing.has(id)) {
     n += 1;
-    id = `${base}-${n}`;
+    id = `${base}-${randomBytes(3).toString("hex")}-${n}`;
   }
   existing.add(id);
   return id;
@@ -65,6 +71,7 @@ export function importProjectPackage(
   if (!validated.ok) {
     return {
       ok: false,
+      partial: false,
       created: 0,
       failed: 0,
       items: [],
@@ -183,6 +190,7 @@ export function importProjectPackage(
   } catch (e) {
     return {
       ok: false,
+      partial: false,
       created: 0,
       failed: pkg.projects.length,
       items,
@@ -197,7 +205,10 @@ export function importProjectPackage(
   const failed = items.length - created;
 
   return {
+    // ok 表示「整批全部成功」；部分成功用 partial 明确区分，
+    // 避免前端把「已写入 3 个」误读为「完全失败」。
     ok: failed === 0,
+    partial: failed > 0 && created > 0,
     created,
     failed,
     items,

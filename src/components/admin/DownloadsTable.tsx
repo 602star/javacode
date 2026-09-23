@@ -71,6 +71,7 @@ export default function DownloadsTable() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="搜索项目 / 邮箱 / IP"
+            aria-label="搜索下载记录"
             className="w-52 rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
           <button

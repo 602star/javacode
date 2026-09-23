@@ -68,10 +68,10 @@ export async function PATCH(
     if (pwd.length < 6) {
       return NextResponse.json({ error: "密码至少 6 位" }, { status: 400 });
     }
-    db.prepare("UPDATE admins SET password_hash = ? WHERE id = ?").run(
-      hashPassword(pwd),
-      targetId
-    );
+    // 重置密码同时自增 token_version：作废该账号此前签发的所有会话
+    db.prepare(
+      "UPDATE admins SET password_hash = ?, token_version = token_version + 1 WHERE id = ?"
+    ).run(hashPassword(pwd), targetId);
     logAdmin(
       session,
       "admin.reset_password",

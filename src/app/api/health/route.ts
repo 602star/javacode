@@ -26,10 +26,12 @@ export async function GET() {
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {
+    // health 通常公开：只回固定文案，内部错误（SQLite 报错串、路径）仅写日志
+    console.error("[health] 健康检查失败", err);
     return NextResponse.json(
       {
         status: "error",
-        message: err instanceof Error ? err.message : String(err),
+        message: "数据库不可用",
       },
       { status: 503, headers: { "Cache-Control": "no-store" } }
     );

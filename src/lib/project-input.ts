@@ -55,6 +55,14 @@ const nonNegativeInt = (v: unknown, fallback = 0): number => {
   return Math.min(n, 100000);
 };
 
+// 更新时间：必须是 YYYY-MM-DD。非法值若原样入库，sitemap 的
+// new Date(p.updatedAt) 会抛 "Invalid time value" 导致整个 sitemap 路由 500。
+const isoDateOrNull = (v: unknown): string | null => {
+  const s = trimOrNull(v);
+  if (!s) return null;
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+};
+
 // 有效期：-1 = 永久有效，0 = 跟随站点默认，>0 = 指定天数
 const expireDaysInt = (v: unknown): number => {
   const n = Math.floor(Number(v));
@@ -107,7 +115,7 @@ export function parseProjectInput(
       videoId: trimOrNull(body.videoId),
       status: status === "draft" ? "draft" : "published",
       updatedAt:
-        trimOrNull(body.updatedAt) ?? new Date().toISOString().slice(0, 10),
+        isoDateOrNull(body.updatedAt) ?? new Date().toISOString().slice(0, 10),
       deliveryUrl: httpUrlOrNull(body.deliveryUrl),
       deliveryCode: trimOrNull(body.deliveryCode),
       deliveryNote: trimOrNull(body.deliveryNote),

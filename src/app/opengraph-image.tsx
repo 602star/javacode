@@ -7,6 +7,9 @@ export const alt = "站点预览图";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
+// 图片内容来自后台站点设置，构建期固化会让改站点名后分享卡片仍是旧图。
+export const revalidate = 3600;
+
 // 兜底版式：不含任何文字，纯品牌渐变（无需字体）
 function plainImage() {
   return new ImageResponse(

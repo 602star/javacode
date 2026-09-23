@@ -7,6 +7,9 @@ export const metadata: Metadata = {
   description: "使用购买到的兑换码，兑换对应项目源码。",
 };
 
+// 说明：页面壳（Header 里的用户区）在服务端读取会话 cookie，
+// 因此本页随请求动态渲染，后台改站点设置后刷新即生效，无需额外 revalidate。
+
 export default function RedeemPage() {
   return (
     <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6">

@@ -24,57 +24,59 @@ function parsePrice(v: string | null): number {
 
 export default function Dashboard() {
   const db = getDb();
-  const count = (sql: string) => (db.prepare(sql).get() as { c: number }).c;
 
-  const stats = {
-    projects: count("SELECT COUNT(*) AS c FROM projects"),
-    published: count(
-      "SELECT COUNT(*) AS c FROM projects WHERE status = 'published'"
-    ),
-    codes: count("SELECT COUNT(*) AS c FROM redeem_codes"),
-    usedCodes: count(
-      "SELECT COUNT(*) AS c FROM redeem_codes WHERE status = 'used'"
-    ),
-    unusedCodes: count(
-      "SELECT COUNT(*) AS c FROM redeem_codes WHERE status = 'unused'"
-    ),
-    totalViews: count("SELECT COALESCE(SUM(views), 0) AS c FROM projects"),
-    redeemSuccess: count(
-      "SELECT COUNT(*) AS c FROM redeem_logs WHERE result = 'success'"
-    ),
-    redeemFail: count(
-      "SELECT COUNT(*) AS c FROM redeem_logs WHERE result = 'fail'"
-    ),
-    pageViews: count("SELECT COUNT(*) AS c FROM page_views"),
-    todayViews: count(
-      "SELECT COUNT(*) AS c FROM page_views WHERE date(created_at) = date('now','localtime')"
-    ),
-    emails: count("SELECT COUNT(*) AS c FROM email_outbox"),
-    emailsPending: count(
-      "SELECT COUNT(*) AS c FROM email_outbox WHERE status IN ('skipped','failed','pending')"
-    ),
-    users: count("SELECT COUNT(*) AS c FROM users"),
-    activeGrants: count(
-      `SELECT COUNT(*) AS c FROM access_grants g
-        WHERE g.revoked = 0
-          AND (g.expires_at IS NULL OR g.expires_at > datetime('now','localtime'))
-          AND (g.max_downloads = 0 OR g.download_count < g.max_downloads)`
-    ),
-    revokedGrants: count(
-      "SELECT COUNT(*) AS c FROM access_grants WHERE revoked = 1"
-    ),
-    downloads: count("SELECT COUNT(*) AS c FROM download_logs WHERE result = 'success'"),
-    deniedDownloads: count(
-      "SELECT COUNT(*) AS c FROM download_logs WHERE result = 'denied'"
-    ),
-    noDelivery: count(
-      `SELECT COUNT(*) AS c FROM projects
-        WHERE status = 'published'
-          AND (delivery_url IS NULL OR delivery_url = '')
-          AND (delivery_note IS NULL OR delivery_note = '')
-          AND (delivery_file IS NULL OR delivery_file = '')`
-    ),
+  type Stats = {
+    projects: number;
+    published: number;
+    codes: number;
+    usedCodes: number;
+    unusedCodes: number;
+    totalViews: number;
+    redeemSuccess: number;
+    redeemFail: number;
+    pageViews: number;
+    todayViews: number;
+    emails: number;
+    emailsPending: number;
+    users: number;
+    activeGrants: number;
+    revokedGrants: number;
+    downloads: number;
+    deniedDownloads: number;
+    noDelivery: number;
   };
+
+  // 单条多标量子查询取代 17 次独立 COUNT：此前每次打开仪表盘都要查库 20+ 次
+  const stats = db
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM projects) AS projects,
+        (SELECT COUNT(*) FROM projects WHERE status = 'published') AS published,
+        (SELECT COUNT(*) FROM redeem_codes) AS codes,
+        (SELECT COUNT(*) FROM redeem_codes WHERE status = 'used') AS usedCodes,
+        (SELECT COUNT(*) FROM redeem_codes WHERE status = 'unused') AS unusedCodes,
+        (SELECT COALESCE(SUM(views), 0) FROM projects) AS totalViews,
+        (SELECT COUNT(*) FROM redeem_logs WHERE result = 'success') AS redeemSuccess,
+        (SELECT COUNT(*) FROM redeem_logs WHERE result = 'fail') AS redeemFail,
+        (SELECT COUNT(*) FROM page_views) AS pageViews,
+        (SELECT COUNT(*) FROM page_views WHERE created_at >= date('now','localtime')) AS todayViews,
+        (SELECT COUNT(*) FROM email_outbox) AS emails,
+        (SELECT COUNT(*) FROM email_outbox WHERE status IN ('skipped','failed','pending')) AS emailsPending,
+        (SELECT COUNT(*) FROM users) AS users,
+        (SELECT COUNT(*) FROM access_grants g
+          WHERE g.revoked = 0
+            AND (g.expires_at IS NULL OR g.expires_at > datetime('now','localtime'))
+            AND (g.max_downloads = 0 OR g.download_count < g.max_downloads)) AS activeGrants,
+        (SELECT COUNT(*) FROM access_grants WHERE revoked = 1) AS revokedGrants,
+        (SELECT COUNT(*) FROM download_logs WHERE result = 'success') AS downloads,
+        (SELECT COUNT(*) FROM download_logs WHERE result = 'denied') AS deniedDownloads,
+        (SELECT COUNT(*) FROM projects
+          WHERE status = 'published'
+            AND (delivery_url IS NULL OR delivery_url = '')
+            AND (delivery_note IS NULL OR delivery_note = '')
+            AND (delivery_file IS NULL OR delivery_file = '')) AS noDelivery`
+    )
+    .get() as Stats;
 
   // 收入估算：已核销兑换码 × 项目价格（无订单模块，仅供粗略参考）
   const priceRows = db

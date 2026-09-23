@@ -67,10 +67,16 @@ export type SessionPayload = {
   id: number;
   username: string;
   exp: number;
+  /**
+   * 会话版本号，与 admins.token_version 对应。
+   * 改密码 / 重置密码时服务端自增该列，使此前签发的所有 token 立即失效。
+   * 旧 token 无此字段时视为 0，与历史库默认值一致。
+   */
+  ver?: number;
 };
 
 export function signToken(
-  payload: { id: number; username: string },
+  payload: { id: number; username: string; ver?: number },
   ttlMs = 7 * 24 * 3600 * 1000
 ): string {
   return sign({ ...payload, exp: Date.now() + ttlMs });

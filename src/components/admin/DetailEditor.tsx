@@ -59,6 +59,7 @@ export default function DetailEditor({
                     set({ techStack: next });
                   }}
                   placeholder="标签，如 后端"
+                  aria-label={`第 ${i + 1} 项技术栈名称`}
                   className={inputCls}
                 />
                 <input
@@ -69,11 +70,13 @@ export default function DetailEditor({
                     set({ techStack: next });
                   }}
                   placeholder="说明，如 Spring Boot 3.2、MyBatis-Plus"
+                  aria-label={`第 ${i + 1} 项技术栈说明`}
                   className={inputCls}
                 />
                 <button
                   type="button"
                   className={smallBtn}
+                  aria-label="删除该技术栈项"
                   onClick={() =>
                     set({
                       techStack: value.techStack.filter((_, j) => j !== i),

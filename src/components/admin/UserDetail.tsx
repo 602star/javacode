@@ -83,11 +83,16 @@ export default function UserDetail({ id }: { id: number }) {
     const next = data.user.status === "active" ? "banned" : "active";
     const label = next === "banned" ? "禁用" : "启用";
     if (!confirm(`确定${label}用户「${data.user.email}」？`)) return;
-    await fetch(`/api/admin/users/${id}`, {
+    const res = await fetch(`/api/admin/users/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: next }),
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      alert(err.error || `${label}失败，请重试`);
+      return;
+    }
     window.location.reload();
   }
 
@@ -164,10 +169,12 @@ export default function UserDetail({ id }: { id: number }) {
       </div>
 
       {/* —— Tab —— */}
-      <div className="mt-6 flex gap-1 border-b border-line">
+      <div role="tablist" className="mt-6 flex gap-1 border-b border-line">
         {tabs.map((t) => (
           <button
             key={t.key}
+            role="tab"
+            aria-selected={tab === t.key}
             onClick={() => setTab(t.key)}
             className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
               tab === t.key

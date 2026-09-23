@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { normalizeDetail } from "@/lib/detail";
@@ -90,5 +91,8 @@ export async function POST(req: NextRequest) {
   }
 
   logAdmin(session, "project.create", id, d.title, getClientIp(req));
+  // 新项目立即出现在首页与 sitemap
+  revalidatePath("/");
+  revalidatePath("/sitemap.xml");
   return NextResponse.json({ ok: true, id });
 }

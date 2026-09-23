@@ -17,9 +17,9 @@ export type AdminSession = SessionPayload & {
 /**
  * 校验会话。
  *
- * 不只验签名，还回查数据库确认账号仍然存在、且未被停用。
+ * 不只验签名，还回查数据库确认账号仍然存在、未被停用，且 token 版本一致。
  * 角色也从库里取最新值，这样改角色 / 停用账号可立即生效，
- * 不必等 7 天 token 过期。
+ * 不必等 7 天 token 过期；改密码会自增 token_version，令旧 token 立即失效。
  */
 export async function getSession(): Promise<AdminSession | null> {
   const token = (await cookies()).get(ADMIN_COOKIE)?.value;
@@ -30,12 +30,23 @@ export async function getSession(): Promise<AdminSession | null> {
 
   try {
     const row = getDb()
-      .prepare("SELECT id, username, role, status FROM admins WHERE id = ?")
+      .prepare(
+        "SELECT id, username, role, status, token_version FROM admins WHERE id = ?"
+      )
       .get(payload.id) as
-      | { id: number; username: string; role: string; status: string }
+      | {
+          id: number;
+          username: string;
+          role: string;
+          status: string;
+          token_version: number | null;
+        }
       | undefined;
     // 账号已被删除 / 停用 → 会话立即失效
     if (!row || row.status !== "active") return null;
+
+    // 版本不一致 → 该 token 已被改密码 / 重置密码作废
+    if ((payload.ver ?? 0) !== (row.token_version ?? 0)) return null;
 
     return {
       ...payload,

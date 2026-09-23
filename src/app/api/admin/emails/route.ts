@@ -38,7 +38,11 @@ export async function GET(req: NextRequest) {
 
   const rows = db
     .prepare(
-      `SELECT * FROM email_outbox ${where} ORDER BY id DESC LIMIT ? OFFSET ?`
+      // 不回传完整 body：其中含明文下载链接与兑换码，
+      // 列表页批量返回等于把所有历史交付凭证暴露给任何一个管理员。
+      `SELECT id, recipient, subject, status, error, created_at, sent_at,
+              substr(body, 1, 200) AS body_preview
+         FROM email_outbox ${where} ORDER BY id DESC LIMIT ? OFFSET ?`
     )
     .all(...args, pageSize, (page - 1) * pageSize);
 

@@ -72,11 +72,16 @@ export default function GrantsManager() {
     if (!confirm(`确定对「${g.project_title ?? g.project_id}」的凭证执行「${label}」？`))
       return;
 
-    await fetch(`/api/admin/grants/${g.id}`, {
+    const res = await fetch(`/api/admin/grants/${g.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, ...extra }),
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || "操作失败，请重试");
+      return;
+    }
     load();
   }
 
@@ -105,6 +110,7 @@ export default function GrantsManager() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="搜索项目 / 邮箱 / 兑换码"
+            aria-label="搜索交付凭证"
             className="w-56 rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
           <button

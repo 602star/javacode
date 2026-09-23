@@ -46,7 +46,12 @@ function smtpConfig(): SmtpConfig | null {
   const port = Number(rawDbValue("smtp_port") || 465);
   const user = rawDbValue("smtp_user");
   const pass = rawDbValue("smtp_pass");
-  const ignoreSsl = cfgBool("smtp_ignore_ssl", false);
+  // 「忽略 TLS 证书校验」需部署环境显式授权，后台开关单独无法开启：
+  // 否则超管在 UI 上一键就能把邮件传输加密变成摆设（可被中间人读走
+  // 兑换码与下载链接），而 UI 只有一行弱提示。
+  const ignoreSsl =
+    process.env.ALLOW_INSECURE_SMTP === "true" &&
+    cfgBool("smtp_ignore_ssl", false);
 
   return {
     host,

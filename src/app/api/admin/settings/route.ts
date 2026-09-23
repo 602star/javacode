@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { requireSuper } from "@/lib/auth";
 import { getSettings, updateSettings } from "@/lib/settings";
 import { logAdmin } from "@/lib/admin-log";
@@ -46,6 +47,11 @@ export async function PUT(req: NextRequest) {
   if (n === 0) {
     return NextResponse.json({ error: "没有可更新的设置项" }, { status: 400 });
   }
+
+  // 站点设置影响 Header/Footer/sitemap/robots 等被 ISR 缓存的壳，主动失效。
+  revalidatePath("/", "layout");
+  revalidatePath("/sitemap.xml");
+  revalidatePath("/robots.txt");
 
   logAdmin(session, "settings.update", null, `更新 ${n} 项`, getClientIp(req));
   return NextResponse.json({

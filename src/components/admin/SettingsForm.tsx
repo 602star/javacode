@@ -138,7 +138,7 @@ export default function SettingsForm() {
             <div className="mt-4 space-y-4">
               {fields.map((f) => (
                 <div key={f.key}>
-                  <label className="mb-1 block text-sm font-medium text-ink">
+                  <label htmlFor={`setting-${f.key}`} className="mb-1 block text-sm font-medium text-ink">
                     {f.label}
                   </label>
                   {f.hint && (
@@ -147,6 +147,7 @@ export default function SettingsForm() {
 
                   {f.type === "textarea" ? (
                     <textarea
+                      id={`setting-${f.key}`}
                       value={values[f.key] ?? ""}
                       onChange={(e) => set(f.key, e.target.value)}
                       rows={3}
@@ -154,6 +155,7 @@ export default function SettingsForm() {
                     />
                   ) : f.type === "password" ? (
                     <input
+                      id={`setting-${f.key}`}
                       type="password"
                       value={values[f.key] === "__SET__" ? "" : values[f.key] ?? ""}
                       onChange={(e) => set(f.key, e.target.value)}
@@ -167,6 +169,7 @@ export default function SettingsForm() {
                     />
                   ) : f.type === "select" ? (
                     <select
+                      id={`setting-${f.key}`}
                       value={values[f.key] ?? f.options?.[0]?.value ?? ""}
                       onChange={(e) => set(f.key, e.target.value)}
                       className={inputCls}
@@ -185,6 +188,7 @@ export default function SettingsForm() {
                         onChange={(e) =>
                           set(f.key, e.target.checked ? "true" : "false")
                         }
+                        aria-label={f.label}
                         className="h-4 w-4 rounded border-line"
                       />
                       <span className="text-sm text-ink-soft">
@@ -209,6 +213,7 @@ export default function SettingsForm() {
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                          aria-label={`上传${f.label}`}
                           onChange={(e) => {
                             const file = e.target.files?.[0];
                             if (file) upload(f.key, file);
@@ -222,6 +227,7 @@ export default function SettingsForm() {
                             value={values[f.key] ?? ""}
                             onChange={(e) => set(f.key, e.target.value)}
                             placeholder="或填写图片路径 /covers/xxx.png"
+                            aria-label={`${f.label}路径`}
                             className={inputCls}
                           />
                           {values[f.key] && (
@@ -238,6 +244,7 @@ export default function SettingsForm() {
                     </div>
                   ) : (
                     <input
+                      id={`setting-${f.key}`}
                       value={values[f.key] ?? ""}
                       onChange={(e) => set(f.key, e.target.value)}
                       className={inputCls}
@@ -259,6 +266,7 @@ export default function SettingsForm() {
                     value={testTo}
                     onChange={(e) => setTestTo(e.target.value)}
                     placeholder="收件邮箱，如 you@example.com"
+                    aria-label="测试邮件收件邮箱"
                     className={inputCls}
                   />
                   <button

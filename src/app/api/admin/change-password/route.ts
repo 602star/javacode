@@ -33,10 +33,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "原密码错误" }, { status: 401 });
   }
 
-  db.prepare("UPDATE admins SET password_hash = ? WHERE id = ?").run(
-    hashPassword(newPassword),
-    session.id
-  );
+  db.prepare(
+    "UPDATE admins SET password_hash = ?, token_version = token_version + 1 WHERE id = ?"
+  ).run(hashPassword(newPassword), session.id);
 
   logAdmin(session, "admin.password_change", session.username, null, getClientIp(req));
 

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { Project } from "@/lib/projects";
+import type { ProjectCardData } from "@/lib/projects";
 import ProjectCover from "@/components/ProjectCover";
 
 const categoryBadge = (slug: string, labels?: Record<string, string>) => {
@@ -13,7 +13,7 @@ export default function ProjectCard({
   project,
   categoryLabels,
 }: {
-  project: Project;
+  project: ProjectCardData;
   categoryLabels?: Record<string, string>;
 }) {
   const badge = categoryBadge(project.category, categoryLabels);

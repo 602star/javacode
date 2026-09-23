@@ -121,18 +121,93 @@ export function getProjectForDelivery(id: string): Project | undefined {
   return row ? withDelivery(row) : undefined;
 }
 
-// 前台：只读已发布项目
-export function getProjects(): Project[] {
+/**
+ * 列表用的轻量投影：只取卡片真正渲染的列。
+ *
+ * 卡片只用到 id/title/summary/cover/tags/category/price/views/updatedAt，
+ * 而 detail（每项约 1KB）与 gallery 只属于详情页。此前 SELECT * 会把它们
+ * 一并序列化进首页 RSC 载荷（实测约 39KB，其中 detail 占大头）。
+ */
+export type ProjectCardData = Pick<
+  Project,
+  | "id"
+  | "title"
+  | "summary"
+  | "cover"
+  | "tags"
+  | "category"
+  | "views"
+  | "price"
+  | "updatedAt"
+>;
+
+const CARD_COLUMNS =
+  "id, title, summary, cover, tags, category, views, price, updated_at";
+
+function rowToCard(row: Partial<ProjectRow>): ProjectCardData {
+  let tags: string[] = [];
+  try {
+    tags = JSON.parse(row.tags || "[]");
+  } catch {
+    tags = [];
+  }
+  return {
+    id: row.id as string,
+    title: row.title as string,
+    summary: row.summary ?? "",
+    cover: row.cover ?? undefined,
+    tags: Array.isArray(tags) ? tags : [],
+    category: row.category || "featured",
+    views: row.views ?? 0,
+    price: row.price ?? undefined,
+    updatedAt: row.updated_at as string,
+  };
+}
+
+// 前台：只读已发布项目（卡片字段，供列表 / sitemap / 标签聚合使用）
+export function getProjects(): ProjectCardData[] {
   const db = getDb();
   const rows = db
     .prepare(
-      "SELECT * FROM projects WHERE status = 'published' ORDER BY updated_at DESC"
+      `SELECT ${CARD_COLUMNS} FROM projects
+        WHERE status = 'published'
+        ORDER BY updated_at DESC`
     )
-    .all() as ProjectRow[];
-  return rows.map(rowToProject);
+    .all() as Partial<ProjectRow>[];
+  return rows.map(rowToCard);
 }
 
-// 按 id 查找已发布项目
+/**
+ * 相关项目：按标签交集在 SQL 里筛，只取卡片列。
+ *
+ * 旧实现拉全部项目（含 detail 大字段）再在 JS 里按 tags 求交集，
+ * 随目录增长线性变慢，且每次渲染浪费约 10KB 数据。
+ * tags 是 JSON 文本，用 json_each 精确匹配，避免 LIKE 误命中。
+ */
+export function getRelatedProjects(
+  projectId: string,
+  tags: string[],
+  limit = 3
+): ProjectCardData[] {
+  if (tags.length === 0) return [];
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT ${CARD_COLUMNS} FROM projects p
+        WHERE p.status = 'published'
+          AND p.id <> ?
+          AND EXISTS (
+            SELECT 1 FROM json_each(p.tags) je
+             WHERE je.value IN (SELECT value FROM json_each(?))
+          )
+        ORDER BY p.views DESC
+        LIMIT ?`
+    )
+    .all(projectId, JSON.stringify(tags), limit) as Partial<ProjectRow>[];
+  return rows.map(rowToCard);
+}
+
+// 按 id 查找已发布项目（公开投影，不含交付字段）
 export function getProjectById(id: string): Project | undefined {
   const db = getDb();
   const row = db
@@ -184,7 +259,7 @@ export function hasDelivery(project: Project): boolean {
 }
 
 // 获取全部技术栈标签（去重，按 TECH_TAGS 预定义顺序，用于筛选 chips）
-export function getAllTags(projects: Project[] = getProjects()): string[] {
+export function getAllTags(projects: Array<{ tags: string[] }> = getProjects()): string[] {
   const set = new Set<string>();
   projects.forEach((p) => p.tags.forEach((t) => set.add(t)));
   const ordered = TECH_TAGS.filter(

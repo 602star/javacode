@@ -120,17 +120,27 @@ export default function CodesManager() {
   }
 
   async function action(id: number, act: string) {
-    await fetch(`/api/admin/redeem-codes/${id}`, {
+    const res = await fetch(`/api/admin/redeem-codes/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: act }),
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setMsg(data.error || "操作失败，请重试");
+      return;
+    }
     load();
   }
 
   async function remove(id: number) {
     if (!confirm("确定删除该兑换码？")) return;
-    await fetch(`/api/admin/redeem-codes/${id}`, { method: "DELETE" });
+    const res = await fetch(`/api/admin/redeem-codes/${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setMsg(data.error || "删除失败，请重试");
+      return;
+    }
     load();
   }
 
@@ -170,8 +180,11 @@ export default function CodesManager() {
           <h2 className="font-medium text-ink">🎟️ 批量生成</h2>
           <form onSubmit={handleGenerate} className="mt-4 space-y-3">
             <div>
-              <label className="mb-1 block text-sm text-ink-soft">关联项目</label>
+              <label htmlFor="gen-project" className="mb-1 block text-sm text-ink-soft">
+                关联项目
+              </label>
               <select
+                id="gen-project"
                 value={genProject}
                 onChange={(e) => setGenProject(e.target.value)}
                 className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
@@ -186,8 +199,11 @@ export default function CodesManager() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-sm text-ink-soft">数量</label>
+                <label htmlFor="gen-count" className="mb-1 block text-sm text-ink-soft">
+                  数量
+                </label>
                 <input
+                  id="gen-count"
                   type="number"
                   min={1}
                   max={500}
@@ -197,8 +213,11 @@ export default function CodesManager() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-sm text-ink-soft">前缀</label>
+                <label htmlFor="gen-prefix" className="mb-1 block text-sm text-ink-soft">
+                  前缀
+                </label>
                 <input
+                  id="gen-prefix"
                   value={genPrefix}
                   onChange={(e) => setGenPrefix(e.target.value)}
                   className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
@@ -235,8 +254,11 @@ export default function CodesManager() {
           <h2 className="font-medium text-ink">📥 批量导入</h2>
           <form onSubmit={handleImport} className="mt-4 space-y-3">
             <div>
-              <label className="mb-1 block text-sm text-ink-soft">关联项目</label>
+              <label htmlFor="imp-project" className="mb-1 block text-sm text-ink-soft">
+                关联项目
+              </label>
               <select
+                id="imp-project"
                 value={impProject}
                 onChange={(e) => setImpProject(e.target.value)}
                 className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
@@ -250,8 +272,11 @@ export default function CodesManager() {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-sm text-ink-soft">兑换码（每行一个）</label>
+              <label htmlFor="imp-codes" className="mb-1 block text-sm text-ink-soft">
+                兑换码（每行一个）
+              </label>
               <textarea
+                id="imp-codes"
                 value={impText}
                 onChange={(e) => setImpText(e.target.value)}
                 rows={5}

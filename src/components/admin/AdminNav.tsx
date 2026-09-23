@@ -84,6 +84,7 @@ export default function AdminNav({
         <Link
           href="/"
           target="_blank"
+          rel="noopener noreferrer"
           className="mb-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-ink-soft transition-colors hover:bg-bg hover:text-ink"
         >
           <span>🏠</span>

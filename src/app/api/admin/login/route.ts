@@ -52,6 +52,7 @@ export async function POST(req: NextRequest) {
         password_hash: string;
         role: string;
         status: string;
+        token_version: number | null;
       }
     | undefined;
 
@@ -71,16 +72,23 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 停用账号不允许登录（与 getSession 的校验保持一致）
+  // 停用账号不允许登录（与 getSession 的校验保持一致）。
+  // 关键：响应文案与状态码必须与「密码错误」完全一致，否则等于告诉攻击者
+  // 「该用户名真实存在且密码已猜对」——与上面的统一文案策略自相矛盾。
+  // 账号确实被停用这一信息，通过审计日志与邮件通知账号持有人，不回显给请求方。
   if (admin.status !== "active") {
     logAnonymous(admin.username, "admin.login_failed", null, "账号已停用", ip);
     return NextResponse.json(
-      { error: "账号已被停用，请联系超级管理员" },
-      { status: 403 }
+      { error: "用户名或密码错误" },
+      { status: 401 }
     );
   }
 
-  const token = signToken({ id: admin.id, username: admin.username });
+  const token = signToken({
+    id: admin.id,
+    username: admin.username,
+    ver: admin.token_version ?? 0,
+  });
   const cookieStore = await cookies();
   cookieStore.set(ADMIN_COOKIE, token, {
     httpOnly: true,

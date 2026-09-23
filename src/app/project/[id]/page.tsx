@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { notFound } from "next/navigation";
 import {
   getProjectById,
-  getProjects,
+  getRelatedProjects,
   incrementViews,
   getProjectForDelivery,
 } from "@/lib/projects";
@@ -160,9 +160,17 @@ export default async function ProjectPage({
   const project = getProjectById(id);
   if (!project) notFound();
 
-  // 浏览量真实累加（服务端 +1）
-  incrementViews(project.id);
-  project.views += 1;
+  // 浏览量真实累加（服务端 +1），但要排除 Next 的预取请求：
+  // <Link> 进入视口时会发 prefetch（带 next-router-prefetch 头），
+  // 那只是预热，不是真实访问；不排除会让列表页一屏把多个项目各 +1。
+  const hdrs = await headers();
+  const isPrefetch =
+    hdrs.get("next-router-prefetch") === "1" ||
+    hdrs.get("x-middleware-prefetch") === "1";
+  if (!isPrefetch) {
+    incrementViews(project.id);
+    project.views += 1;
+  }
 
   // 解锁判定：账号凭证（跨设备）优先，其次本机 cookie 凭证
   const cookieStore = await cookies();
@@ -191,11 +199,7 @@ export default async function ProjectPage({
   const notice =
     grant && state && !state.ok ? `${state.message}，请联系管理员重新发放。` : null;
 
-  const related = getProjects()
-    .filter(
-      (p) => p.id !== project.id && p.tags.some((t) => project.tags.includes(t))
-    )
-    .slice(0, 3);
+  const related = getRelatedProjects(project.id, project.tags, 3);
 
   const categoryLabels = getCategoryLabels();
 

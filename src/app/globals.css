@@ -7,12 +7,15 @@
   --color-primary-soft: #fdf0e9;   /* 橙色浅底 */
   --color-ink: #3d3730;            /* 深棕文字 */
   --color-ink-soft: #6b625a;       /* 次级文字 */
-  --color-muted: #9a9084;          /* 弱化文字 */
+  /* 弱化文字：原 #9a9084 在米白底上对比度仅 2.9:1，低于 WCAG AA 的 4.5:1。
+     加深到 #7a6d62（4.65:1）后仍保留"弱化"观感，但可读性达标。 */
+  --color-muted: #7a6d62;
   --color-bg: #f9f6f1;             /* 米白背景 */
   --color-surface: #ffffff;        /* 卡片表面 */
   --color-line: #e8e2d9;           /* 描边 */
   --color-line-strong: #d9d1c5;    /* 强描边 */
-  --color-success: #2f9e63;
+  /* 成功色加深：原 #2f9e63 在米白/白底上均不足 3.5:1，白字按钮也不达标 */
+  --color-success: #1f7a4a;
 
   --font-serif: var(--font-noto-serif), "Noto Serif SC", "Songti SC", "SimSun", serif;
   --font-sans: var(--font-inter), "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -56,4 +59,14 @@ body {
 ::selection {
   background: var(--color-primary);
   color: #fff;
+}
+
+/* 键盘焦点可见性：多个表单控件用了 focus:outline-none 却未配 ring，
+   纯键盘用户看不到焦点位置（WCAG 2.4.7）。
+   这里给所有交互元素补一层统一的 focus-visible 焦点环。
+   用 !important 是因为 Tailwind 的 focus:outline-none 优先级更高；
+   鼠标点击不触发 :focus-visible，故不影响原观感。 */
+:focus-visible {
+  outline: 2px solid var(--color-primary) !important;
+  outline-offset: 2px;
 }

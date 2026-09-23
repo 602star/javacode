@@ -28,3 +28,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   return [...staticRoutes, ...projectRoutes];
 }
+
+// 项目与站点数据来自数据库，构建期固化会让新项目永远进不了 sitemap。
+// 用 ISR 定期重建，兼顾新鲜度与性能。
+export const revalidate = 3600;

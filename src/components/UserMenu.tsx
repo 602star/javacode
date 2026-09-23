@@ -1,48 +1,19 @@
-"use client";
-
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { getUserSession } from "@/lib/user-auth";
+import LogoutButton from "@/components/LogoutButton";
 
-type Me = { id: number; email: string; nickname: string | null } | null;
+/**
+ * 顶栏用户区（服务端组件）。
+ *
+ * 旧实现是客户端组件，在 useEffect 里 fetch /api/user/me：
+ * Header 出现在每个页面，于是每次页面加载都多一个请求，
+ * 且先渲染 animate-pulse 骨架再切换，有明显闪烁。
+ * 改为在服务端读会话，直接输出正确的首屏 HTML。
+ */
+export default async function UserMenu() {
+  const user = await getUserSession();
 
-export default function UserMenu() {
-  const router = useRouter();
-  const [me, setMe] = useState<Me>(null);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/user/me")
-      .then((r) => r.json())
-      .then((d) => {
-        if (alive) {
-          setMe(d.user ?? null);
-          setLoaded(true);
-        }
-      })
-      .catch(() => {
-        if (alive) setLoaded(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  async function logout() {
-    await fetch("/api/user/logout", { method: "POST" });
-    setMe(null);
-    router.push("/");
-    router.refresh();
-  }
-
-  if (!loaded) {
-    return (
-      <span className="hidden h-9 w-20 animate-pulse rounded-lg bg-line sm:block" />
-    );
-  }
-
-  if (!me) {
+  if (!user) {
     return (
       <Link
         href="/login"
@@ -58,16 +29,11 @@ export default function UserMenu() {
       <Link
         href="/account"
         className="rounded-lg px-4 py-2 text-sm font-medium text-ink-soft transition-colors hover:text-primary"
-        title={me.nickname ? `${me.nickname} · ${me.email}` : me.email}
+        title={user.nickname ? `${user.nickname} · ${user.email}` : user.email}
       >
         我的兑换
       </Link>
-      <button
-        onClick={logout}
-        className="rounded-lg px-3 py-2 text-sm text-muted transition-colors hover:text-red-600"
-      >
-        退出
-      </button>
+      <LogoutButton className="rounded-lg px-3 py-2 text-sm text-muted transition-colors hover:text-red-600 disabled:opacity-50" />
     </div>
   );
 }

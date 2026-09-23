@@ -1,10 +1,15 @@
+import { cache } from "react";
 import { getDb } from "./db";
 import { SETTING_DEFAULTS } from "./site-defaults";
 
 export type Settings = Record<string, string>;
 
-// 读取全部站点设置（缺失项回退默认值）
-export function getSettings(): Settings {
+// 读取全部站点设置（缺失项回退默认值）。
+//
+// 用 React cache() 做「单次请求内去重」：同一渲染里 layout ×2、Header、
+// Footer、页面各自调用，此前会重复全表扫 site_settings 5~6 次。
+// 零改动调用方签名，跨请求不缓存（后台改设置立即生效）。
+export const getSettings = cache((): Settings => {
   const out: Settings = { ...SETTING_DEFAULTS };
   try {
     const rows = getDb()
@@ -17,7 +22,7 @@ export function getSettings(): Settings {
     // 数据库尚未初始化时回退到默认值
   }
   return out;
-}
+});
 
 export function getSetting(key: string): string {
   return getSettings()[key] ?? SETTING_DEFAULTS[key] ?? "";

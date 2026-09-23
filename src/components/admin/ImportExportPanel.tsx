@@ -6,6 +6,7 @@ type Issue = { path: string; message: string; level: "error" | "warning" };
 
 type ImportReport = {
   ok: boolean;
+  partial?: boolean;
   created: number;
   failed: number;
   items: Array<{ index: number; title: string; id?: string; ok: boolean; error?: string }>;

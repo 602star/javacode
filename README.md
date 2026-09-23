@@ -122,9 +122,14 @@ npm run dev      # 开发模式 → http://localhost:3789
 
 访问后台：<http://localhost:3789/admin>
 
-**默认管理员账号：`admin` / `admin123`**
+**初始管理员账号：`admin`**，密码在首次启动时生成并打印到控制台（形如
+`[security] 已创建初始超管账号：admin / <随机口令>`），请立即登录并修改。
 
-> ⚠️ 首次登录后请立刻在仪表盘「修改密码」中修改默认密码。
+> 也可在首次启动前用环境变量 `ADMIN_INITIAL_USERNAME` / `ADMIN_INITIAL_PASSWORD`
+> （≥12 位）指定初始账号，避免口令出现在日志里。
+>
+> 不再内置 `admin123` 这类固定弱口令：任何空库（含 Docker 从空库启动）都会
+> 得到一个弱口令超管，而超管可读取 SMTP 配置、审计日志与主机信息。
 
 ### 常用脚本
 
@@ -283,10 +288,13 @@ pm2 save && pm2 startup
 ```
 
 > ⚠️ 配置为 **单实例 fork 模式**。SQLite 是单写者模型，改成 cluster 多实例会引发 `SQLITE_BUSY`；需要横向扩展请先迁移数据库。
+>
+> PM2 用 `next start`（工作目录为项目根，`data/` 与 `storage/` 解析正确）。因为启用了 `output: "standalone"`，Next 会打印一条 `"next start" does not work with "output: standalone"` 警告，但服务功能正常。若确实要直接跑 `.next/standalone/server.js`，注意它会把工作目录切到 `.next/standalone/`，需要把 `data/`、`storage/` 挂到该目录下（Docker 镜像即按此方式组织）。
 
 ### 方式三：systemd
 
 ```bash
+npm ci && npm run build
 sudo cp deploy/codenice.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now codenice

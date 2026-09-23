@@ -1,8 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { createRateLimiter, getClientIp } from "@/lib/rate-limit";
+
+// 埋点限流：放宽但仍设上限，避免脚本刷爆 page_views 既拖慢 DB 又污染统计
+const checkRate = createRateLimiter(120, 60 * 1000);
 
 // 前台访问埋点：记录每次页面浏览（跳过后台/接口/静态资源）
 export async function POST(req: NextRequest) {
+  const ip = getClientIp(req);
+  if (!checkRate(ip).ok) {
+    return NextResponse.json({ ok: true, skipped: true });
+  }
+
   let body: { path?: string; title?: string };
   try {
     body = await req.json();
@@ -24,10 +33,6 @@ export async function POST(req: NextRequest) {
   }
 
   const title = String(body.title ?? "").slice(0, 200) || null;
-  const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    null;
   const ua = (req.headers.get("user-agent") || "").slice(0, 300) || null;
 
   try {
@@ -35,7 +40,7 @@ export async function POST(req: NextRequest) {
       .prepare(
         "INSERT INTO page_views (path, title, ip, user_agent) VALUES (?, ?, ?, ?)"
       )
-      .run(path, title, ip, ua);
+      .run(path, title, ip === "unknown" ? null : ip, ua);
   } catch {
     // 埋点失败不影响页面
   }

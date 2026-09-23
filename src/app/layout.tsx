@@ -24,7 +24,11 @@ export function generateMetadata(): Metadata {
   const s = getSettings();
   const name = s.site_name || "青戈技术小栈";
   const tagline = s.site_tagline || "优质原创计算机实战项目资源平台";
+  // metadataBase 决定相对 URL（如 OG 图）如何解析；不设会回落到 localhost，
+  // 导致分享卡片图片指向本机地址而失效。
+  const siteUrl = getSiteUrl();
   return {
+    metadataBase: new URL(siteUrl),
     title: `${name} - ${tagline}`,
     description: tagline,
     openGraph: {

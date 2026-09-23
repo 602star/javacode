@@ -12,12 +12,29 @@ export type RateLimitResult = {
 // 多实例 / Serverless 部署请替换为 Redis 或网关层限流。
 export function createRateLimiter(max: number, windowMs: number) {
   const buckets = new Map<string, Bucket>();
+  let lastSweep = 0;
 
   return function check(key: string): RateLimitResult {
     const now = Date.now();
 
-    // 防止 Map 无限增长（异常流量下兜底清理）
-    if (buckets.size > 10000) buckets.clear();
+    // 防止 Map 无限增长。
+    // 注意：不能整体 clear() —— 攻击者只要把 key 数量推到阈值，
+    // 就能一次清空所有已受限 IP 的计数，等于给自己重置配额。
+    // 改为淘汰过期项；仍超限则按插入顺序淘汰最旧的一批。
+    if (now - lastSweep > windowMs || buckets.size > 10000) {
+      lastSweep = now;
+      for (const [k, b] of buckets) {
+        if (now >= b.resetAt) buckets.delete(k);
+      }
+      if (buckets.size > 10000) {
+        const overflow = buckets.size - 10000;
+        let i = 0;
+        for (const k of buckets.keys()) {
+          if (i++ >= overflow) break;
+          buckets.delete(k);
+        }
+      }
+    }
 
     const b = buckets.get(key);
     if (!b || now >= b.resetAt) {

@@ -1,5 +1,5 @@
 import Image from "next/image";
-import type { Project } from "@/lib/projects";
+import type { ProjectCardData } from "@/lib/projects";
 
 // 每个项目按 id 映射到一组协调的暖色渐变（静态类名，便于 Tailwind 识别）
 const COVER_STYLES = [
@@ -31,20 +31,34 @@ function styleIndex(id: string): number {
   return h % COVER_STYLES.length;
 }
 
-export default function ProjectCover({ project }: { project: Project }) {
+export default function ProjectCover({ project }: { project: ProjectCardData }) {
   const style = COVER_STYLES[styleIndex(String(project.id))] ?? COVER_STYLES[0];
 
-  // 有真实封面图时优先使用
+  // 有真实封面图时优先使用。
+  // 远程地址（后台可填任意 https 图床）不能用 next/image：
+  // next.config 未登记 remotePatterns 时优化端点会返回 400
+  // （"url" parameter is not allowed），页面直接裂图。故远程走原生 img。
   if (project.cover) {
+    const isRemote = /^https?:\/\//i.test(project.cover);
     return (
       <div className="relative aspect-[16/10] w-full overflow-hidden">
-        <Image
-          src={project.cover}
-          alt={project.title}
-          fill
-          className="object-cover transition-transform duration-300 group-hover:scale-105"
-          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-        />
+        {isRemote ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={project.cover}
+            alt={project.title}
+            loading="lazy"
+            className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+          />
+        ) : (
+          <Image
+            src={project.cover}
+            alt={project.title}
+            fill
+            className="object-cover transition-transform duration-300 group-hover:scale-105"
+            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+          />
+        )}
       </div>
     );
   }

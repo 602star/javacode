@@ -191,11 +191,13 @@ export default function AdminLogsTable() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="关键词（操作人 / 操作 / 对象 / 详情 / IP）"
+            aria-label="日志关键词"
             className={`${inputCls} w-full`}
           />
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
+            aria-label="日志分类"
             className={`${inputCls} w-full`}
           >
             {CATEGORIES.map((c) => (
@@ -207,6 +209,7 @@ export default function AdminLogsTable() {
           <select
             value={level}
             onChange={(e) => setLevel(e.target.value)}
+            aria-label="日志级别"
             className={`${inputCls} w-full`}
           >
             {LEVELS.map((l) => (

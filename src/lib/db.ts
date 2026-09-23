@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { hashPassword } from "./crypto";
 import { TECH_TAGS } from "./constants";
 import { SETTING_DEFAULTS } from "./site-defaults";
@@ -21,15 +22,33 @@ export function getDb(): Database.Database {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
-  _db = new Database(DB_PATH);
-  _db.pragma("journal_mode = WAL");
-  _db.pragma("foreign_keys = ON");
+  const db = new Database(DB_PATH);
+  db.pragma("journal_mode = WAL");
+  db.pragma("foreign_keys = ON");
   // 写锁冲突时等待而非立即报错。
   // 默认 0 会让并发写直接抛 SQLITE_BUSY，而调用方多处 catch{} 会把它
   // 静默吞掉，表现为日志莫名丢失。5s 足够覆盖 checkpoint 等短暂争用。
-  _db.pragma("busy_timeout = 5000");
-  migrate(_db);
-  seed(_db);
+  db.pragma("busy_timeout = 5000");
+
+  // 迁移 + 种子放进同一个事务，并且**成功后才发布连接**：
+  // 若中途失败（例如并发初始化撞上 ALTER TABLE），回滚并关闭连接，
+  // 避免把「半迁移的数据库」缓存进 _db 导致后续请求持续出错。
+  try {
+    const init = db.transaction(() => {
+      migrate(db);
+      seed(db);
+    });
+    init();
+  } catch (e) {
+    try {
+      db.close();
+    } catch {
+      // 关闭失败不应掩盖原始错误
+    }
+    throw e;
+  }
+
+  _db = db;
   return _db;
 }
 
@@ -192,6 +211,7 @@ function migrate(db: Database.Database) {
   `);
 
   // —— 增量列（兼容已有数据库，无需重建）——
+  // 注意：必须先补齐这些列，下面依赖它们的索引才能建立。
   ensureColumn(db, "projects", "delivery_url", "delivery_url TEXT");
   ensureColumn(db, "projects", "delivery_code", "delivery_code TEXT");
   ensureColumn(db, "projects", "delivery_note", "delivery_note TEXT");
@@ -214,6 +234,27 @@ function migrate(db: Database.Database) {
   ensureColumn(db, "projects", "demo_url", "demo_url TEXT");
   ensureColumn(db, "projects", "gallery", "gallery TEXT");
 
+  // —— 补充索引：覆盖后台列表筛选与前台列表排序，避免全表扫 ——
+  // 必须放在上面的 ensureColumn 之后：这些索引依赖增量补齐的列。
+  db.exec(`
+    -- 前台/后台项目列表：WHERE status + ORDER BY updated_at DESC
+    CREATE INDEX IF NOT EXISTS idx_projects_status_updated ON projects(status, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_projects_updated ON projects(updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_projects_category ON projects(category);
+    -- 用户画像按邮箱关联兑换记录
+    CREATE INDEX IF NOT EXISTS idx_redeem_logs_email ON redeem_logs(email);
+    -- 后台兑换码 / 凭证列表按项目筛选
+    CREATE INDEX IF NOT EXISTS idx_redeem_codes_project ON redeem_codes(project_id);
+    -- 后台记录 / 下载列表按结果筛选
+    CREATE INDEX IF NOT EXISTS idx_redeem_logs_result ON redeem_logs(result);
+    CREATE INDEX IF NOT EXISTS idx_download_logs_result ON download_logs(result);
+    CREATE INDEX IF NOT EXISTS idx_download_logs_project ON download_logs(project_id);
+    -- 后台凭证列表按撤销 / 过期筛选
+    CREATE INDEX IF NOT EXISTS idx_grants_revoked_expires ON access_grants(revoked, expires_at);
+    -- 后台审计日志按级别筛选
+    CREATE INDEX IF NOT EXISTS idx_admin_logs_level ON admin_logs(level);
+  `);
+
   // —— 管理员：角色 / 状态 / 登录信息 ——
   ensureColumn(
     db,
@@ -229,6 +270,14 @@ function migrate(db: Database.Database) {
   );
   ensureColumn(db, "admins", "last_login_at", "last_login_at TEXT");
   ensureColumn(db, "admins", "last_login_ip", "last_login_ip TEXT");
+  // 会话版本号：改密码 / 被重置密码时自增，令此前签发的 token 立即失效。
+  // 否则管理员被盗号后改密码也踢不掉攻击者，只能等 7 天 token 过期。
+  ensureColumn(
+    db,
+    "admins",
+    "token_version",
+    "token_version INTEGER NOT NULL DEFAULT 0"
+  );
 
   // —— 审计日志：级别（info / warn / danger）——
   ensureColumn(
@@ -259,9 +308,34 @@ function migrate(db: Database.Database) {
     "UPDATE projects SET category = 'featured' WHERE category NOT IN ('featured','custom')"
   );
   db.exec("UPDATE projects SET price = NULL WHERE price = '免费'");
+
+  // —— 访问埋点保留策略：page_views 只增不减，长期运行会成为最大表 ——
+  // 仪表盘只统计 14 天，因此保留 180 天足够；每天最多清一次，避免每次启动都扫。
+  try {
+    const last = (
+      db
+        .prepare("SELECT value FROM site_settings WHERE key = 'page_views_pruned_at'")
+        .get() as { value: string } | undefined
+    )?.value;
+    const today = new Date().toISOString().slice(0, 10);
+    if (last !== today) {
+      db.prepare(
+        "DELETE FROM page_views WHERE created_at < datetime('now','localtime','-180 days')"
+      ).run();
+      db.prepare(
+        `INSERT INTO site_settings (key, value) VALUES ('page_views_pruned_at', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      ).run(today);
+    }
+  } catch {
+    // 清理失败不影响启动
+  }
 }
 
-// SQLite 不支持 ADD COLUMN IF NOT EXISTS，手动检测列是否存在
+// SQLite 不支持 ADD COLUMN IF NOT EXISTS，手动检测列是否存在。
+// 检测与 ALTER 之间无锁保护，并发初始化（多 chunk / PM2 重启交叠 / Docker
+// 健康检查与首个请求同时到达）可能双双通过检测，后到者会抛
+// "duplicate column name"。这里把该错误视为幂等成功，避免启动期崩溃。
 function ensureColumn(
   db: Database.Database,
   table: string,
@@ -271,8 +345,12 @@ function ensureColumn(
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as {
     name: string;
   }[];
-  if (!cols.some((c) => c.name === column)) {
+  if (cols.some((c) => c.name === column)) return;
+  try {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!/duplicate column name/i.test(msg)) throw e;
   }
 }
 
@@ -482,15 +560,43 @@ const SEED_CODES: Array<[string, string]> = [
 // 站点设置默认值统一维护在 site-defaults.ts，避免两处不一致
 
 function seed(db: Database.Database) {
-  // 默认管理员
+  // 默认管理员。
+  // 不再硬编码 admin/admin123：任何空库（含 Docker 从空库启动）都会得到
+  // 一个弱口令超管，配合后台接口可读 SMTP 配置 / 审计日志 / 主机信息。
+  // 改为优先读环境变量 ADMIN_INITIAL_PASSWORD，否则生成随机强口令并打印一次。
   const adminCount = (
     db.prepare("SELECT COUNT(*) AS c FROM admins").get() as { c: number }
   ).c;
   if (adminCount === 0) {
-    db.prepare("INSERT INTO admins (username, password_hash) VALUES (?, ?)").run(
-      "admin",
-      hashPassword("admin123")
-    );
+    const envUser = (process.env.ADMIN_INITIAL_USERNAME || "").trim() || "admin";
+    const envPwd = (process.env.ADMIN_INITIAL_PASSWORD || "").trim();
+    const password =
+      envPwd.length >= 12 ? envPwd : randomBytes(12).toString("base64url");
+    db.prepare(
+      "INSERT INTO admins (username, password_hash, role) VALUES (?, ?, 'super')"
+    ).run(envUser, hashPassword(password));
+
+    if (envPwd.length >= 12) {
+      console.warn(
+        `[security] 已用 ADMIN_INITIAL_PASSWORD 创建初始超管「${envUser}」，请尽快在后台修改密码。`
+      );
+    } else {
+      console.warn(
+        "[security] ============================================================"
+      );
+      console.warn(
+        `[security] 已创建初始超管账号：${envUser} / ${password}`
+      );
+      console.warn(
+        "[security] 该口令仅显示这一次，请立即登录并修改；也可通过环境变量"
+      );
+      console.warn(
+        "[security] ADMIN_INITIAL_PASSWORD（≥12 位）在首次启动前指定。"
+      );
+      console.warn(
+        "[security] ============================================================"
+      );
+    }
   }
 
   // 分类

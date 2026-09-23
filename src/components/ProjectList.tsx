@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import type { Project } from "@/lib/projects";
+import type { ProjectCardData } from "@/lib/projects";
 import { SORT_OPTIONS } from "@/lib/constants";
 import ProjectCard from "@/components/ProjectCard";
 
@@ -11,7 +11,7 @@ export default function ProjectList({
   tags: knownTags,
   categoryLabels,
 }: {
-  projects: Project[];
+  projects: ProjectCardData[];
   tags: string[];
   categoryLabels?: Record<string, string>;
 }) {
@@ -103,6 +103,7 @@ export default function ProjectList({
               value={query}
               onChange={(e) => handleQueryChange(e.target.value)}
               placeholder="搜索项目..."
+              aria-label="搜索项目"
               className="w-44 rounded-lg border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 sm:w-56"
             />
           </div>
@@ -113,6 +114,7 @@ export default function ProjectList({
               setSort(e.target.value);
               updateParams("sort", e.target.value, "latest");
             }}
+            aria-label="排序方式"
             className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-soft focus:border-primary focus:outline-none"
           >
             {SORT_OPTIONS.map((o) => (

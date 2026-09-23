@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
@@ -60,7 +61,8 @@ const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 function randomSegment(len = 4): string {
   let s = "";
   for (let i = 0; i < len; i++) {
-    s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    // 兑换码是钱等价物，必须用 CSPRNG，不能用 Math.random
+    s += CODE_CHARS[randomInt(CODE_CHARS.length)];
   }
   return s;
 }

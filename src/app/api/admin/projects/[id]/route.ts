@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import fs from "node:fs";
+import path from "node:path";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { parseProjectInput } from "@/lib/project-input";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
+
+/** 项目变更后刷新受影响的缓存页面（首页列表、详情、sitemap） */
+function revalidateProject(id: string) {
+  revalidatePath("/");
+  revalidatePath(`/project/${id}`);
+  revalidatePath("/sitemap.xml");
+}
 
 export async function PUT(
   req: NextRequest,
@@ -65,6 +75,7 @@ export async function PUT(
   );
 
   logAdmin(session, "project.update", id, d.title, getClientIp(req));
+  revalidateProject(id);
   return NextResponse.json({ ok: true });
 }
 
@@ -78,15 +89,32 @@ export async function DELETE(
   const { id } = await params;
   const db = getDb();
   const row = db
-    .prepare("SELECT title FROM projects WHERE id = ?")
-    .get(id) as { title: string } | undefined;
+    .prepare("SELECT title, delivery_file FROM projects WHERE id = ?")
+    .get(id) as { title: string; delivery_file: string | null } | undefined;
   if (!row) {
     return NextResponse.json({ error: "项目不存在" }, { status: 404 });
   }
 
-  db.prepare("DELETE FROM redeem_codes WHERE project_id = ?").run(id);
-  db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+  // 先落库（一个事务）：撤销凭证 + 清兑换码 + 删项目，避免半成品。
+  // 只删 redeem_codes 而不管 access_grants 会留下「孤儿凭证」：
+  // 用户手上的下载链接变成永久死链，后台凭证列表持续堆积无法解释的记录。
+  db.transaction(() => {
+    db.prepare("UPDATE access_grants SET revoked = 1 WHERE project_id = ?").run(id);
+    db.prepare("DELETE FROM redeem_codes WHERE project_id = ?").run(id);
+    db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+  })();
+
+  // 再删磁盘文件（失败只记日志，不回滚数据库）
+  if (row.delivery_file) {
+    const dir = path.join(process.cwd(), "storage", "delivery", id);
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (e) {
+      console.error("[cleanup] 交付目录删除失败", dir, e);
+    }
+  }
 
   logAdmin(session, "project.delete", id, row.title, getClientIp(req));
+  revalidateProject(id);
   return NextResponse.json({ ok: true });
 }

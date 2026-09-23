@@ -45,11 +45,16 @@ export default function UsersManager() {
     const next = u.status === "active" ? "banned" : "active";
     const label = next === "banned" ? "禁用" : "启用";
     if (!confirm(`确定${label}用户「${u.email}」？`)) return;
-    await fetch(`/api/admin/users/${u.id}`, {
+    const res = await fetch(`/api/admin/users/${u.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: next }),
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || `${label}失败，请重试`);
+      return;
+    }
     load();
   }
 
@@ -60,7 +65,12 @@ export default function UsersManager() {
       )
     )
       return;
-    await fetch(`/api/admin/users/${u.id}`, { method: "DELETE" });
+    const res = await fetch(`/api/admin/users/${u.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || "删除失败，请重试");
+      return;
+    }
     load();
   }
 
@@ -99,6 +109,7 @@ export default function UsersManager() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="搜索邮箱 / 昵称"
+            aria-label="搜索用户（邮箱或昵称）"
             className="w-52 rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
           <button

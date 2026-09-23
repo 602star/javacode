@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { importProjectPackage } from "@/lib/project-import";
 import { logAdmin } from "@/lib/admin-log";
@@ -66,6 +67,10 @@ export async function POST(req: NextRequest) {
     `导入 ${report.created} 个项目${report.failed > 0 ? `，失败 ${report.failed}` : ""}`,
     getClientIp(req)
   );
+
+  // 导入后刷新首页与 sitemap（可能补建了分类 / 标签）
+  revalidatePath("/");
+  revalidatePath("/sitemap.xml");
 
   return NextResponse.json(report);
 }

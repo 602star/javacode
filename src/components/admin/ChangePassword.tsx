@@ -44,8 +44,11 @@ export default function ChangePassword() {
       <h2 className="font-display text-lg font-semibold text-ink">🔒 修改密码</h2>
       <form onSubmit={submit} className="mt-4 space-y-3">
         <div>
-          <label className="mb-1 block text-sm text-ink-soft">原密码</label>
+          <label htmlFor="cp-old" className="mb-1 block text-sm text-ink-soft">
+            原密码
+          </label>
           <input
+            id="cp-old"
             type="password"
             value={oldPassword}
             onChange={(e) => setOldPassword(e.target.value)}
@@ -54,8 +57,11 @@ export default function ChangePassword() {
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-sm text-ink-soft">新密码（至少 6 位）</label>
+            <label htmlFor="cp-new" className="mb-1 block text-sm text-ink-soft">
+              新密码（至少 6 位）
+            </label>
             <input
+              id="cp-new"
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
@@ -63,8 +69,11 @@ export default function ChangePassword() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm text-ink-soft">确认新密码</label>
+            <label htmlFor="cp-confirm" className="mb-1 block text-sm text-ink-soft">
+              确认新密码
+            </label>
             <input
+              id="cp-confirm"
               type="password"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
@@ -74,6 +83,7 @@ export default function ChangePassword() {
         </div>
         {msg && (
           <div
+            role="status"
             className={`rounded-lg border px-3 py-2 text-sm ${
               msg.ok
                 ? "border-success/30 bg-success/10 text-success"

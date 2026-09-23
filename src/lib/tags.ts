@@ -28,8 +28,11 @@ export function getTags(): string[] {
 export function listTagsWithCount(): TagWithCount[] {
   return getDb()
     .prepare(
+      // 用 json_each 精确匹配标签，替代 LIKE '%"name"%'：
+      // LIKE 无法走索引，且标签名含 % 或 _ 时会误命中。
       `SELECT t.*, (
-         SELECT COUNT(*) FROM projects p WHERE p.tags LIKE '%"' || t.name || '"%'
+         SELECT COUNT(*) FROM projects p
+          WHERE EXISTS (SELECT 1 FROM json_each(p.tags) je WHERE je.value = t.name)
        ) AS project_count
        FROM tags t
        ORDER BY t.sort ASC, t.id ASC`

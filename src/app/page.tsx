@@ -6,8 +6,9 @@ import { getSettings } from "@/lib/settings";
 import { getTags } from "@/lib/tags";
 import { getCategoryLabels } from "@/lib/categories";
 
-// 项目与站点设置均由数据库驱动，必须每次请求实时渲染，
-// 否则生产构建会把首页内容固化在构建时刻（改后台不生效）。
+// 项目与站点设置均由数据库驱动；页面壳（Header 用户区）还会读取会话 cookie
+// 决定显示「登录」还是「我的兑换」，因此本页必须按请求动态渲染。
+// 若后续要改成 ISR，需要先把用户区拆成独立的动态片段（PPR / Suspense）。
 export const dynamic = "force-dynamic";
 
 export default function Home() {

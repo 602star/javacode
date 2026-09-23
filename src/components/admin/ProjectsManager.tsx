@@ -243,7 +243,12 @@ export default function ProjectsManager() {
     if (!confirm(`确定删除项目「${p.title}」？该项目的兑换码也会一并删除。`)) {
       return;
     }
-    await fetch(`/api/admin/projects/${p.id}`, { method: "DELETE" });
+    const res = await fetch(`/api/admin/projects/${p.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      alert(err.error || "删除失败，请重试");
+      return;
+    }
     load();
   }
 
@@ -383,8 +388,11 @@ export default function ProjectsManager() {
             </h2>
             <form onSubmit={handleSubmit} className="mt-4 space-y-4">
               <div>
-                <label className="mb-1 block text-sm font-medium text-ink">标题 *</label>
+                <label htmlFor="pm-title" className="mb-1 block text-sm font-medium text-ink">
+                  标题 *
+                </label>
                 <input
+                  id="pm-title"
                   value={form.title}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
                   className={inputCls}
@@ -392,8 +400,11 @@ export default function ProjectsManager() {
               </div>
 
               <div>
-                <label className="mb-1 block text-sm font-medium text-ink">简介</label>
+                <label htmlFor="pm-summary" className="mb-1 block text-sm font-medium text-ink">
+                  简介
+                </label>
                 <textarea
+                  id="pm-summary"
                   value={form.summary}
                   onChange={(e) => setForm({ ...form, summary: e.target.value })}
                   rows={3}
@@ -403,7 +414,7 @@ export default function ProjectsManager() {
 
               {/* 封面 */}
               <div>
-                <label className="mb-1 block text-sm font-medium text-ink">封面图</label>
+                <span className="mb-1 block text-sm font-medium text-ink">封面图</span>
                 <div className="flex items-center gap-3">
                   {form.cover ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -423,12 +434,14 @@ export default function ProjectsManager() {
                       accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
                       onChange={handleUpload}
                       disabled={uploading}
+                      aria-label="上传封面图"
                       className="block w-full text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
                     />
                     <input
                       value={form.cover}
                       onChange={(e) => setForm({ ...form, cover: e.target.value })}
                       placeholder="或直接填写图片路径 /covers/xxx.png"
+                      aria-label="封面图路径"
                       className={inputCls}
                     />
                   </div>
@@ -437,9 +450,9 @@ export default function ProjectsManager() {
 
               {/* 相册 */}
               <div>
-                <label className="mb-1 block text-sm font-medium text-ink">
+                <span className="mb-1 block text-sm font-medium text-ink">
                   项目相册 <span className="font-normal text-muted">（多图，最多 20 张）</span>
-                </label>
+                </span>
                 {form.gallery.length > 0 && (
                   <div className="mb-2 flex flex-wrap gap-2">
                     {form.gallery.map((src, i) => (
@@ -460,6 +473,7 @@ export default function ProjectsManager() {
                           }
                           className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-xs text-white"
                           title="移除"
+                          aria-label={`移除第 ${i + 1} 张相册图`}
                         >
                           ×
                         </button>
@@ -473,14 +487,18 @@ export default function ProjectsManager() {
                   accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
                   onChange={handleGalleryUpload}
                   disabled={uploading}
+                  aria-label="上传项目相册图片"
                   className="block w-full text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-ink">分类</label>
+                  <label htmlFor="pm-category" className="mb-1 block text-sm font-medium text-ink">
+                    分类
+                  </label>
                   <select
+                    id="pm-category"
                     value={form.category}
                     onChange={(e) => setForm({ ...form, category: e.target.value })}
                     className={inputCls}
@@ -493,8 +511,11 @@ export default function ProjectsManager() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-ink">价格</label>
+                  <label htmlFor="pm-price" className="mb-1 block text-sm font-medium text-ink">
+                    价格
+                  </label>
                   <input
+                    id="pm-price"
                     value={form.price}
                     onChange={(e) => setForm({ ...form, price: e.target.value })}
                     placeholder="如 ¥99"
@@ -504,10 +525,11 @@ export default function ProjectsManager() {
               </div>
 
               <div>
-                <label className="mb-1 block text-sm font-medium text-ink">
+                <label htmlFor="pm-tags" className="mb-1 block text-sm font-medium text-ink">
                   技术栈标签（逗号分隔）
                 </label>
                 <input
+                  id="pm-tags"
                   value={form.tagsText}
                   onChange={(e) => setForm({ ...form, tagsText: e.target.value })}
                   placeholder="SpringBoot, Vue3, 小程序"
@@ -523,10 +545,11 @@ export default function ProjectsManager() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-ink">
+                  <label htmlFor="pm-video" className="mb-1 block text-sm font-medium text-ink">
                     B 站视频 ID
                   </label>
                   <input
+                    id="pm-video"
                     value={form.videoId}
                     onChange={(e) => setForm({ ...form, videoId: e.target.value })}
                     placeholder="BVxxxx"
@@ -534,8 +557,11 @@ export default function ProjectsManager() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-ink">状态</label>
+                  <label htmlFor="pm-status" className="mb-1 block text-sm font-medium text-ink">
+                    状态
+                  </label>
                   <select
+                    id="pm-status"
                     value={form.status}
                     onChange={(e) => setForm({ ...form, status: e.target.value })}
                     className={inputCls}
@@ -547,10 +573,11 @@ export default function ProjectsManager() {
               </div>
 
               <div>
-                <label className="mb-1 block text-sm font-medium text-ink">
+                <label htmlFor="pm-demo" className="mb-1 block text-sm font-medium text-ink">
                   在线演示地址
                 </label>
                 <input
+                  id="pm-demo"
                   value={form.demoUrl}
                   onChange={(e) => setForm({ ...form, demoUrl: e.target.value })}
                   placeholder="https://demo.example.com/xxx"
@@ -597,6 +624,7 @@ export default function ProjectsManager() {
                       accept=".zip,.rar,.7z,.tar,.gz,.pdf,.txt,.md,.sql"
                       onChange={handleDeliveryUpload}
                       disabled={deliveryUploading}
+                      aria-label="上传站内托管交付文件"
                       className="mt-2 block w-full text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
                     />
                     {deliveryUploading && (
@@ -605,10 +633,11 @@ export default function ProjectsManager() {
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-ink-soft">
+                    <label htmlFor="pm-delivery-url" className="mb-1 block text-xs font-medium text-ink-soft">
                       下载 / 网盘地址（外链，可选）
                     </label>
                     <input
+                      id="pm-delivery-url"
                       value={form.deliveryUrl}
                       onChange={(e) =>
                         setForm({ ...form, deliveryUrl: e.target.value })
@@ -618,10 +647,11 @@ export default function ProjectsManager() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-ink-soft">
+                    <label htmlFor="pm-delivery-code" className="mb-1 block text-xs font-medium text-ink-soft">
                       提取码
                     </label>
                     <input
+                      id="pm-delivery-code"
                       value={form.deliveryCode}
                       onChange={(e) =>
                         setForm({ ...form, deliveryCode: e.target.value })
@@ -631,10 +661,11 @@ export default function ProjectsManager() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-ink-soft">
+                    <label htmlFor="pm-delivery-note" className="mb-1 block text-xs font-medium text-ink-soft">
                       交付说明
                     </label>
                     <textarea
+                      id="pm-delivery-note"
                       value={form.deliveryNote}
                       onChange={(e) =>
                         setForm({ ...form, deliveryNote: e.target.value })
@@ -648,10 +679,11 @@ export default function ProjectsManager() {
                   {/* 防护策略 */}
                   <div className="grid grid-cols-2 gap-4 border-t border-line pt-3">
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-ink-soft">
+                      <label htmlFor="pm-expire-mode" className="mb-1 block text-xs font-medium text-ink-soft">
                         下载链接有效期
                       </label>
                       <select
+                        id="pm-expire-mode"
                         value={
                           form.deliveryExpireDays < 0
                             ? "never"
@@ -677,6 +709,7 @@ export default function ProjectsManager() {
                         <input
                           type="number"
                           min={1}
+                          aria-label="自定义有效天数"
                           value={form.deliveryExpireDays}
                           onChange={(e) =>
                             setForm({
@@ -693,10 +726,11 @@ export default function ProjectsManager() {
                       )}
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-ink-soft">
+                      <label htmlFor="pm-max-downloads" className="mb-1 block text-xs font-medium text-ink-soft">
                         下载次数上限（0 = 不限）
                       </label>
                       <input
+                        id="pm-max-downloads"
                         type="number"
                         min={0}
                         value={form.deliveryMaxDownloads}

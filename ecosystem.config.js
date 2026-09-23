@@ -13,6 +13,12 @@ module.exports = {
     {
       name: "codenice",
       cwd: __dirname,
+      // 用 next start（工作目录 = 项目根），这样 data/ 与 storage/ 解析正确。
+      // 不用 .next/standalone/server.js：该产物会 process.chdir(__dirname)，
+      // 使工作目录变成 .next/standalone/，数据库会落到 .next/ 里被下次构建清掉。
+      // Next 会为此打印一条 "next start does not work with output: standalone"
+      // 警告，但功能正常；若确实要跑 standalone 产物，请像 Dockerfile 那样
+      // 把它当作部署根，并把 data/ storage/ 挂到该根下。
       script: "node_modules/next/dist/bin/next",
       args: "start -p 3789",
       instances: 1,

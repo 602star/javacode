@@ -200,16 +200,47 @@ export function recordDownload(
          (grant_id, project_id, user_id, ip, user_agent, result)
        VALUES (?, ?, ?, ?, ?, ?)`
     ).run(g.id, g.project_id, g.user_id, ip, userAgent, result);
-
-    if (result === "success") {
-      db.prepare(
-        `UPDATE access_grants
-            SET download_count = download_count + 1,
-                last_download_at = datetime('now','localtime')
-          WHERE id = ?`
-      ).run(g.id);
-    }
   } catch {
     // 审计失败不影响下载
+  }
+}
+
+/**
+ * 原子占用一次下载名额。
+ *
+ * checkGrantState 只读校验、recordDownload 事后自增，两者之间没有原子性：
+ * 20 个并发请求都能读到 download_count=0 < max，然后各自串流完整文件，
+ * 事后计数才变成 20 —— 限次形同虚设。
+ *
+ * 改为「先条件更新占坑，changes>0 才算拿到名额」：
+ * 条件里同时兜住撤销 / 过期 / 次数上限，多进程下也只有一个请求能占成功。
+ */
+export function tryConsumeDownload(g: GrantRow): boolean {
+  const r = getDb()
+    .prepare(
+      `UPDATE access_grants
+          SET download_count = download_count + 1,
+              last_download_at = datetime('now','localtime')
+        WHERE id = ?
+          AND revoked = 0
+          AND (expires_at IS NULL OR expires_at > datetime('now','localtime'))
+          AND (max_downloads = 0 OR download_count < max_downloads)`
+    )
+    .run(g.id);
+  return r.changes > 0;
+}
+
+/** 占用失败后回滚一次计数（文件流建立失败时调用） */
+export function releaseDownload(g: GrantRow): void {
+  try {
+    getDb()
+      .prepare(
+        `UPDATE access_grants
+            SET download_count = CASE WHEN download_count > 0 THEN download_count - 1 ELSE 0 END
+          WHERE id = ?`
+      )
+      .run(g.id);
+  } catch {
+    // 回滚失败不影响主流程
   }
 }

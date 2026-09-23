@@ -133,8 +133,11 @@ export default function AdminsManager({ me }: { me: number }) {
           <h2 className="font-medium text-ink">➕ 添加管理员</h2>
           <form onSubmit={add} className="mt-4 space-y-3">
             <div>
-              <label className="mb-1 block text-sm text-ink-soft">用户名</label>
+              <label htmlFor="adm-username" className="mb-1 block text-sm text-ink-soft">
+                用户名
+              </label>
               <input
+                id="adm-username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="字母、数字、_ . -"
@@ -142,8 +145,11 @@ export default function AdminsManager({ me }: { me: number }) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-sm text-ink-soft">密码（至少 6 位）</label>
+              <label htmlFor="adm-password" className="mb-1 block text-sm text-ink-soft">
+                密码（至少 6 位）
+              </label>
               <input
+                id="adm-password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -151,8 +157,11 @@ export default function AdminsManager({ me }: { me: number }) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-sm text-ink-soft">角色</label>
+              <label htmlFor="adm-role" className="mb-1 block text-sm text-ink-soft">
+                角色
+              </label>
               <select
+                id="adm-role"
                 value={role}
                 onChange={(e) => setRole(e.target.value as "super" | "admin")}
                 className={inputCls}
