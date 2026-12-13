@@ -133,6 +133,26 @@ function queryMetricValue(
     return { value: computeQuantile(merged, 0.95), samples: totalReq };
   }
 
+  // 业务风控指标：窗口内单个交付凭证出现的最大不同 IP 数（检测链接疑似被转发）
+  if (metricKey === "grant_max_distinct_ips") {
+    const winSec = Math.max(Math.floor(windowSeconds), 60);
+    const row = db
+      .prepare(
+        `SELECT grant_id, COUNT(DISTINCT ip) AS ip_cnt, COUNT(*) AS dl_cnt
+           FROM download_logs
+          WHERE result = 'success'
+            AND grant_id IS NOT NULL
+            AND ip IS NOT NULL AND ip != ''
+            AND created_at >= datetime('now', 'localtime', '-' || ? || ' seconds')
+          GROUP BY grant_id
+          ORDER BY ip_cnt DESC
+          LIMIT 1`
+      )
+      .get(winSec) as { grant_id: number; ip_cnt: number; dl_cnt: number } | undefined;
+    if (!row) return { value: 0, samples: 1 };
+    return { value: row.ip_cnt, samples: row.dl_cnt };
+  }
+
   // 常规时序指标从 obs_metric_samples 窗口读取
   const rows = db
     .prepare(

@@ -78,8 +78,8 @@ export default function Dashboard() {
     )
     .get() as Stats;
 
-  // 收入估算：已核销兑换码 × 项目价格（无订单模块，仅供粗略参考）
-  const priceRows = db
+  // 收入估算：已核销兑换码 + 后台手动发放的有效凭证（无订单模块，仅供粗略参考）
+  const codePriceRows = db
     .prepare(
       `SELECT p.price AS price, COUNT(*) AS c
          FROM redeem_codes rc
@@ -88,10 +88,24 @@ export default function Dashboard() {
         GROUP BY p.price`
     )
     .all() as Array<{ price: string | null; c: number }>;
-  const revenue = priceRows.reduce(
+  const manualPriceRows = db
+    .prepare(
+      `SELECT p.price AS price, COUNT(*) AS c
+         FROM access_grants g
+         JOIN projects p ON p.id = g.project_id
+        WHERE g.source = 'manual' AND g.revoked = 0
+        GROUP BY p.price`
+    )
+    .all() as Array<{ price: string | null; c: number }>;
+  const codeRevenue = codePriceRows.reduce(
     (sum, r) => sum + parsePrice(r.price) * r.c,
     0
   );
+  const manualRevenue = manualPriceRows.reduce(
+    (sum, r) => sum + parsePrice(r.price) * r.c,
+    0
+  );
+  const revenue = codeRevenue + manualRevenue;
 
   const cards = [
     {

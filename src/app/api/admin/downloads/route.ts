@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
+import { buildCsv, csvResponse } from "@/lib/csv";
+
+const MAX_EXPORT_ROWS = 10000;
 
 export async function GET(req: NextRequest) {
   const session = await requireAdmin();
@@ -8,6 +11,7 @@ export async function GET(req: NextRequest) {
 
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim();
   const result = req.nextUrl.searchParams.get("result") ?? "";
+  const isCsv = req.nextUrl.searchParams.get("export") === "csv";
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
   const pageSize = Math.min(
     Math.max(Number(req.nextUrl.searchParams.get("pageSize") ?? 20) || 20, 1),
@@ -28,6 +32,38 @@ export async function GET(req: NextRequest) {
 
   const base =
     "FROM download_logs d LEFT JOIN projects p ON p.id = d.project_id LEFT JOIN users u ON u.id = d.user_id";
+
+  if (isCsv) {
+    const rows = db
+      .prepare(
+        `SELECT p.title AS project_title, d.project_id, u.email AS user_email, d.ip, d.result, d.user_agent, d.created_at
+         ${base} ${where}
+         ORDER BY d.id DESC
+         LIMIT ?`
+      )
+      .all(...args, MAX_EXPORT_ROWS) as Array<{
+      project_title: string | null;
+      project_id: string | null;
+      user_email: string | null;
+      ip: string | null;
+      result: string;
+      user_agent: string | null;
+      created_at: string;
+    }>;
+
+    const csv = buildCsv(
+      ["项目", "用户邮箱", "IP", "结果", "User-Agent", "时间"],
+      rows.map((r) => [
+        r.project_title ?? r.project_id ?? "",
+        r.user_email ?? "访客",
+        r.ip ?? "",
+        r.result === "success" ? "成功" : r.result === "denied" ? "被拒绝" : r.result,
+        r.user_agent ?? "",
+        r.created_at,
+      ])
+    );
+    return csvResponse(csv, "下载记录.csv");
+  }
 
   const total = (
     db.prepare(`SELECT COUNT(*) AS c ${base} ${where}`).get(...args) as {

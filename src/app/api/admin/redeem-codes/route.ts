@@ -37,8 +37,8 @@ export async function GET(req: NextRequest) {
     args.push(status);
   }
   if (q) {
-    where += " AND (c.code LIKE ? OR p.title LIKE ?)";
-    args.push(`%${q}%`, `%${q}%`);
+    where += " AND (c.code LIKE ? OR p.title LIKE ? OR c.note LIKE ?)";
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`);
   }
 
   const total = (
@@ -87,6 +87,8 @@ export async function POST(req: NextRequest) {
     count?: number;
     prefix?: string;
     codes?: string[];
+    note?: string;
+    expiresAt?: string;
   };
   try {
     body = await req.json();
@@ -104,8 +106,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "请选择有效的项目" }, { status: 400 });
   }
 
+  const note = String(body.note ?? "").trim().slice(0, 100) || null;
+  const rawExp = String(body.expiresAt ?? "").trim();
+  let expiresAt: string | null = null;
+  if (rawExp) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rawExp)) {
+      expiresAt = `${rawExp} 23:59:59`;
+    } else if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(rawExp)) {
+      expiresAt = rawExp.replace("T", " ").length === 16 ? `${rawExp.replace("T", " ")}:00` : rawExp.replace("T", " ");
+    } else {
+      return NextResponse.json(
+        { error: "过期日期格式不正确（应为 YYYY-MM-DD）" },
+        { status: 400 }
+      );
+    }
+  }
+
   const insert = db.prepare(
-    "INSERT OR IGNORE INTO redeem_codes (code, project_id) VALUES (?, ?)"
+    "INSERT OR IGNORE INTO redeem_codes (code, project_id, note, expires_at) VALUES (?, ?, ?, ?)"
   );
 
   if (mode === "import") {
@@ -121,7 +139,7 @@ export async function POST(req: NextRequest) {
     let inserted = 0;
     const t = db.transaction(() => {
       for (const c of codes) {
-        const r = insert.run(c, projectId);
+        const r = insert.run(c, projectId, note, expiresAt);
         if (r.changes > 0) inserted += 1;
       }
     });
@@ -130,7 +148,7 @@ export async function POST(req: NextRequest) {
       session,
       "code.import",
       projectId,
-      `导入 ${inserted} 条，跳过 ${codes.length - inserted} 条`,
+      `导入 ${inserted} 条，跳过 ${codes.length - inserted} 条${note ? `（备注：${note}）` : ""}`,
       getClientIp(req)
     );
     return NextResponse.json({
@@ -147,7 +165,7 @@ export async function POST(req: NextRequest) {
   const t = db.transaction(() => {
     for (let i = 0; i < count; i++) {
       const code = randomCode(prefix);
-      const r = insert.run(code, projectId);
+      const r = insert.run(code, projectId, note, expiresAt);
       if (r.changes > 0) generated.push(code);
     }
   });

@@ -460,8 +460,10 @@ function migrate(db: Database.Database) {
     "token_version",
     "token_version INTEGER NOT NULL DEFAULT 0"
   );
+  ensureColumn(db, "redeem_codes", "note", "note TEXT");
+  ensureColumn(db, "redeem_codes", "expires_at", "expires_at TEXT");
 
-  // —— 密码重置令牌表（前台用户找回密码）——
+  // —— 密码重置令牌表（前台用户找回密码）与用户收藏表 ——
   db.exec(`
     CREATE TABLE IF NOT EXISTS password_reset_tokens (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -472,6 +474,14 @@ function migrate(db: Database.Database) {
       created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
     );
     CREATE INDEX IF NOT EXISTS idx_pwd_reset_user ON password_reset_tokens(user_id);
+
+    CREATE TABLE IF NOT EXISTS user_favorites (
+      user_id INTEGER NOT NULL,
+      project_id TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+      PRIMARY KEY (user_id, project_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_favorites_user ON user_favorites(user_id, created_at DESC);
   `);
 
   // —— 补充索引：覆盖后台列表筛选与前台列表排序，避免全表扫 ——
@@ -1090,4 +1100,30 @@ function seed(db: Database.Database) {
     });
     tx();
   }
+
+  // 增量补齐业务风控告警规则（兼容已有库，INSERT OR IGNORE 不覆盖管理员自定义配置）
+  db.prepare(`
+    INSERT OR IGNORE INTO obs_alert_rules (
+      rule_key, name, enabled, metric_key, operator, threshold, recovery_threshold,
+      window_seconds, min_samples, for_seconds, severity, cooldown_seconds,
+      notify_channels, description, updated_by, updated_at
+    ) VALUES (
+      'grant_multi_ip_download',
+      '单凭证多 IP 异常下载（疑似转发）',
+      1,
+      'grant_max_distinct_ips',
+      'gte',
+      3,
+      1,
+      3600,
+      3,
+      0,
+      'warning',
+      1800,
+      'bark',
+      '1 小时内单个交付凭证被 3 个及以上不同 IP 成功下载，疑似下载链接被转发传播',
+      'system',
+      ?
+    )
+  `).run(new Date().toISOString());
 }

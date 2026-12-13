@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import RedeemForm from "@/components/RedeemForm";
+import FaqSection from "@/components/FaqSection";
 import { getUserSession } from "@/lib/user-auth";
 
 export const metadata: Metadata = {
@@ -36,6 +37,8 @@ export default async function RedeemPage() {
           ← 返回项目列表
         </Link>
       </div>
+
+      <FaqSection compact title="兑换常见问题" />
     </div>
   );
 }

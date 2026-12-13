@@ -1,6 +1,7 @@
 import Link from "next/link";
 import UserMenu from "@/components/UserMenu";
 import MobileNav from "@/components/MobileNav";
+import ThemeToggle from "@/components/ThemeToggle";
 import { getSettings } from "@/lib/settings";
 
 const NAV = [
@@ -40,6 +41,7 @@ export default function Header() {
 
         {/* 右侧按钮 */}
         <div className="flex items-center gap-2.5">
+          <ThemeToggle />
           <UserMenu />
           <Link
             href="/redeem"

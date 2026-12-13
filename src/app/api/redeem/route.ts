@@ -99,7 +99,7 @@ export async function POST(req: NextRequest) {
   const row = db
     .prepare("SELECT * FROM redeem_codes WHERE code = ?")
     .get(code) as
-    | { code: string; project_id: string; status: string }
+    | { code: string; project_id: string; status: string; expires_at?: string | null }
     | undefined;
 
   const logRedeem = (projectId: string, result: "success" | "fail") => {
@@ -150,6 +150,22 @@ export async function POST(req: NextRequest) {
       },
       { status: 409 }
     );
+  }
+
+  // —— 兑换码自身已过期校验 ——
+  if (row.status === "unused" && row.expires_at) {
+    const nowLocal = (() => {
+      const d = new Date();
+      const p = (n: number) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    })();
+    if (row.expires_at <= nowLocal) {
+      logRedeem(row.project_id, "fail");
+      return NextResponse.json(
+        { ok: false, message: `该兑换码已于 ${row.expires_at} 过期，无法核销` },
+        { status: 410 }
+      );
+    }
   }
 
   // —— 核销 + 建凭证 + 写日志：三步要么全成，要么全不成 ——

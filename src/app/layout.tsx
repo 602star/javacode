@@ -3,6 +3,7 @@ import { Inter, Noto_Serif_SC } from "next/font/google";
 import "./globals.css";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
+import AnnouncementBar from "@/components/AnnouncementBar";
 import ViewTracker from "@/components/ViewTracker";
 import JsonLd from "@/components/JsonLd";
 import { getSettings } from "@/lib/settings";
@@ -49,7 +50,19 @@ export default function RootLayout({
   const siteUrl = getSiteUrl();
 
   return (
-    <html lang="zh-CN" className={`${inter.variable} ${notoSerif.variable}`}>
+    <html
+      lang="zh-CN"
+      suppressHydrationWarning
+      className={`${inter.variable} ${notoSerif.variable}`}
+    >
+      <head>
+        {/* 首屏渲染前同步应用深浅色，避免闪白 */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem('theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.classList.add('dark');}}catch(e){}})();`,
+          }}
+        />
+      </head>
       <body className="flex min-h-screen flex-col antialiased">
         {/* 站点级结构化数据 */}
         <JsonLd
@@ -60,6 +73,11 @@ export default function RootLayout({
             description: s.site_tagline,
             ...(siteUrl ? { url: siteUrl } : {}),
           }}
+        />
+        <AnnouncementBar
+          enabled={s.announcement_enabled === "true"}
+          text={s.announcement_text || ""}
+          link={s.announcement_link || ""}
         />
         <Header />
         <main className="flex-1">{children}</main>

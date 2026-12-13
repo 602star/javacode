@@ -47,6 +47,9 @@ export default function DownloadsTable() {
   );
 
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
+  const exportParams = new URLSearchParams({ export: "csv" });
+  if (result) exportParams.set("result", result);
+  if (query) exportParams.set("q", query);
 
   return (
     <div>
@@ -80,6 +83,12 @@ export default function DownloadsTable() {
           >
             搜索
           </button>
+          <a
+            href={`/api/admin/downloads?${exportParams.toString()}`}
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+          >
+            ⬇ 导出 CSV
+          </a>
         </form>
       </div>
 

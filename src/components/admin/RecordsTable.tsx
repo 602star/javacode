@@ -19,32 +19,71 @@ const PAGE_SIZE = 20;
 export default function RecordsTable() {
   const [logs, setLogs] = useState<LogRow[]>([]);
   const [filter, setFilter] = useState("");
+  const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const { loading } = useFetchOnMount(
     async () => {
       const params = new URLSearchParams();
       if (filter) params.set("result", filter);
+      if (query) params.set("q", query);
       params.set("page", String(page));
       params.set("pageSize", String(PAGE_SIZE));
       const res = await fetch(`/api/admin/records?${params.toString()}`);
       return await res.json();
     },
-    [filter, page],
+    [filter, query, page],
     (data: { logs?: unknown[]; total?: number }) => {
       setLogs((data.logs as LogRow[]) || []);
       setTotal(data.total || 0);
     }
   );
 
+  const exportParams = new URLSearchParams({ export: "csv" });
+  if (filter) exportParams.set("result", filter);
+  if (query) exportParams.set("q", query);
+
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-semibold text-ink">兑换记录</h1>
-      <p className="mt-1 text-sm text-muted">共 {total} 条兑换记录</p>
+      <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-end">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-ink">兑换记录</h1>
+          <p className="mt-1 text-sm text-muted">共 {total} 条兑换记录</p>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setPage(1);
+            setQuery(q.trim());
+          }}
+          className="flex flex-wrap items-center gap-2"
+        >
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="搜索兑换码 / 邮箱 / IP / 项目"
+            aria-label="搜索兑换记录"
+            className="w-56 rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+          />
+          <button
+            type="submit"
+            className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+          >
+            搜索
+          </button>
+          <a
+            href={`/api/admin/records?${exportParams.toString()}`}
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+          >
+            ⬇ 导出 CSV
+          </a>
+        </form>
+      </div>
 
-      <div className="mt-6 flex items-center gap-2">
+      <div className="mt-4 flex items-center gap-2">
         <span className="text-sm text-muted">结果筛选：</span>
         {["", "success", "fail"].map((s) => (
           <button

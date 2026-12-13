@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
+import { buildCsv, csvResponse } from "@/lib/csv";
+
+const MAX_EXPORT_ROWS = 10000;
 
 export async function GET(req: NextRequest) {
   const session = await requireAdmin();
@@ -8,6 +11,7 @@ export async function GET(req: NextRequest) {
 
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim();
   const status = (req.nextUrl.searchParams.get("status") ?? "").trim();
+  const isCsv = req.nextUrl.searchParams.get("export") === "csv";
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
   const pageSize = Math.min(
     Math.max(Number(req.nextUrl.searchParams.get("pageSize") ?? 20) || 20, 1),
@@ -24,6 +28,41 @@ export async function GET(req: NextRequest) {
   if (status === "active" || status === "banned") {
     where += " AND u.status = ?";
     args.push(status);
+  }
+
+  if (isCsv) {
+    const rows = db
+      .prepare(
+        `SELECT u.id, u.email, u.nickname, u.status, u.created_at, u.last_login_at,
+                (SELECT COUNT(*) FROM access_grants g WHERE g.user_id = u.id) AS grant_count
+           FROM users u
+           ${where}
+          ORDER BY u.id DESC
+          LIMIT ?`
+      )
+      .all(...args, MAX_EXPORT_ROWS) as Array<{
+      id: number;
+      email: string;
+      nickname: string | null;
+      status: string;
+      created_at: string;
+      last_login_at: string | null;
+      grant_count: number;
+    }>;
+
+    const csv = buildCsv(
+      ["ID", "邮箱", "昵称", "状态", "凭证数", "注册时间", "最近登录"],
+      rows.map((r) => [
+        r.id,
+        r.email,
+        r.nickname ?? "",
+        r.status === "active" ? "正常" : "已禁用",
+        r.grant_count,
+        r.created_at,
+        r.last_login_at ?? "",
+      ])
+    );
+    return csvResponse(csv, "用户列表.csv");
   }
 
   const total = (

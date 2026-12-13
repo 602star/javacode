@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Hero from "@/components/Hero";
 import ProjectList from "@/components/ProjectList";
 import ConsultModal from "@/components/ConsultModal";
+import FaqSection from "@/components/FaqSection";
 import { getProjects } from "@/lib/projects";
 import { getSettings } from "@/lib/settings";
 import { getTags } from "@/lib/tags";
@@ -46,6 +47,9 @@ export default function Home() {
           />
         </div>
       </section>
+
+      {/* 常见问题 */}
+      <FaqSection />
     </>
   );
 }

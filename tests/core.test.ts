@@ -33,6 +33,13 @@ const {
 const { parseProjectInput } = await import("../src/lib/project-input");
 const { validateProjectPackage } = await import("../src/lib/project-package");
 const { importProjectPackage } = await import("../src/lib/project-import");
+const {
+  toggleFavorite,
+  isProjectFavorited,
+  listFavoriteProjects,
+} = await import("../src/lib/favorites");
+const { escapeCsvCell, buildCsv } = await import("../src/lib/csv");
+const { evaluateAllAlertRules } = await import("../src/lib/observability/alerts");
 
 after(() => {
   try {
@@ -209,5 +216,60 @@ describe("项目输入清洗与 JSON 导入校验", () => {
     });
     assert.equal(report.created, 1);
     assert.ok(report.issues.some((i) => i.level === "error"));
+  });
+});
+
+describe("项目收藏、CSV 安全转义与异常下载风控告警", () => {
+  it("支持收藏与取消收藏项目，并列出收藏列表", () => {
+    const db = getDb();
+    const project = db
+      .prepare("SELECT id FROM projects WHERE status = 'published' LIMIT 1")
+      .get() as { id: string };
+    const u = createUser("fav@example.com", "secret123", "FavUser");
+    assert.equal(u.ok, true);
+    if (!u.ok) return;
+
+    assert.equal(isProjectFavorited(u.user.id, project.id), false);
+    const t1 = toggleFavorite(u.user.id, project.id);
+    assert.equal(t1.favorited, true);
+    assert.equal(isProjectFavorited(u.user.id, project.id), true);
+    assert.equal(listFavoriteProjects(u.user.id).length, 1);
+
+    const t2 = toggleFavorite(u.user.id, project.id);
+    assert.equal(t2.favorited, false);
+    assert.equal(listFavoriteProjects(u.user.id).length, 0);
+  });
+
+  it("CSV 转义防御公式注入并正确处理引号与换行", () => {
+    assert.equal(escapeCsvCell("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0");
+    assert.equal(escapeCsvCell("+123"), "'+123");
+    assert.equal(escapeCsvCell('a,"b"\nc'), '"a,""b""\nc"');
+    const csv = buildCsv(["列1", "列2"], [["普通", "=SUM(A1)"]]);
+    assert.ok(csv.startsWith("\uFEFF列1,列2\r\n普通,'=SUM(A1)"));
+  });
+
+  it("单凭证 1 小时内出现 3 个不同 IP 下载时触发多 IP 风控告警", async () => {
+    const db = getDb();
+    const project = db
+      .prepare("SELECT id FROM projects LIMIT 1")
+      .get() as { id: string };
+    const grant = createGrant({ projectId: project.id, source: "manual" })!;
+
+    const ins = db.prepare(
+      "INSERT INTO download_logs (grant_id, project_id, ip, result) VALUES (?, ?, ?, 'success')"
+    );
+    ins.run(grant.id, project.id, "203.0.113.1");
+    ins.run(grant.id, project.id, "203.0.113.2");
+    ins.run(grant.id, project.id, "203.0.113.3");
+
+    await evaluateAllAlertRules();
+    const evt = db
+      .prepare(
+        "SELECT status, last_value FROM obs_alert_events WHERE rule_key = 'grant_multi_ip_download' ORDER BY id DESC LIMIT 1"
+      )
+      .get() as { status: string; last_value: number } | undefined;
+    assert.ok(evt, "应生成 grant_multi_ip_download 告警事件");
+    assert.equal(evt.status, "firing");
+    assert.ok(evt.last_value >= 3);
   });
 });

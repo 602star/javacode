@@ -5,6 +5,10 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   site_name: "青戈技术小栈",
   site_logo_text: "青",
   site_tagline: "优质原创计算机实战项目资源平台",
+  // 全站顶部公告栏
+  announcement_enabled: "false",
+  announcement_text: "",
+  announcement_link: "",
   // 首页 Hero
   hero_badge: "原创 · 实战 · 可运行",
   hero_title: "优质原创计算机实战项目资源平台",
@@ -104,6 +108,26 @@ export const SETTING_FIELDS: Array<{
   },
   { key: "custom_title", label: "定制区标题", group: "首页" },
   { key: "custom_desc", label: "定制区说明", type: "textarea", group: "首页" },
+
+  {
+    key: "announcement_enabled",
+    label: "启用顶部公告栏",
+    type: "bool",
+    hint: "开启后会在前台顶部展示一条可关闭的通知横幅",
+    group: "公告栏",
+  },
+  {
+    key: "announcement_text",
+    label: "公告内容",
+    hint: "如「🎉 毕业季上新：SpringBoot + Vue3 全栈项目持续更新中」",
+    group: "公告栏",
+  },
+  {
+    key: "announcement_link",
+    label: "公告跳转链接（选填）",
+    hint: "可填站内路径（如 /redeem）或 https:// 外链，留空则仅纯文字展示",
+    group: "公告栏",
+  },
 
   { key: "footer_desc", label: "页脚品牌说明", type: "textarea", group: "页脚" },
   { key: "footer_copyright", label: "版权后缀", hint: "如「仅供学习交流」", group: "页脚" },

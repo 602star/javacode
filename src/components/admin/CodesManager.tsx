@@ -8,6 +8,8 @@ type CodeRow = {
   code: string;
   project_id: string;
   status: string;
+  note?: string | null;
+  expires_at?: string | null;
   redeemed_at: string | null;
   redeemed_ip: string | null;
   created_at: string;
@@ -37,11 +39,15 @@ export default function CodesManager() {
   const [genProject, setGenProject] = useState("");
   const [genCount, setGenCount] = useState(10);
   const [genPrefix, setGenPrefix] = useState("CN");
+  const [genNote, setGenNote] = useState("");
+  const [genExpires, setGenExpires] = useState("");
   const [generated, setGenerated] = useState<string[]>([]);
   const [msg, setMsg] = useState("");
 
   const [impProject, setImpProject] = useState("");
   const [impText, setImpText] = useState("");
+  const [impNote, setImpNote] = useState("");
+  const [impExpires, setImpExpires] = useState("");
 
   const { loading, refresh: load } = useFetchOnMount(
     async () => {
@@ -83,6 +89,8 @@ export default function CodesManager() {
         projectId: genProject,
         count: genCount,
         prefix: genPrefix,
+        note: genNote.trim() || undefined,
+        expiresAt: genExpires || undefined,
       }),
     });
     const data = await res.json();
@@ -110,7 +118,13 @@ export default function CodesManager() {
     const res = await fetch("/api/admin/redeem-codes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: "import", projectId: impProject, codes }),
+      body: JSON.stringify({
+        mode: "import",
+        projectId: impProject,
+        codes,
+        note: impNote.trim() || undefined,
+        expiresAt: impExpires || undefined,
+      }),
     });
     const data = await res.json();
     if (res.ok) {
@@ -278,6 +292,32 @@ export default function CodesManager() {
                 />
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="gen-note" className="mb-1 block text-sm text-ink-soft">
+                  批次 / 渠道备注（选填）
+                </label>
+                <input
+                  id="gen-note"
+                  value={genNote}
+                  onChange={(e) => setGenNote(e.target.value)}
+                  placeholder="如：闲鱼店 / 活动批A"
+                  className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="gen-expires" className="mb-1 block text-sm text-ink-soft">
+                  截止日期（选填）
+                </label>
+                <input
+                  id="gen-expires"
+                  type="date"
+                  value={genExpires}
+                  onChange={(e) => setGenExpires(e.target.value)}
+                  className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                />
+              </div>
+            </div>
             <button
               type="submit"
               disabled={!genProject}
@@ -337,6 +377,32 @@ export default function CodesManager() {
                 placeholder={"CN-XXXX-XXXX-XXXX\nCN-YYYY-YYYY-YYYY"}
                 className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs focus:border-primary focus:outline-none"
               />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="imp-note" className="mb-1 block text-sm text-ink-soft">
+                  批次 / 渠道备注（选填）
+                </label>
+                <input
+                  id="imp-note"
+                  value={impNote}
+                  onChange={(e) => setImpNote(e.target.value)}
+                  placeholder="如：淘宝店铺"
+                  className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="imp-expires" className="mb-1 block text-sm text-ink-soft">
+                  截止日期（选填）
+                </label>
+                <input
+                  id="imp-expires"
+                  type="date"
+                  value={impExpires}
+                  onChange={(e) => setImpExpires(e.target.value)}
+                  className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                />
+              </div>
             </div>
             <button
               type="submit"
@@ -474,6 +540,7 @@ export default function CodesManager() {
               </th>
               <th className="px-4 py-3 font-medium">兑换码</th>
               <th className="px-4 py-3 font-medium">项目</th>
+              <th className="px-4 py-3 font-medium">备注 / 有效期</th>
               <th className="px-4 py-3 font-medium">状态</th>
               <th className="px-4 py-3 font-medium">兑换时间</th>
               <th className="px-4 py-3 font-medium">操作</th>
@@ -482,13 +549,13 @@ export default function CodesManager() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={6} className="px-4 py-10 text-center text-muted">
+                <td colSpan={7} className="px-4 py-10 text-center text-muted">
                   加载中...
                 </td>
               </tr>
             ) : codes.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-10 text-center text-muted">
+                <td colSpan={7} className="px-4 py-10 text-center text-muted">
                   暂无兑换码
                 </td>
               </tr>
@@ -505,6 +572,14 @@ export default function CodesManager() {
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-ink">{c.code}</td>
                   <td className="px-4 py-3 text-ink-soft">{c.project_title || c.project_id}</td>
+                  <td className="px-4 py-3 text-xs text-ink-soft">
+                    <div>{c.note || <span className="text-muted">—</span>}</div>
+                    {c.expires_at && (
+                      <div className="mt-0.5 text-[11px] text-amber-700">
+                        止 {c.expires_at.slice(0, 10)}
+                      </div>
+                    )}
+                  </td>
                   <td className="px-4 py-3">
                     <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${STATUS_META[c.status]?.cls}`}>
                       {STATUS_META[c.status]?.label || c.status}

@@ -16,12 +16,15 @@ import {
   type GrantRow,
 } from "@/lib/grants";
 import { getUserSession } from "@/lib/user-auth";
+import { isProjectFavorited } from "@/lib/favorites";
 import { getCategoryLabels } from "@/lib/categories";
 import ProjectCover from "@/components/ProjectCover";
 import ProjectCard from "@/components/ProjectCard";
 import ProjectDetailSections from "@/components/ProjectDetailSections";
 import ProjectGallery from "@/components/ProjectGallery";
 import BilibiliPlayerModal from "@/components/BilibiliPlayerModal";
+import FavoriteButton from "@/components/FavoriteButton";
+import ShareLinkButton from "@/components/ShareLinkButton";
 import CopyButton from "@/components/CopyButton";
 import JsonLd from "@/components/JsonLd";
 
@@ -206,6 +209,7 @@ export default async function ProjectPage({
     grant && state && !state.ok ? `${state.message}，请联系管理员重新发放。` : null;
 
   const related = getRelatedProjects(project.id, project.tags, 3);
+  const favorited = user ? isProjectFavorited(user.id, project.id) : false;
 
   const categoryLabels = getCategoryLabels();
 
@@ -279,9 +283,12 @@ export default async function ProjectPage({
             ))}
           </div>
 
-          <div className="mt-6 flex items-center gap-6 text-sm text-muted">
-            <span>👁 {project.views.toLocaleString()} 次浏览</span>
-            <span>更新于 {project.updatedAt}</span>
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
+            <div className="flex items-center gap-6">
+              <span>👁 {project.views.toLocaleString()} 次浏览</span>
+              <span>更新于 {project.updatedAt}</span>
+            </div>
+            <ShareLinkButton title={project.title} />
           </div>
 
           {/* 行动区 */}
@@ -318,6 +325,12 @@ export default async function ProjectPage({
                 title={project.title}
               />
             )}
+
+            <FavoriteButton
+              projectId={project.id}
+              initialFavorited={favorited}
+              loggedIn={Boolean(user)}
+            />
           </div>
 
           {/* 交付内容 */}

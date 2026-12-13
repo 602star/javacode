@@ -26,6 +26,22 @@
   --foreground: var(--color-ink);
 }
 
+/* 暗色模式：暖炭黑配色，沿用同一套设计令牌变量，前台与后台自动适配 */
+html.dark {
+  --color-primary: #f06d3b;
+  --color-primary-hover: #ff7e4d;
+  --color-primary-soft: rgba(240, 109, 59, 0.16);
+  --color-ink: #f2ece4;
+  --color-ink-soft: #c5bbb0;
+  --color-muted: #988e83;
+  --color-bg: #181614;
+  --color-surface: #221f1c;
+  --color-line: #332e29;
+  --color-line-strong: #463f38;
+  --color-success: #34b36d;
+  color-scheme: dark;
+}
+
 html {
   scroll-behavior: smooth;
 }

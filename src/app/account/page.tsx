@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getUserSession } from "@/lib/user-auth";
 import { listGrantsByUser, checkGrantState } from "@/lib/grants";
+import { listFavoriteProjects } from "@/lib/favorites";
 import LogoutButton from "@/components/LogoutButton";
 import AccountSettings from "@/components/AccountSettings";
 
@@ -46,6 +47,7 @@ export default async function AccountPage() {
   }
 
   const grants = listGrantsByUser(user.id);
+  const favorites = listFavoriteProjects(user.id);
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6">
@@ -170,6 +172,69 @@ export default async function AccountPage() {
           })}
         </div>
       )}
+
+      {/* 我的收藏 */}
+      <div className="mt-12">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-2xl font-semibold text-ink">
+            我的收藏
+          </h2>
+          <span className="text-xs text-muted">共 {favorites.length} 个项目</span>
+        </div>
+
+        {favorites.length === 0 ? (
+          <div className="mt-4 rounded-2xl border border-dashed border-line-strong py-10 text-center">
+            <p className="text-sm text-ink-soft">还没有收藏项目</p>
+            <Link
+              href="/#projects"
+              className="mt-3 inline-block text-xs font-medium text-primary hover:underline"
+            >
+              去逛逛精选项目 →
+            </Link>
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {favorites.map((f) => (
+              <Link
+                key={f.project_id}
+                href={`/project/${f.project_id}`}
+                className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md"
+              >
+                <div className="relative aspect-[16/10] bg-bg">
+                  {f.cover ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={f.cover}
+                      alt={f.title}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-3xl text-muted">
+                      📁
+                    </div>
+                  )}
+                  {f.price && (
+                    <span className="absolute right-2.5 top-2.5 rounded-md bg-white/90 px-2 py-0.5 text-xs font-bold text-primary shadow-sm">
+                      {f.price}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-1 flex-col p-4">
+                  <div className="truncate font-semibold text-ink group-hover:text-primary">
+                    {f.title}
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-xs text-ink-soft">
+                    {f.summary}
+                  </p>
+                  <div className="mt-auto pt-3 text-[11px] text-muted">
+                    收藏于 {f.created_at.slice(0, 10)}
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

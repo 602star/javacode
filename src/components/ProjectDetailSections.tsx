@@ -32,11 +32,47 @@ export default function ProjectDetailSections({
     deliverablesFormat.length === 0;
   if (nothing) return null;
 
+  const hasOverview = Boolean(
+    difficulty || targetAudience.length > 0 || suitableFor.length > 0
+  );
+  const toc: Array<{ id: string; label: string }> = [];
+  if (hasOverview) toc.push({ id: "sec-overview", label: "选型概览" });
+  if (techStack.length > 0) toc.push({ id: "sec-tech", label: "技术栈" });
+  if (versions.length > 0) toc.push({ id: "sec-versions", label: "软件版本" });
+  if (features.length > 0) toc.push({ id: "sec-features", label: "功能模块" });
+  if (highlights.length > 0) toc.push({ id: "sec-highlights", label: "核心亮点" });
+  if (included.length > 0) toc.push({ id: "sec-included", label: "资料包含" });
+  if (topics.length > 0) toc.push({ id: "sec-topics", label: "适用选题" });
+  if (deliverablesFormat.length > 0)
+    toc.push({ id: "sec-deliverables", label: "交付物形态" });
+
   return (
     <div className="mt-14 space-y-10">
+      {/* 快速锚点目录（超过 2 个模块时显示） */}
+      {toc.length >= 2 && (
+        <nav
+          aria-label="详情内容目录"
+          className="sticky top-[4.25rem] z-20 -mx-1 flex items-center gap-2 overflow-x-auto rounded-xl border border-line bg-bg/90 px-3 py-2 backdrop-blur-md"
+        >
+          <span className="shrink-0 text-xs font-medium text-muted">目录</span>
+          {toc.map((item) => (
+            <a
+              key={item.id}
+              href={`#${item.id}`}
+              className="shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium text-ink-soft transition-colors hover:bg-primary-soft hover:text-primary"
+            >
+              {item.label}
+            </a>
+          ))}
+        </nav>
+      )}
+
       {/* 选型概览：难度 / 适用人群 / 适用专业 */}
-      {(difficulty || targetAudience.length > 0 || suitableFor.length > 0) && (
-        <section className="rounded-2xl border border-line bg-surface p-5">
+      {hasOverview && (
+        <section
+          id="sec-overview"
+          className="scroll-mt-28 rounded-2xl border border-line bg-surface p-5"
+        >
           <div className="flex flex-wrap items-center gap-4">
             {difficulty && (
               <span className="rounded-lg bg-primary-soft px-3 py-1.5 text-sm font-semibold text-primary">
@@ -72,7 +108,7 @@ export default function ProjectDetailSections({
 
       {/* 技术栈 */}
       {techStack.length > 0 && (
-        <section>
+        <section id="sec-tech" className="scroll-mt-28">
           <SectionTitle>技术栈</SectionTitle>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {techStack.map((t, i) => (
@@ -96,7 +132,7 @@ export default function ProjectDetailSections({
 
       {/* 软件版本 */}
       {versions.length > 0 && (
-        <section>
+        <section id="sec-versions" className="scroll-mt-28">
           <SectionTitle>软件版本</SectionTitle>
           <div className="mt-4 flex flex-wrap gap-2">
             {versions.map((v, i) => (
@@ -113,7 +149,7 @@ export default function ProjectDetailSections({
 
       {/* 功能模块 */}
       {features.length > 0 && (
-        <section>
+        <section id="sec-features" className="scroll-mt-28">
           <SectionTitle>功能模块</SectionTitle>
           <div className="mt-4 space-y-4">
             {features.map((f, i) => (
@@ -145,7 +181,7 @@ export default function ProjectDetailSections({
 
       {/* 核心亮点 */}
       {highlights.length > 0 && (
-        <section>
+        <section id="sec-highlights" className="scroll-mt-28">
           <SectionTitle>核心亮点</SectionTitle>
           <ol className="mt-4 space-y-3">
             {highlights.map((h, i) => (
@@ -165,7 +201,10 @@ export default function ProjectDetailSections({
       {/* 资料包含 / 适用选题方向 / 交付物形态 */}
       <div className="grid gap-6 sm:grid-cols-2">
         {included.length > 0 && (
-          <section className="rounded-2xl border border-line bg-surface p-5">
+          <section
+            id="sec-included"
+            className="scroll-mt-28 rounded-2xl border border-line bg-surface p-5"
+          >
             <h2 className="font-display text-lg font-semibold text-ink">
               资料包含
             </h2>
@@ -181,7 +220,10 @@ export default function ProjectDetailSections({
         )}
 
         {topics.length > 0 && (
-          <section className="rounded-2xl border border-line bg-surface p-5">
+          <section
+            id="sec-topics"
+            className="scroll-mt-28 rounded-2xl border border-line bg-surface p-5"
+          >
             <h2 className="font-display text-lg font-semibold text-ink">
               适用选题方向
             </h2>
@@ -197,7 +239,10 @@ export default function ProjectDetailSections({
         )}
 
         {deliverablesFormat.length > 0 && (
-          <section className="rounded-2xl border border-line bg-surface p-5">
+          <section
+            id="sec-deliverables"
+            className="scroll-mt-28 rounded-2xl border border-line bg-surface p-5"
+          >
             <h2 className="font-display text-lg font-semibold text-ink">
               交付物形态
             </h2>

@@ -75,6 +75,9 @@ export default function UsersManager() {
   }
 
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
+  const exportParams = new URLSearchParams({ export: "csv" });
+  if (query) exportParams.set("q", query);
+  if (status) exportParams.set("status", status);
 
   return (
     <div>
@@ -118,6 +121,12 @@ export default function UsersManager() {
           >
             搜索
           </button>
+          <a
+            href={`/api/admin/users?${exportParams.toString()}`}
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+          >
+            ⬇ 导出 CSV
+          </a>
         </form>
       </div>
 
