@@ -3,6 +3,7 @@ import Link from "next/link";
 import { getUserSession } from "@/lib/user-auth";
 import { listGrantsByUser, checkGrantState } from "@/lib/grants";
 import LogoutButton from "@/components/LogoutButton";
+import AccountSettings from "@/components/AccountSettings";
 
 export const metadata: Metadata = {
   title: "我的兑换 - 青戈技术小栈",
@@ -68,6 +69,8 @@ export default async function AccountPage() {
           <LogoutButton />
         </div>
       </div>
+
+      <AccountSettings initialNickname={user.nickname} />
 
       {grants.length === 0 ? (
         <div className="mt-10 rounded-2xl border border-dashed border-line-strong py-16 text-center">

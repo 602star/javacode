@@ -6,7 +6,8 @@
     "dev": "next dev -p 3789",
     "build": "next build",
     "start": "next start -p 3789",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --import ./tests/ts-loader.mjs --test tests/*.test.ts"
   },
   "dependencies": {
     "better-sqlite3": "^11.10.0",

@@ -11,6 +11,7 @@ export type Project = {
   category: string; // 分类 slug（可后台维护，故不用字面量联合类型）
   views: number;
   price?: string; // 如 "¥99"
+  sortOrder?: number; // 排序权重，越大越靠前（置顶）
   updatedAt: string;
   videoId?: string; // B 站视频编号，可选
   demoUrl?: string; // 在线演示地址，可选
@@ -36,6 +37,8 @@ type ProjectRow = {
   category: string;
   views: number;
   price: string | null;
+  sort_order?: number | null;
+  difficulty?: string | null;
   video_id: string | null;
   updated_at: string;
   status: string;
@@ -75,6 +78,7 @@ function rowToProject(row: ProjectRow): Project {
     category: row.category || "featured",
     views: row.views,
     price: row.price ?? undefined,
+    sortOrder: row.sort_order ?? 0,
     updatedAt: row.updated_at,
     videoId: row.video_id ?? undefined,
     // 交付字段不在此注入，见函数上方说明
@@ -139,10 +143,18 @@ export type ProjectCardData = Pick<
   | "views"
   | "price"
   | "updatedAt"
->;
+> & {
+  sortOrder?: number;
+  difficulty?: "入门" | "进阶" | "高级";
+};
 
 const CARD_COLUMNS =
-  "id, title, summary, cover, tags, category, views, price, updated_at";
+  "id, title, summary, cover, tags, category, views, price, sort_order, updated_at, json_extract(detail, '$.difficulty') AS difficulty";
+
+function parseDifficulty(v: unknown): "入门" | "进阶" | "高级" | undefined {
+  if (v === "入门" || v === "进阶" || v === "高级") return v;
+  return undefined;
+}
 
 function rowToCard(row: Partial<ProjectRow>): ProjectCardData {
   let tags: string[] = [];
@@ -160,6 +172,8 @@ function rowToCard(row: Partial<ProjectRow>): ProjectCardData {
     category: row.category || "featured",
     views: row.views ?? 0,
     price: row.price ?? undefined,
+    sortOrder: Number(row.sort_order) || 0,
+    difficulty: parseDifficulty(row.difficulty),
     updatedAt: row.updated_at as string,
   };
 }
@@ -171,7 +185,7 @@ export function getProjects(): ProjectCardData[] {
     .prepare(
       `SELECT ${CARD_COLUMNS} FROM projects
         WHERE status = 'published'
-        ORDER BY updated_at DESC`
+        ORDER BY sort_order DESC, updated_at DESC`
     )
     .all() as Partial<ProjectRow>[];
   return rows.map(rowToCard);

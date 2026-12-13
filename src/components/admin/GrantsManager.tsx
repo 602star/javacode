@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import CopyButton from "@/components/CopyButton";
 
 type GrantRow = {
   id: number;
@@ -43,6 +44,30 @@ export default function GrantsManager() {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
+  const [projects, setProjects] = useState<{ id: string; title: string }[]>([]);
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [issueProject, setIssueProject] = useState("");
+  const [issueEmail, setIssueEmail] = useState("");
+  const [issueExpire, setIssueExpire] = useState("");
+  const [issueMax, setIssueMax] = useState("");
+  const [issueSendMail, setIssueSendMail] = useState(true);
+  const [issuing, setIssuing] = useState(false);
+  const [issuedResult, setIssuedResult] = useState<{
+    downloadUrlAbsolute: string;
+    boundEmail: string | null;
+    mailStatus: string;
+  } | null>(null);
+  const [issueError, setIssueError] = useState("");
+
+  useFetchOnMount(
+    async () => {
+      const res = await fetch("/api/admin/projects");
+      return await res.json();
+    },
+    [],
+    (data: { projects?: unknown[] }) =>
+      setProjects((data.projects as { id: string; title: string }[]) || [])
+  );
   const { loading, refresh: load } = useFetchOnMount(
     async () => {
       const params = new URLSearchParams();
@@ -87,6 +112,43 @@ export default function GrantsManager() {
 
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
 
+  async function handleIssue(e: React.FormEvent) {
+    e.preventDefault();
+    if (!issueProject) return;
+    setIssuing(true);
+    setIssueError("");
+    setIssuedResult(null);
+    try {
+      const res = await fetch("/api/admin/grants", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: issueProject,
+          userEmail: issueEmail.trim() || undefined,
+          expireDays: issueExpire === "" ? null : Number(issueExpire),
+          maxDownloads: issueMax === "" ? null : Number(issueMax),
+          sendEmail: Boolean(issueEmail.trim() && issueSendMail),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setIssuedResult({
+          downloadUrlAbsolute: data.downloadUrlAbsolute,
+          boundEmail: data.boundUser?.email ?? null,
+          mailStatus: data.mailStatus ?? "none",
+        });
+        setPage(1);
+        load();
+      } else {
+        setIssueError(data.error || "发放失败");
+      }
+    } catch {
+      setIssueError("网络错误，发放失败");
+    } finally {
+      setIssuing(false);
+    }
+  }
+
   return (
     <div>
       <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-end">
@@ -119,8 +181,104 @@ export default function GrantsManager() {
           >
             搜索
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIssueOpen((v) => !v);
+              setIssueError("");
+              setIssuedResult(null);
+            }}
+            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover"
+          >
+            {issueOpen ? "收起发放" : "+ 手动发放"}
+          </button>
         </form>
       </div>
+
+      {issueOpen && (
+        <div className="mt-4 rounded-2xl border border-line bg-surface p-5">
+          <h2 className="font-medium text-ink">手动发放交付凭证</h2>
+          <p className="mt-1 text-xs text-muted">
+            适用于微信直购、售后补发或内测赠送；留空有效期/次数时自动继承项目或站点默认策略。
+          </p>
+          <form onSubmit={handleIssue} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <select
+              required
+              value={issueProject}
+              onChange={(e) => setIssueProject(e.target.value)}
+              className="rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
+            >
+              <option value="">选择项目（必填）</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+            <input
+              type="email"
+              value={issueEmail}
+              onChange={(e) => setIssueEmail(e.target.value)}
+              placeholder="用户邮箱（选填，已注册自动绑定）"
+              className="rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
+            />
+            <input
+              type="number"
+              min={0}
+              value={issueExpire}
+              onChange={(e) => setIssueExpire(e.target.value)}
+              placeholder="有效天数（留空默认，0=永久）"
+              className="rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
+            />
+            <input
+              type="number"
+              min={0}
+              value={issueMax}
+              onChange={(e) => setIssueMax(e.target.value)}
+              placeholder="下载上限（留空默认，0=不限）"
+              className="rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
+            />
+            <div className="flex items-center justify-between gap-3 sm:col-span-2 lg:col-span-4">
+              <label className="flex items-center gap-2 text-xs text-ink-soft">
+                <input
+                  type="checkbox"
+                  checked={issueSendMail}
+                  onChange={(e) => setIssueSendMail(e.target.checked)}
+                />
+                填写邮箱时自动发送交付邮件
+              </label>
+              <button
+                type="submit"
+                disabled={issuing || !issueProject}
+                className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
+              >
+                {issuing ? "发放中..." : "生成凭证"}
+              </button>
+            </div>
+          </form>
+
+          {issueError && (
+            <p className="mt-3 text-xs text-red-600">{issueError}</p>
+          )}
+          {issuedResult && (
+            <div className="mt-3 rounded-xl border border-success/30 bg-success/5 p-3 text-xs text-ink">
+              <div className="font-semibold text-success">
+                ✅ 凭证已发放
+                {issuedResult.boundEmail ? `（已自动绑定账号 ${issuedResult.boundEmail}）` : "（访客直连凭证）"}
+                {issuedResult.mailStatus === "sent" && " · 交付邮件已发送"}
+                {issuedResult.mailStatus === "skipped" && " · SMTP 未配置，未发邮件"}
+                {issuedResult.mailStatus === "failed" && " · 邮件发送失败"}
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <code className="break-all rounded bg-surface px-2 py-1 font-mono text-[11px]">
+                  {issuedResult.downloadUrlAbsolute}
+                </code>
+                <CopyButton text={issuedResult.downloadUrlAbsolute} label="复制链接" />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <span className="text-sm text-muted">状态：</span>

@@ -9,6 +9,7 @@ export type ParsedProject = {
   tags: string;
   category: string;
   price: string | null;
+  sortOrder: number;
   videoId: string | null;
   status: string;
   updatedAt: string;
@@ -112,6 +113,7 @@ export function parseProjectInput(
       ),
       category,
       price: trimOrNull(body.price),
+      sortOrder: nonNegativeInt(body.sortOrder, 0),
       videoId: trimOrNull(body.videoId),
       status: status === "draft" ? "draft" : "published",
       updatedAt:

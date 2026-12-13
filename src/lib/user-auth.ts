@@ -11,6 +11,7 @@ export async function getUserSession(): Promise<UserRow | null> {
 
   const user = getUserById(payload.uid);
   if (!user || user.status !== "active") return null;
+  if ((payload.ver ?? 0) !== (user.token_version ?? 0)) return null;
   return user;
 }
 

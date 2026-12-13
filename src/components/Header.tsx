@@ -1,5 +1,6 @@
 import Link from "next/link";
 import UserMenu from "@/components/UserMenu";
+import MobileNav from "@/components/MobileNav";
 import { getSettings } from "@/lib/settings";
 
 const NAV = [
@@ -42,10 +43,11 @@ export default function Header() {
           <UserMenu />
           <Link
             href="/redeem"
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary-hover"
+            className="hidden rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary-hover sm:inline-block"
           >
             兑换项目
           </Link>
+          <MobileNav items={NAV} />
         </div>
       </div>
     </header>

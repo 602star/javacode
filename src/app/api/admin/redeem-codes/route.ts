@@ -15,6 +15,7 @@ export async function GET(req: NextRequest) {
   const db = getDb();
   const projectId = req.nextUrl.searchParams.get("projectId") || "";
   const status = req.nextUrl.searchParams.get("status") || "";
+  const q = (req.nextUrl.searchParams.get("q") || "").trim();
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
   const pageSize = Math.min(
     Math.max(
@@ -35,10 +36,16 @@ export async function GET(req: NextRequest) {
     where += " AND c.status = ?";
     args.push(status);
   }
+  if (q) {
+    where += " AND (c.code LIKE ? OR p.title LIKE ?)";
+    args.push(`%${q}%`, `%${q}%`);
+  }
 
   const total = (
     db
-      .prepare(`SELECT COUNT(*) AS c FROM redeem_codes c ${where}`)
+      .prepare(
+        `SELECT COUNT(*) AS c FROM redeem_codes c LEFT JOIN projects p ON p.id = c.project_id ${where}`
+      )
       .get(...args) as { c: number }
   ).c;
 
@@ -153,4 +160,96 @@ export async function POST(req: NextRequest) {
     getClientIp(req)
   );
   return NextResponse.json({ ok: true, count: generated.length, codes: generated });
+}
+
+function parseIds(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const unique = new Set<number>();
+  for (const item of raw) {
+    const n = Number(item);
+    if (Number.isInteger(n) && n > 0) unique.add(n);
+  }
+  return Array.from(unique).slice(0, 500);
+}
+
+/** 批量禁用 / 启用（恢复为 unused）兑换码 */
+export async function PATCH(req: NextRequest) {
+  const session = await requireAdmin();
+  if (!session) return unauthorized();
+
+  let body: { ids?: unknown; action?: string };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
+  }
+
+  const ids = parseIds(body.ids);
+  if (ids.length === 0) {
+    return NextResponse.json({ error: "请选择至少一条兑换码" }, { status: 400 });
+  }
+
+  const action = body.action;
+  if (action !== "disable" && action !== "enable") {
+    return NextResponse.json({ error: "未知批量操作" }, { status: 400 });
+  }
+
+  const db = getDb();
+  const placeholders = ids.map(() => "?").join(",");
+  const nextStatus = action === "disable" ? "disabled" : "unused";
+  const r =
+    action === "disable"
+      ? db
+          .prepare(
+            `UPDATE redeem_codes SET status = 'disabled' WHERE id IN (${placeholders}) AND status != 'used'`
+          )
+          .run(...ids)
+      : db
+          .prepare(
+            `UPDATE redeem_codes SET status = 'unused' WHERE id IN (${placeholders}) AND status = 'disabled'`
+          )
+          .run(...ids);
+
+  logAdmin(
+    session,
+    `code.bulk_${action}`,
+    `${ids.length} 条`,
+    `批量${action === "disable" ? "禁用" : "启用"}兑换码，实际影响 ${r.changes} 条（目标状态 ${nextStatus}）`,
+    getClientIp(req)
+  );
+  return NextResponse.json({ ok: true, affected: r.changes });
+}
+
+/** 批量删除兑换码 */
+export async function DELETE(req: NextRequest) {
+  const session = await requireAdmin();
+  if (!session) return unauthorized();
+
+  let body: { ids?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
+  }
+
+  const ids = parseIds(body.ids);
+  if (ids.length === 0) {
+    return NextResponse.json({ error: "请选择至少一条兑换码" }, { status: 400 });
+  }
+
+  const db = getDb();
+  const placeholders = ids.map(() => "?").join(",");
+  const r = db
+    .prepare(`DELETE FROM redeem_codes WHERE id IN (${placeholders})`)
+    .run(...ids);
+
+  logAdmin(
+    session,
+    "code.bulk_delete",
+    `${ids.length} 条`,
+    `批量删除兑换码，实际删除 ${r.changes} 条`,
+    getClientIp(req),
+    "warn"
+  );
+  return NextResponse.json({ ok: true, affected: r.changes });
 }

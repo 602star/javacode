@@ -26,6 +26,11 @@ export default function CodesManager() {
   const [codes, setCodes] = useState<CodeRow[]>([]);
   const [projects, setProjects] = useState<{ id: string; title: string }[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
+  const [projectFilter, setProjectFilter] = useState("");
+  const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
 
@@ -42,15 +47,18 @@ export default function CodesManager() {
     async () => {
       const params = new URLSearchParams();
       if (statusFilter) params.set("status", statusFilter);
+      if (projectFilter) params.set("projectId", projectFilter);
+      if (query) params.set("q", query);
       params.set("page", String(page));
       params.set("pageSize", String(PAGE_SIZE));
       const res = await fetch(`/api/admin/redeem-codes?${params.toString()}`);
       return await res.json();
     },
-    [statusFilter, page],
+    [statusFilter, projectFilter, query, page],
     (data: { codes?: unknown[]; total?: number }) => {
       setCodes((data.codes as CodeRow[]) || []);
       setTotal(data.total || 0);
+      setSelectedIds([]);
     }
   );
 
@@ -142,6 +150,52 @@ export default function CodesManager() {
       return;
     }
     load();
+  }
+
+  function toggleSelect(id: number) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleSelectAll() {
+    if (codes.length > 0 && selectedIds.length === codes.length) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(codes.map((c) => c.id));
+    }
+  }
+
+  async function bulkAction(act: "disable" | "enable" | "delete") {
+    if (selectedIds.length === 0) return;
+    const label =
+      act === "disable" ? "批量禁用" : act === "enable" ? "批量启用" : "批量删除";
+    if (!confirm(`确定对选中的 ${selectedIds.length} 条兑换码执行「${label}」？`)) {
+      return;
+    }
+    setBulkBusy(true);
+    setMsg("");
+    try {
+      const res = await fetch("/api/admin/redeem-codes", {
+        method: act === "delete" ? "DELETE" : "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          act === "delete"
+            ? { ids: selectedIds }
+            : { ids: selectedIds, action: act }
+        ),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setMsg(`${label}完成，实际影响 ${data.affected ?? 0} 条`);
+        setSelectedIds([]);
+        load();
+      } else {
+        setMsg(data.error || `${label}失败`);
+      }
+    } finally {
+      setBulkBusy(false);
+    }
   }
 
   function copyAll() {
@@ -301,40 +355,123 @@ export default function CodesManager() {
         </div>
       )}
 
-      {/* 列表 */}
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted">状态筛选：</span>
-          {["", "unused", "used", "disabled"].map((s) => (
-            <button
-              key={s || "all"}
-              onClick={() => {
-                setStatusFilter(s);
+      {/* 列表筛选与批量操作 */}
+      <div className="mt-6 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-muted">状态：</span>
+            {["", "unused", "used", "disabled"].map((s) => (
+              <button
+                key={s || "all"}
+                onClick={() => {
+                  setStatusFilter(s);
+                  setPage(1);
+                }}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  statusFilter === s
+                    ? "bg-primary text-white"
+                    : "border border-line bg-surface text-ink-soft hover:border-primary hover:text-primary"
+                }`}
+              >
+                {s === "" ? "全部" : STATUS_META[s].label}
+              </button>
+            ))}
+            <select
+              value={projectFilter}
+              onChange={(e) => {
+                setProjectFilter(e.target.value);
                 setPage(1);
               }}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                statusFilter === s
-                  ? "bg-primary text-white"
-                  : "border border-line bg-surface text-ink-soft hover:border-primary hover:text-primary"
-              }`}
+              aria-label="按项目筛选兑换码"
+              className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-ink-soft focus:border-primary focus:outline-none"
             >
-              {s === "" ? "全部" : STATUS_META[s].label}
+              <option value="">全部项目</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+            <span className="text-xs text-muted">共 {total} 个</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setPage(1);
+                setQuery(q.trim());
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="搜索兑换码 / 项目名"
+                aria-label="搜索兑换码"
+                className="w-44 rounded-lg border border-line bg-bg px-2.5 py-1 text-xs text-ink focus:border-primary focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-soft hover:border-primary hover:text-primary"
+              >
+                搜索
+              </button>
+            </form>
+            <button
+              onClick={handleExport}
+              className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+            >
+              ⬇ 导出 CSV
             </button>
-          ))}
-          <span className="ml-2 text-xs text-muted">共 {total} 个</span>
+          </div>
         </div>
-        <button
-          onClick={handleExport}
-          className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
-        >
-          ⬇ 导出 CSV
-        </button>
+
+        {selectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary-soft/50 px-3 py-2 text-xs">
+            <span className="font-medium text-ink">
+              已选 {selectedIds.length} 条
+            </span>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => bulkAction("disable")}
+              className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50"
+            >
+              批量禁用
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => bulkAction("enable")}
+              className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-success hover:border-success disabled:opacity-50"
+            >
+              批量启用
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => bulkAction("delete")}
+              className="rounded-md border border-red-200 bg-surface px-2.5 py-1 font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+            >
+              批量删除
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-surface">
-        <table className="w-full min-w-[720px] text-sm">
+        <table className="w-full min-w-[760px] text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">
+              <th className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  aria-label="全选当前页"
+                  checked={codes.length > 0 && selectedIds.length === codes.length}
+                  onChange={toggleSelectAll}
+                />
+              </th>
               <th className="px-4 py-3 font-medium">兑换码</th>
               <th className="px-4 py-3 font-medium">项目</th>
               <th className="px-4 py-3 font-medium">状态</th>
@@ -345,19 +482,27 @@ export default function CodesManager() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={5} className="px-4 py-10 text-center text-muted">
+                <td colSpan={6} className="px-4 py-10 text-center text-muted">
                   加载中...
                 </td>
               </tr>
             ) : codes.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-10 text-center text-muted">
+                <td colSpan={6} className="px-4 py-10 text-center text-muted">
                   暂无兑换码
                 </td>
               </tr>
             ) : (
               codes.map((c) => (
                 <tr key={c.id} className="border-b border-line last:border-0">
+                  <td className="px-4 py-3">
+                    <input
+                      type="checkbox"
+                      aria-label={`选择 ${c.code}`}
+                      checked={selectedIds.includes(c.id)}
+                      onChange={() => toggleSelect(c.id)}
+                    />
+                  </td>
                   <td className="px-4 py-3 font-mono text-xs text-ink">{c.code}</td>
                   <td className="px-4 py-3 text-ink-soft">{c.project_title || c.project_id}</td>
                   <td className="px-4 py-3">

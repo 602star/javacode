@@ -30,8 +30,10 @@ export default function EmailsTable() {
   const [total, setTotal] = useState(0);
   const [configured, setConfigured] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
+  const [resendingId, setResendingId] = useState<number | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const { loading } = useFetchOnMount(
+  const { loading, refresh: load } = useFetchOnMount(
     async () => {
       const params = new URLSearchParams();
       if (filter) params.set("status", filter);
@@ -54,6 +56,29 @@ export default function EmailsTable() {
 
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
 
+  async function handleResend(m: EmailRow) {
+    if (!confirm(`确定重新发送邮件给「${m.recipient}」？`)) return;
+    setResendingId(m.id);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/admin/emails/${m.id}/resend`, {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setNotice({ ok: true, text: `已重新发送至 ${m.recipient}` });
+        load();
+      } else {
+        setNotice({ ok: false, text: data.error || "重发失败" });
+        load();
+      }
+    } catch {
+      setNotice({ ok: false, text: "网络错误，重发失败" });
+    } finally {
+      setResendingId(null);
+    }
+  }
+
   return (
     <div>
       <h1 className="font-display text-2xl font-semibold text-ink">邮件发件箱</h1>
@@ -71,6 +96,18 @@ export default function EmailsTable() {
             站点设置 → 邮件发送（SMTP）
           </a>
           填写并保存，保存后立即生效。也可在此查看待发内容并人工补发。
+        </div>
+      )}
+
+      {notice && (
+        <div
+          className={`mt-4 rounded-xl border px-4 py-2.5 text-sm ${
+            notice.ok
+              ? "border-success/30 bg-success/10 text-success"
+              : "border-red-300 bg-red-50 text-red-600"
+          }`}
+        >
+          {notice.text}
         </div>
       )}
 
@@ -137,14 +174,25 @@ export default function EmailsTable() {
                       {m.created_at}
                     </td>
                     <td className="px-4 py-3">
-                      <button
-                        onClick={() =>
-                          setExpanded(expanded === m.id ? null : m.id)
-                        }
-                        className="text-xs text-primary hover:underline"
-                      >
-                        {expanded === m.id ? "收起" : "查看"}
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          onClick={() =>
+                            setExpanded(expanded === m.id ? null : m.id)
+                          }
+                          className="text-xs text-primary hover:underline"
+                        >
+                          {expanded === m.id ? "收起" : "查看"}
+                        </button>
+                        {m.status !== "sent" && (
+                          <button
+                            onClick={() => handleResend(m)}
+                            disabled={resendingId === m.id}
+                            className="text-xs font-medium text-success hover:underline disabled:opacity-40"
+                          >
+                            {resendingId === m.id ? "发送中..." : "重发"}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                   {expanded === m.id && (

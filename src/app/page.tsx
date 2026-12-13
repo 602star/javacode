@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Hero from "@/components/Hero";
 import ProjectList from "@/components/ProjectList";
+import ConsultModal from "@/components/ConsultModal";
 import { getProjects } from "@/lib/projects";
 import { getSettings } from "@/lib/settings";
 import { getTags } from "@/lib/tags";
@@ -37,12 +38,12 @@ export default function Home() {
             {s.custom_title}
           </h2>
           <p className="mt-3 max-w-lg text-white/90">{s.custom_desc}</p>
-          <a
-            href="/redeem"
-            className="mt-6 inline-block rounded-lg bg-white px-6 py-3 text-base font-semibold text-primary transition-transform hover:-translate-y-0.5"
-          >
-            立即咨询
-          </a>
+          <ConsultModal
+            wechatQr={s.wechat_qr}
+            groupQr={s.group_qr}
+            contactText={s.contact_text}
+            bilibiliUrl={s.bilibili_url}
+          />
         </div>
       </section>
     </>

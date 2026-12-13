@@ -47,7 +47,7 @@ export async function PUT(
   db.prepare(
     `UPDATE projects SET
       title = ?, summary = ?, cover = ?, tags = ?, category = ?,
-      price = ?, video_id = ?, status = ?, updated_at = ?,
+      price = ?, sort_order = ?, video_id = ?, status = ?, updated_at = ?,
       delivery_url = ?, delivery_code = ?, delivery_note = ?, delivery_file = ?,
       delivery_expire_days = ?, delivery_max_downloads = ?,
       demo_url = ?, gallery = ?, detail = ?
@@ -59,6 +59,7 @@ export async function PUT(
     d.tags,
     d.category,
     d.price,
+    d.sortOrder,
     d.videoId,
     d.status,
     d.updatedAt,

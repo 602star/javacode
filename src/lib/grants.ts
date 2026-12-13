@@ -244,3 +244,92 @@ export function releaseDownload(g: GrantRow): void {
     // 回滚失败不影响主流程
   }
 }
+
+/**
+ * 将本机浏览器 Cookie 中的未绑定凭证归集到已登录账号名下。
+ * 解决「访客先兑换 -> 后注册/登录」后「我的兑换」为空的问题。
+ */
+export function claimGrantsFromCookies(
+  userId: number,
+  cookieList: Array<{ name: string; value: string }>
+): number {
+  const tokens = cookieList
+    .filter((c) => c.name.startsWith("grant_") && c.value)
+    .map((c) => c.value);
+  if (tokens.length === 0) return 0;
+
+  const db = getDb();
+  const stmt = db.prepare(
+    `UPDATE access_grants
+        SET user_id = ?
+      WHERE token = ? AND user_id IS NULL`
+  );
+  let claimed = 0;
+  const run = db.transaction(() => {
+    for (const token of tokens) {
+      const r = stmt.run(userId, token);
+      claimed += r.changes;
+    }
+  });
+  run();
+  return claimed;
+}
+
+export type ClaimCodeResult =
+  | { ok: true; alreadyOwned?: boolean; projectId: string; message: string }
+  | { ok: false; error: string };
+
+/**
+ * 登录用户凭已核销的兑换码认领未绑定账号的历史凭证。
+ */
+export function claimGrantByCode(
+  userId: number,
+  rawCode: string
+): ClaimCodeResult {
+  const code = rawCode.trim().toUpperCase();
+  if (!code) return { ok: false, error: "请输入兑换码" };
+
+  const db = getDb();
+  const grant = db
+    .prepare(
+      `SELECT * FROM access_grants
+        WHERE code = ?
+        ORDER BY id DESC LIMIT 1`
+    )
+    .get(code) as GrantRow | undefined;
+
+  if (!grant) {
+    return {
+      ok: false,
+      error: "未找到该兑换码对应的凭证（若尚未兑换，请前往兑换页直接兑换）",
+    };
+  }
+  if (grant.user_id === userId) {
+    return {
+      ok: true,
+      alreadyOwned: true,
+      projectId: grant.project_id,
+      message: "该兑换码的凭证已在你的账号名下",
+    };
+  }
+  if (grant.user_id !== null) {
+    return {
+      ok: false,
+      error: "该兑换码已绑定其他账号，无法重复认领",
+    };
+  }
+
+  const r = db
+    .prepare(
+      "UPDATE access_grants SET user_id = ? WHERE id = ? AND user_id IS NULL"
+    )
+    .run(userId, grant.id);
+  if (r.changes === 0) {
+    return { ok: false, error: "该凭证已被其他账号认领" };
+  }
+  return {
+    ok: true,
+    projectId: grant.project_id,
+    message: "认领成功，凭证已绑定到你的账号",
+  };
+}

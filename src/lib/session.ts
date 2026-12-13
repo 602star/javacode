@@ -40,10 +40,11 @@ export type UserSessionPayload = {
   uid: number;
   email: string;
   exp: number;
+  ver?: number;
 };
 
 export function signUserToken(
-  payload: { uid: number; email: string },
+  payload: { uid: number; email: string; ver?: number },
   ttlMs = USER_SESSION_TTL_MS
 ): string {
   return sign({ ...payload, exp: Date.now() + ttlMs });

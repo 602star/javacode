@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import CopyButton from "@/components/CopyButton";
 
 type RedeemDelivery = {
   configured: boolean;
@@ -26,9 +27,13 @@ type RedeemResult = {
   boundToAccount?: boolean;
 };
 
-export default function RedeemForm() {
+export default function RedeemForm({
+  initialEmail = "",
+}: {
+  initialEmail?: string;
+}) {
   const [code, setCode] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(initialEmail);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<RedeemResult | null>(null);
 
@@ -141,11 +146,14 @@ export default function RedeemForm() {
                   )}
 
                   {result.delivery.code && (
-                    <div className="mt-1 text-xs">
-                      提取码：
-                      <span className="font-mono font-semibold text-ink">
-                        {result.delivery.code}
+                    <div className="mt-2 flex items-center gap-2 text-xs">
+                      <span>
+                        提取码：
+                        <span className="font-mono font-semibold text-ink">
+                          {result.delivery.code}
+                        </span>
                       </span>
+                      <CopyButton text={result.delivery.code} />
                     </div>
                   )}
                   {result.delivery.note && (

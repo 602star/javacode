@@ -1,0 +1,213 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, describe, it } from "node:test";
+
+// 使用独立临时目录，确保测试不污染本地 data/app.db
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "codenice-test-"));
+process.env.APP_DATA_DIR = tmpDir;
+process.env.ADMIN_SESSION_SECRET = "test-secret-key-for-unit-tests-only-123456";
+
+// 动态导入以保证 APP_DATA_DIR 在模块初始化前生效
+const { getDb } = await import("../src/lib/db");
+const {
+  createGrant,
+  checkGrantState,
+  tryConsumeDownload,
+  releaseDownload,
+  revokeGrant,
+  restoreGrant,
+  claimGrantsFromCookies,
+  claimGrantByCode,
+  findGrantById,
+} = await import("../src/lib/grants");
+const {
+  createUser,
+  verifyUserLogin,
+  changeUserPassword,
+  createPasswordResetToken,
+  consumePasswordResetToken,
+  getUserById,
+} = await import("../src/lib/users");
+const { parseProjectInput } = await import("../src/lib/project-input");
+const { validateProjectPackage } = await import("../src/lib/project-package");
+const { importProjectPackage } = await import("../src/lib/project-import");
+
+after(() => {
+  try {
+    getDb().close();
+  } catch {
+    // ignore
+  }
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe("交付凭证与原子限次", () => {
+  it("原子限次下载不超发，且支持回滚、撤销与恢复", () => {
+    const db = getDb();
+    const project = db
+      .prepare("SELECT id FROM projects LIMIT 1")
+      .get() as { id: string };
+    assert.ok(project?.id, "种子数据应包含至少一个项目");
+
+    const grant = createGrant({
+      projectId: project.id,
+      maxDownloads: 2,
+      expireDays: 7,
+      source: "redeem",
+    });
+    assert.ok(grant, "应成功创建凭证");
+    assert.equal(checkGrantState(grant).ok, true);
+
+    // 连续占坑 3 次，最多成功 2 次
+    assert.equal(tryConsumeDownload(grant), true);
+    assert.equal(tryConsumeDownload(grant), true);
+    assert.equal(tryConsumeDownload(grant), false);
+
+    const exhausted = findGrantById(grant.id)!;
+    assert.equal(exhausted.download_count, 2);
+    const st = checkGrantState(exhausted);
+    assert.equal(st.ok, false);
+    if (!st.ok) assert.equal(st.reason, "exceeded");
+
+    // 回滚一次后可再次占用
+    releaseDownload(exhausted);
+    assert.equal(tryConsumeDownload(grant), true);
+
+    // 撤销后不可占用，恢复后重置次数可再次占用
+    assert.equal(revokeGrant(grant.id), true);
+    assert.equal(tryConsumeDownload(grant), false);
+    assert.equal(restoreGrant(grant.id), true);
+    assert.equal(tryConsumeDownload(grant), true);
+  });
+
+  it("访客兑换凭证可通过 Cookie 或兑换码认领到账号，且不可重复认领他人凭证", () => {
+    const db = getDb();
+    const project = db
+      .prepare("SELECT id FROM projects LIMIT 1")
+      .get() as { id: string };
+
+    const u1 = createUser("alice@example.com", "secret123", "Alice");
+    const u2 = createUser("bob@example.com", "secret123", "Bob");
+    assert.equal(u1.ok, true);
+    assert.equal(u2.ok, true);
+    if (!u1.ok || !u2.ok) return;
+
+    const gCookie = createGrant({
+      projectId: project.id,
+      userId: null,
+      code: "CN-COOKIE-0001",
+    })!;
+    const claimedCount = claimGrantsFromCookies(u1.user.id, [
+      { name: `grant_${project.id}`, value: gCookie.token },
+    ]);
+    assert.equal(claimedCount, 1);
+    assert.equal(findGrantById(gCookie.id)?.user_id, u1.user.id);
+
+    // Bob 尝试用同一 Cookie 认领不应抢走
+    assert.equal(
+      claimGrantsFromCookies(u2.user.id, [
+        { name: `grant_${project.id}`, value: gCookie.token },
+      ]),
+      0
+    );
+
+    // 通过兑换码认领未绑定凭证
+    const gCode = createGrant({
+      projectId: project.id,
+      userId: null,
+      code: "CN-CLAIM-9999",
+    })!;
+    const r1 = claimGrantByCode(u1.user.id, "cn-claim-9999");
+    assert.equal(r1.ok, true);
+    assert.equal(findGrantById(gCode.id)?.user_id, u1.user.id);
+
+    // Bob 不能认领已绑定给 Alice 的兑换码
+    const r2 = claimGrantByCode(u2.user.id, "CN-CLAIM-9999");
+    assert.equal(r2.ok, false);
+  });
+});
+
+describe("用户改密与一次性密码重置", () => {
+  it("改密与重置密码会递增 token_version 且令牌只能使用一次", () => {
+    const created = createUser("reset@example.com", "initpass1", "Tester");
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+    const uid = created.user.id;
+    assert.equal(getUserById(uid)?.token_version, 0);
+
+    const chg = changeUserPassword(uid, "initpass1", "newpass2");
+    assert.equal(chg.ok, true);
+    assert.equal(getUserById(uid)?.token_version, 1);
+    assert.equal(verifyUserLogin("reset@example.com", "initpass1"), null);
+    assert.ok(verifyUserLogin("reset@example.com", "newpass2"));
+
+    const { token } = createPasswordResetToken(uid, 30);
+    const rst = consumePasswordResetToken(token, "finalpass3");
+    assert.equal(rst.ok, true);
+    assert.equal(getUserById(uid)?.token_version, 2);
+    assert.ok(verifyUserLogin("reset@example.com", "finalpass3"));
+
+    // 同一令牌不可二次使用
+    const replay = consumePasswordResetToken(token, "anotherpass4");
+    assert.equal(replay.ok, false);
+  });
+});
+
+describe("项目输入清洗与 JSON 导入校验", () => {
+  it("过滤危险 URL 与越权交付路径，并规范化 sortOrder", () => {
+    const parsed = parseProjectInput({
+      title: "安全测试项目",
+      demoUrl: "javascript:alert(1)",
+      deliveryUrl: "ftp://example.com/file.zip",
+      deliveryFile: "../etc/passwd",
+      sortOrder: 88,
+    });
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.equal(parsed.data.demoUrl, null);
+    assert.equal(parsed.data.deliveryUrl, null);
+    assert.equal(parsed.data.deliveryFile, null);
+    assert.equal(parsed.data.sortOrder, 88);
+  });
+
+  it("JSON 包校验能识别缺标题错误并容错导入合法项", () => {
+    const res = validateProjectPackage({
+      schemaVersion: 1,
+      categories: [{ slug: "featured", label: "精选" }],
+      tags: ["SpringBoot"],
+      projects: [
+        { title: "" },
+        {
+          title: "导入测试项目",
+          summary: "用于自动化测试",
+          category: "featured",
+          tags: ["SpringBoot"],
+          demoUrl: "javascript:void(0)",
+          detail: { difficulty: "进阶", highlights: ["自动化验证"] },
+        },
+      ],
+    });
+    assert.equal(res.ok, true);
+    assert.ok(res.issues.some((i) => i.level === "error"));
+    assert.ok(res.issues.some((i) => i.level === "warning"));
+
+    const report = importProjectPackage({
+      schemaVersion: 1,
+      categories: [{ slug: "featured", label: "精选" }],
+      tags: ["SpringBoot"],
+      projects: [
+        { title: "" },
+        {
+          title: "合法导入项目",
+          summary: "自动化测试通过",
+          category: "featured",
+          tags: ["SpringBoot"],
+        },
+      ],
+    });
+    assert.equal(report.created, 1);
+    assert.ok(report.issues.some((i) => i.level === "error"));
+  });
+});

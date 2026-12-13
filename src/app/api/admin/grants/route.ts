@@ -1,6 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
+import { createGrant } from "@/lib/grants";
+import { findUserByEmail, isValidEmail, normalizeEmail } from "@/lib/users";
+import {
+  getProjectForDelivery,
+  resolveExpireDays,
+  resolveMaxDownloads,
+} from "@/lib/projects";
+import { getSettings } from "@/lib/settings";
+import { getSiteUrl } from "@/lib/site-url";
+import { sendMail } from "@/lib/mailer";
+import { logAdmin } from "@/lib/admin-log";
+import { getClientIp } from "@/lib/rate-limit";
 
 export async function GET(req: NextRequest) {
   const session = await requireAdmin();
@@ -66,4 +78,117 @@ export async function GET(req: NextRequest) {
     .all(...args, pageSize, (page - 1) * pageSize);
 
   return NextResponse.json({ grants, total, page, pageSize });
+}
+
+/** 后台手动发放交付凭证（用于微信直购、售后补发、内测赠送） */
+export async function POST(req: NextRequest) {
+  const session = await requireAdmin();
+  if (!session) return unauthorized();
+
+  let body: {
+    projectId?: string;
+    userEmail?: string;
+    expireDays?: number | null;
+    maxDownloads?: number | null;
+    sendEmail?: boolean;
+  };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
+  }
+
+  const projectId = String(body.projectId ?? "").trim();
+  if (!projectId) {
+    return NextResponse.json({ error: "请选择项目" }, { status: 400 });
+  }
+
+  const db = getDb();
+  const projectRow = db
+    .prepare("SELECT id, title, delivery_expire_days, delivery_max_downloads FROM projects WHERE id = ?")
+    .get(projectId) as
+    | {
+        id: string;
+        title: string;
+        delivery_expire_days: number | null;
+        delivery_max_downloads: number | null;
+      }
+    | undefined;
+  if (!projectRow) {
+    return NextResponse.json({ error: "项目不存在" }, { status: 404 });
+  }
+
+  const emailRaw = normalizeEmail(body.userEmail ?? "");
+  if (emailRaw && !isValidEmail(emailRaw)) {
+    return NextResponse.json({ error: "邮箱格式不正确" }, { status: 400 });
+  }
+  const user = emailRaw ? findUserByEmail(emailRaw) : undefined;
+
+  const settings = getSettings();
+  const expireDays =
+    body.expireDays !== undefined && body.expireDays !== null
+      ? Math.max(0, Math.floor(Number(body.expireDays) || 0))
+      : resolveExpireDays(
+          projectRow.delivery_expire_days ?? 0,
+          Number(settings.download_expire_days)
+        );
+  const maxDownloads =
+    body.maxDownloads !== undefined && body.maxDownloads !== null
+      ? Math.max(0, Math.floor(Number(body.maxDownloads) || 0))
+      : resolveMaxDownloads(
+          projectRow.delivery_max_downloads ?? 0,
+          Number(settings.download_max_downloads)
+        );
+
+  const grant = createGrant({
+    projectId: projectRow.id,
+    userId: user?.id ?? null,
+    code: null,
+    expireDays,
+    maxDownloads,
+    source: "manual",
+  });
+  if (!grant) {
+    return NextResponse.json({ error: "创建凭证失败" }, { status: 500 });
+  }
+
+  const base = getSiteUrl(req.nextUrl.origin);
+  const downloadUrl = `/api/download/${grant.token}`;
+  const downloadUrlAbsolute = `${base}${downloadUrl}`;
+
+  let mailStatus: "sent" | "failed" | "skipped" | "none" = "none";
+  if (body.sendEmail && emailRaw) {
+    const fullProj = getProjectForDelivery(projectRow.id);
+    const lines = [`管理员已为你发放「${projectRow.title}」的交付下载凭证。`, ""];
+    lines.push(`下载地址：${downloadUrlAbsolute}`);
+    if (fullProj?.deliveryCode) lines.push(`提取码：${fullProj.deliveryCode}`);
+    if (fullProj?.deliveryNote) lines.push(`说明：${fullProj.deliveryNote}`);
+    if (grant.expires_at) lines.push(`链接有效期至：${grant.expires_at}`);
+    if (grant.max_downloads > 0) lines.push(`下载次数上限：${grant.max_downloads} 次`);
+    if (user) {
+      lines.push("", `你也可以登录账号在「我的兑换」中查看：${base}/account`);
+    }
+    mailStatus = await sendMail({
+      to: emailRaw,
+      subject: `【${settings.site_name}】交付凭证发放：${projectRow.title}`,
+      text: lines.join("\n"),
+    });
+  }
+
+  logAdmin(
+    session,
+    "grant.create",
+    String(grant.id),
+    `手动发放「${projectRow.title}」凭证${emailRaw ? `（${emailRaw}）` : ""}`,
+    getClientIp(req)
+  );
+
+  return NextResponse.json({
+    ok: true,
+    grant,
+    downloadUrl,
+    downloadUrlAbsolute,
+    boundUser: user ? { id: user.id, email: user.email } : null,
+    mailStatus,
+  });
 }

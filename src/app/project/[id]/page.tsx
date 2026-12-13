@@ -20,6 +20,9 @@ import { getCategoryLabels } from "@/lib/categories";
 import ProjectCover from "@/components/ProjectCover";
 import ProjectCard from "@/components/ProjectCard";
 import ProjectDetailSections from "@/components/ProjectDetailSections";
+import ProjectGallery from "@/components/ProjectGallery";
+import BilibiliPlayerModal from "@/components/BilibiliPlayerModal";
+import CopyButton from "@/components/CopyButton";
 import JsonLd from "@/components/JsonLd";
 
 export const dynamic = "force-dynamic";
@@ -130,11 +133,14 @@ function DeliveryBlock({
       )}
 
       {delivery.code && (
-        <div className="mt-3 flex items-center justify-between rounded-lg bg-surface px-3 py-2 text-sm">
+        <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 text-sm">
           <span className="text-muted">提取码</span>
-          <span className="font-mono font-semibold text-ink">
-            {delivery.code}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="font-mono font-semibold text-ink">
+              {delivery.code}
+            </span>
+            <CopyButton text={delivery.code} />
+          </div>
         </div>
       )}
 
@@ -251,28 +257,8 @@ export default async function ProjectPage({
             <ProjectCover project={project} />
           </div>
 
-          {/* 项目相册 */}
-          {project.gallery.length > 0 && (
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {project.gallery.map((src, i) => (
-                <a
-                  key={`${src}-${i}`}
-                  href={src}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="group overflow-hidden rounded-xl border border-line bg-surface"
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={src}
-                    alt={`${project.title} 截图 ${i + 1}`}
-                    className="aspect-[16/10] w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                    loading="lazy"
-                  />
-                </a>
-              ))}
-            </div>
-          )}
+          {/* 项目相册（支持点击灯箱大图预览） */}
+          <ProjectGallery images={project.gallery} title={project.title} />
         </div>
 
         {/* 信息 */}
@@ -327,14 +313,10 @@ export default async function ProjectPage({
             )}
 
             {project.videoId && (
-              <a
-                href={`https://www.bilibili.com/video/${project.videoId}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block rounded-xl border border-line px-6 py-3 text-center font-semibold text-ink transition-colors hover:border-primary hover:text-primary"
-              >
-                观看配套视频
-              </a>
+              <BilibiliPlayerModal
+                videoId={project.videoId}
+                title={project.title}
+              />
             )}
           </div>
 

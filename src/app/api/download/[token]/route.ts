@@ -9,6 +9,7 @@ import {
   recordDownload,
   releaseDownload,
   tryConsumeDownload,
+  type GrantRow,
 } from "@/lib/grants";
 import { getClientIp } from "@/lib/rate-limit";
 
@@ -16,6 +17,9 @@ import { getClientIp } from "@/lib/rate-limit";
 const STORAGE_DIR = process.env.APP_STORAGE_DIR
   ? path.resolve(process.env.APP_STORAGE_DIR)
   : path.join(process.cwd(), "storage");
+
+// 断点续传/多线程分片下载的免重复扣次窗口（2 小时）
+const RESUME_GRACE_MS = 2 * 60 * 60 * 1000;
 
 const MIME_BY_EXT: Record<string, string> = {
   ".zip": "application/zip",
@@ -54,6 +58,112 @@ function errorPage(title: string, message: string, status: number) {
   });
 }
 
+export type ByteRange = { start: number; end: number };
+
+/** 解析单个 HTTP Range 头（bytes=start-end / bytes=start- / bytes=-suffix） */
+function parseRangeHeader(
+  header: string | null,
+  totalSize: number
+): { kind: "none" } | { kind: "valid"; range: ByteRange } | { kind: "invalid" } {
+  if (!header) return { kind: "none" };
+  const m = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+  if (!m) return { kind: "invalid" };
+  const [, rawStart, rawEnd] = m;
+  if (rawStart === "" && rawEnd === "") return { kind: "invalid" };
+  if (totalSize <= 0) return { kind: "invalid" };
+
+  let start: number;
+  let end: number;
+  if (rawStart === "") {
+    // 后缀范围：bytes=-500
+    const suffix = Number(rawEnd);
+    if (!Number.isFinite(suffix) || suffix <= 0) return { kind: "invalid" };
+    start = Math.max(totalSize - suffix, 0);
+    end = totalSize - 1;
+  } else {
+    start = Number(rawStart);
+    end = rawEnd === "" ? totalSize - 1 : Number(rawEnd);
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start < 0 ||
+      start >= totalSize ||
+      end < start
+    ) {
+      return { kind: "invalid" };
+    }
+    end = Math.min(end, totalSize - 1);
+  }
+  return { kind: "valid", range: { start, end } };
+}
+
+/** 判断是否为最近一次合法下载的续传分片（非 0 起始字节、凭证未撤销未过期、在续传窗口内） */
+function isValidContinuation(grant: GrantRow, startByte: number): boolean {
+  if (startByte <= 0) return false;
+  if (grant.revoked) return false;
+  if (grant.download_count <= 0 || !grant.last_download_at) return false;
+
+  // 检查是否已过期
+  const state = checkGrantState({ ...grant, max_downloads: 0 });
+  if (!state.ok) return false;
+
+  // SQLite localtime 格式 "YYYY-MM-DD HH:MM:SS" 转为本地 Date
+  const lastMs = Date.parse(grant.last_download_at.replace(" ", "T"));
+  if (!Number.isFinite(lastMs)) return false;
+  return Date.now() - lastMs <= RESUME_GRACE_MS;
+}
+
+function resolveHostedFile(deliveryFile: string): string | null {
+  const abs = path.resolve(STORAGE_DIR, deliveryFile);
+  const rel = path.relative(STORAGE_DIR, abs);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  return abs;
+}
+
+/** 供下载器探测文件大小与断点续传能力，不扣减下载次数 */
+export async function HEAD(
+  _req: NextRequest,
+  { params }: { params: Promise<{ token: string }> }
+) {
+  const { token } = await params;
+  const grant = findGrantByToken(token);
+  if (!grant) return new NextResponse(null, { status: 404 });
+
+  const state = checkGrantState(grant);
+  if (!state.ok) {
+    return new NextResponse(null, {
+      status: state.reason === "expired" ? 410 : 403,
+    });
+  }
+
+  const project = getDb()
+    .prepare("SELECT delivery_file FROM projects WHERE id = ?")
+    .get(grant.project_id) as { delivery_file: string | null } | undefined;
+  if (!project?.delivery_file) return new NextResponse(null, { status: 404 });
+
+  const abs = resolveHostedFile(project.delivery_file);
+  if (!abs || !fs.existsSync(/*turbopackIgnore: true*/ abs))
+    return new NextResponse(null, { status: 404 });
+
+  const stat = fs.statSync(/*turbopackIgnore: true*/ abs);
+  const ext = path.extname(abs).toLowerCase();
+  const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
+  const downloadName = path.basename(abs).replace(/["\\\r\n]/g, "_");
+
+  return new NextResponse(null, {
+    status: 200,
+    headers: {
+      "Content-Type": mime,
+      "Content-Length": String(stat.size),
+      "Accept-Ranges": "bytes",
+      "Content-Disposition": `attachment; filename="${encodeURIComponent(
+        downloadName
+      )}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+      "Cache-Control": "private, no-store",
+    },
+  });
+}
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ token: string }> }
@@ -67,6 +177,128 @@ export async function GET(
     return errorPage("下载链接无效", "该下载链接不存在或已被删除。", 404);
   }
 
+  const db = getDb();
+  const project = db
+    .prepare("SELECT title, delivery_url, delivery_file FROM projects WHERE id = ?")
+    .get(grant.project_id) as
+    | { title: string; delivery_url: string | null; delivery_file: string | null }
+    | undefined;
+
+  if (!project) {
+    return errorPage("项目不存在", "该项目已被删除。", 404);
+  }
+
+  // —— 方式一：站内托管文件（支持 HTTP Range 断点续传，文件路径不外泄）——
+  if (project.delivery_file) {
+    const abs = resolveHostedFile(project.delivery_file);
+    if (!abs) {
+      return errorPage("文件路径非法", "请联系管理员检查交付配置。", 400);
+    }
+    if (!fs.existsSync(/*turbopackIgnore: true*/ abs)) {
+      return errorPage("文件缺失", "交付文件不存在，请联系管理员。", 404);
+    }
+
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(/*turbopackIgnore: true*/ abs);
+    } catch {
+      return errorPage("文件缺失", "交付文件不存在，请联系管理员。", 404);
+    }
+
+    const parsedRange = parseRangeHeader(req.headers.get("range"), stat.size);
+    if (parsedRange.kind === "invalid") {
+      return new NextResponse(null, {
+        status: 416,
+        headers: {
+          "Content-Range": `bytes */${stat.size}`,
+          "Accept-Ranges": "bytes",
+        },
+      });
+    }
+
+    const isContinuation =
+      parsedRange.kind === "valid" &&
+      isValidContinuation(grant, parsedRange.range.start);
+
+    if (!isContinuation) {
+      const state = checkGrantState(grant);
+      if (!state.ok) {
+        recordDownload(grant, ip, ua, "denied");
+        return errorPage(
+          state.reason === "expired"
+            ? "下载链接已过期"
+            : state.reason === "revoked"
+              ? "下载凭证已被撤销"
+              : "下载次数已达上限",
+          `${state.message}。如需继续获取，请联系站点管理员重新发放。`,
+          state.reason === "expired" ? 410 : 403
+        );
+      }
+
+      // 先原子占用名额再串流：并发下只有一个请求能占成功，限次才真正生效
+      if (!tryConsumeDownload(grant)) {
+        const fresh = findGrantByToken(token) ?? grant;
+        const s = checkGrantState(fresh);
+        recordDownload(fresh, ip, ua, "denied");
+        return errorPage(
+          s.ok ? "下载次数已达上限" : "无法下载",
+          `${s.ok ? "下载次数已达上限" : s.message}。如需继续获取，请联系站点管理员重新发放。`,
+          !s.ok && s.reason === "expired" ? 410 : 403
+        );
+      }
+      recordDownload(grant, ip, ua, "success");
+    }
+
+    const ext = path.extname(abs).toLowerCase();
+    const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
+    const downloadName = path.basename(abs).replace(/["\\\r\n]/g, "_");
+
+    try {
+      if (parsedRange.kind === "valid") {
+        const { start, end } = parsedRange.range;
+        const chunkSize = end - start + 1;
+        const nodeStream = fs.createReadStream(/*turbopackIgnore: true*/ abs, {
+          start,
+          end,
+        });
+        const stream = Readable.toWeb(nodeStream) as unknown as ReadableStream;
+        return new NextResponse(stream, {
+          status: 206,
+          headers: {
+            "Content-Type": mime,
+            "Content-Length": String(chunkSize),
+            "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+            "Accept-Ranges": "bytes",
+            "Content-Disposition": `attachment; filename="${encodeURIComponent(
+              downloadName
+            )}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+            "Cache-Control": "private, no-store",
+          },
+        });
+      }
+
+      const nodeStream = fs.createReadStream(/*turbopackIgnore: true*/ abs);
+      const stream = Readable.toWeb(nodeStream) as unknown as ReadableStream;
+      return new NextResponse(stream, {
+        status: 200,
+        headers: {
+          "Content-Type": mime,
+          "Content-Length": String(stat.size),
+          "Accept-Ranges": "bytes",
+          // filename* 用 UTF-8 编码，中文文件名不乱码
+          "Content-Disposition": `attachment; filename="${encodeURIComponent(
+            downloadName
+          )}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+          "Cache-Control": "private, no-store",
+        },
+      });
+    } catch {
+      if (!isContinuation) releaseDownload(grant);
+      return errorPage("文件读取失败", "交付文件暂时不可读，请稍后重试。", 500);
+    }
+  }
+
+  // —— 方式二：外部网盘 / 下载地址（记录后跳转）——
   const state = checkGrantState(grant);
   if (!state.ok) {
     recordDownload(grant, ip, ua, "denied");
@@ -81,78 +313,6 @@ export async function GET(
     );
   }
 
-  const db = getDb();
-  const project = db
-    .prepare("SELECT title, delivery_url, delivery_file FROM projects WHERE id = ?")
-    .get(grant.project_id) as
-    | { title: string; delivery_url: string | null; delivery_file: string | null }
-    | undefined;
-
-  if (!project) {
-    return errorPage("项目不存在", "该项目已被删除。", 404);
-  }
-
-  // —— 方式一：站内托管文件（真实防护，文件路径不外泄）——
-  if (project.delivery_file) {
-    const abs = path.resolve(STORAGE_DIR, project.delivery_file);
-
-    // 防目录穿越：用 path.relative 判定，比字符串前缀更严谨
-    // （Windows 上 startsWith 大小写敏感而 NTFS 不敏感，极端情况会误判）
-    const rel = path.relative(STORAGE_DIR, abs);
-    if (rel.startsWith("..") || path.isAbsolute(rel)) {
-      return errorPage("文件路径非法", "请联系管理员检查交付配置。", 400);
-    }
-    if (!fs.existsSync(abs)) {
-      return errorPage("文件缺失", "交付文件不存在，请联系管理员。", 404);
-    }
-
-    // 先原子占用名额再串流：并发下只有一个请求能占成功，限次才真正生效
-    if (!tryConsumeDownload(grant)) {
-      const fresh = findGrantByToken(token) ?? grant;
-      const s = checkGrantState(fresh);
-      recordDownload(fresh, ip, ua, "denied");
-      return errorPage(
-        s.ok ? "下载次数已达上限" : "无法下载",
-        `${s.ok ? "下载次数已达上限" : s.message}。如需继续获取，请联系站点管理员重新发放。`,
-        !s.ok && s.reason === "expired" ? 410 : 403
-      );
-    }
-
-    recordDownload(grant, ip, ua, "success");
-
-    const ext = path.extname(abs).toLowerCase();
-    const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
-
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(abs);
-    } catch {
-      // 文件在 existsSync 与 statSync 之间被删：回滚名额，返回友好错误
-      releaseDownload(grant);
-      return errorPage("文件缺失", "交付文件不存在，请联系管理员。", 404);
-    }
-
-    const downloadName = path.basename(abs).replace(/["\\\r\n]/g, "_");
-
-    const nodeStream = fs.createReadStream(abs);
-    // 流错误若不处理会成为未捕获异常；转为销毁响应
-    const stream = Readable.toWeb(nodeStream) as unknown as ReadableStream;
-
-    return new NextResponse(stream, {
-      status: 200,
-      headers: {
-        "Content-Type": mime,
-        "Content-Length": String(stat.size),
-        // filename* 用 UTF-8 编码，中文文件名不乱码
-        "Content-Disposition": `attachment; filename="${encodeURIComponent(
-          downloadName
-        )}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
-        "Cache-Control": "private, no-store",
-      },
-    });
-  }
-
-  // —— 方式二：外部网盘 / 下载地址（记录后跳转）——
   if (project.delivery_url) {
     // 同样先占名额：否则「限次 1 次」的外链可被并发点开多次
     if (!tryConsumeDownload(grant)) {

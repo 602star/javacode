@@ -142,3 +142,59 @@ export async function sendMail(
     return "failed";
   }
 }
+
+/** 重新发送发件箱中的已有邮件（原地更新状态与错误信息） */
+export async function resendOutboxEmail(
+  id: number
+): Promise<
+  | { ok: true; status: "sent" }
+  | { ok: false; status: "not_found" | "skipped" | "failed"; error: string }
+> {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT id, recipient, subject, body FROM email_outbox WHERE id = ?")
+    .get(id) as
+    | { id: number; recipient: string; subject: string; body: string }
+    | undefined;
+  if (!row) {
+    return { ok: false, status: "not_found", error: "邮件记录不存在" };
+  }
+
+  const cfg = smtpConfig();
+  if (!cfg) {
+    const errMsg = "未配置 SMTP，请在后台「站点设置 → 邮件发送（SMTP）」中填写并保存";
+    db.prepare("UPDATE email_outbox SET status = 'skipped', error = ? WHERE id = ?").run(
+      errMsg,
+      id
+    );
+    return { ok: false, status: "skipped", error: errMsg };
+  }
+
+  try {
+    const transportOptions: Omit<SmtpConfig, "ignoreSsl"> = {
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
+      auth: cfg.auth,
+      ...(cfg.tls ? { tls: cfg.tls } : {}),
+    };
+    const transporter = nodemailer.createTransport(transportOptions);
+    await transporter.sendMail({
+      from: rawDbValue("smtp_from") || rawDbValue("smtp_user") || "no-reply@localhost",
+      to: row.recipient,
+      subject: row.subject,
+      text: row.body,
+    });
+    db.prepare(
+      "UPDATE email_outbox SET status = 'sent', error = NULL, sent_at = datetime('now','localtime') WHERE id = ?"
+    ).run(id);
+    return { ok: true, status: "sent" };
+  } catch (err) {
+    const errMsg = String(err instanceof Error ? err.message : err).slice(0, 500);
+    db.prepare("UPDATE email_outbox SET status = 'failed', error = ? WHERE id = ?").run(
+      errMsg,
+      id
+    );
+    return { ok: false, status: "failed", error: errMsg };
+  }
+}

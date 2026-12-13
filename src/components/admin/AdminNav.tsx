@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -36,6 +37,7 @@ export default function AdminNav({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   // 超管能看到全部菜单；普通管理员隐藏敏感入口
   const items = NAV.filter((i) => !i.superOnly || role === "super");
 
@@ -45,19 +47,29 @@ export default function AdminNav({
     router.refresh();
   }
 
-  return (
-    <aside className="flex w-56 shrink-0 flex-col border-r border-line bg-surface">
-      <div className="flex items-center gap-2.5 border-b border-line px-5 py-4">
-        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-white">
-          {logoText}
-        </span>
-        <div className="leading-tight">
-          <div className="text-sm font-semibold text-ink">管理后台</div>
-          <div className="text-xs text-muted">
-            {username} · {role === "super" ? "超级管理员" : "管理员"}
+  const sidebarContent = (
+    <>
+      <div className="flex items-center justify-between border-b border-line px-5 py-4">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-white">
+            {logoText}
+          </span>
+          <div className="leading-tight">
+            <div className="text-sm font-semibold text-ink">管理后台</div>
+            <div className="text-xs text-muted">
+              {username} · {role === "super" ? "超级管理员" : "管理员"}
+            </div>
+            <div className="text-xs text-muted">{siteName}</div>
           </div>
-          <div className="text-xs text-muted">{siteName}</div>
         </div>
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(false)}
+          aria-label="关闭菜单"
+          className="rounded-lg p-1.5 text-muted hover:bg-bg hover:text-ink lg:hidden"
+        >
+          ✕
+        </button>
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto p-3">
@@ -70,6 +82,7 @@ export default function AdminNav({
             <Link
               key={item.href}
               href={item.href}
+              onClick={() => setDrawerOpen(false)}
               className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                 active
                   ? "bg-primary-soft text-primary"
@@ -101,6 +114,50 @@ export default function AdminNav({
           退出登录
         </button>
       </div>
-    </aside>
+    </>
+  );
+
+  return (
+    <>
+      {/* 移动端顶栏 */}
+      <div className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-surface px-4 py-3 lg:hidden">
+        <div className="flex items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-xs font-bold text-white">
+            {logoText}
+          </span>
+          <span className="text-sm font-semibold text-ink">
+            管理后台 · {siteName}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          aria-label="打开后台菜单"
+          className="rounded-lg border border-line bg-bg px-3 py-1.5 text-sm font-medium text-ink"
+        >
+          ☰ 菜单
+        </button>
+      </div>
+
+      {/* 桌面端固定侧边栏 */}
+      <aside className="hidden w-56 shrink-0 flex-col border-r border-line bg-surface lg:flex">
+        {sidebarContent}
+      </aside>
+
+      {/* 移动端抽屉 */}
+      {drawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex bg-black/50 lg:hidden"
+          onClick={() => setDrawerOpen(false)}
+        >
+          <aside
+            className="flex h-full w-64 max-w-[80vw] flex-col bg-surface shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+    </>
   );
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createUser, touchUserLogin, isValidEmail } from "@/lib/users";
+import { claimGrantsFromCookies } from "@/lib/grants";
 import { signUserToken, USER_COOKIE, USER_SESSION_TTL_MS } from "@/lib/session";
 import { userCookieOptions } from "@/lib/user-auth";
 import { isSecureRequest } from "@/lib/cookie-secure";
@@ -46,6 +47,7 @@ export async function POST(req: NextRequest) {
 
   const user = result.user;
   touchUserLogin(user.id);
+  const claimedGrants = claimGrantsFromCookies(user.id, req.cookies.getAll());
   recordLoginEvent({
     actorType: "user",
     userId: user.id,
@@ -60,11 +62,16 @@ export async function POST(req: NextRequest) {
 
   const res = NextResponse.json({
     ok: true,
+    claimedGrants,
     user: { id: user.id, email: user.email, nickname: user.nickname },
   });
   res.cookies.set(
     USER_COOKIE,
-    signUserToken({ uid: user.id, email: user.email }),
+    signUserToken({
+      uid: user.id,
+      email: user.email,
+      ver: user.token_version ?? 0,
+    }),
     userCookieOptions(Math.floor(USER_SESSION_TTL_MS / 1000), isSecureRequest(req))
   );
   return res;

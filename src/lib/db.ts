@@ -448,12 +448,38 @@ function migrate(db: Database.Database) {
   );
   ensureColumn(db, "projects", "demo_url", "demo_url TEXT");
   ensureColumn(db, "projects", "gallery", "gallery TEXT");
+  ensureColumn(
+    db,
+    "projects",
+    "sort_order",
+    "sort_order INTEGER NOT NULL DEFAULT 0"
+  );
+  ensureColumn(
+    db,
+    "users",
+    "token_version",
+    "token_version INTEGER NOT NULL DEFAULT 0"
+  );
+
+  // —— 密码重置令牌表（前台用户找回密码）——
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_pwd_reset_user ON password_reset_tokens(user_id);
+  `);
 
   // —— 补充索引：覆盖后台列表筛选与前台列表排序，避免全表扫 ——
   // 必须放在上面的 ensureColumn 之后：这些索引依赖增量补齐的列。
   db.exec(`
-    -- 前台/后台项目列表：WHERE status + ORDER BY updated_at DESC
+    -- 前台/后台项目列表：WHERE status + ORDER BY sort_order DESC, updated_at DESC
     CREATE INDEX IF NOT EXISTS idx_projects_status_updated ON projects(status, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_projects_sort_updated ON projects(status, sort_order DESC, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_projects_updated ON projects(updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_projects_category ON projects(category);
     -- 用户画像按邮箱关联兑换记录

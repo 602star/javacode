@@ -15,6 +15,7 @@ type ProjectRow = {
   category: string;
   views: number;
   price: string | null;
+  sort_order?: number;
   video_id: string | null;
   status: string;
   updated_at: string;
@@ -37,6 +38,7 @@ const EMPTY_FORM = {
   summary: "",
   category: "featured",
   price: "",
+  sortOrder: 0,
   tagsText: "",
   videoId: "",
   demoUrl: "",
@@ -64,6 +66,9 @@ export default function ProjectsManager() {
   const [uploading, setUploading] = useState(false);
   const [deliveryUploading, setDeliveryUploading] = useState(false);
   const [error, setError] = useState("");
+  const [searchQ, setSearchQ] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [catFilter, setCatFilter] = useState("");
 
   // 拉数据到状态（供事件处理器 / 导入后刷新复用）
   const { refresh: load } = useFetchOnMount(
@@ -101,6 +106,7 @@ export default function ProjectsManager() {
       summary: p.summary,
       category: p.category,
       price: p.price ?? "",
+      sortOrder: p.sort_order ?? 0,
       tagsText: (p.tags || []).join(", "),
       videoId: p.video_id ?? "",
       demoUrl: p.demo_url ?? "",
@@ -199,6 +205,7 @@ export default function ProjectsManager() {
       summary: form.summary,
       category: form.category,
       price: form.price || null,
+      sortOrder: form.sortOrder,
       cover: form.cover || null,
       gallery: form.gallery,
       tags: form.tagsText
@@ -255,12 +262,30 @@ export default function ProjectsManager() {
   const inputCls =
     "w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
 
+  const filteredProjects = projects.filter((p) => {
+    if (statusFilter && p.status !== statusFilter) return false;
+    if (catFilter && p.category !== catFilter) return false;
+    const kw = searchQ.trim().toLowerCase();
+    if (kw) {
+      const hit =
+        p.title.toLowerCase().includes(kw) ||
+        p.id.toLowerCase().includes(kw) ||
+        (p.tags || []).some((t) => t.toLowerCase().includes(kw));
+      if (!hit) return false;
+    }
+    return true;
+  });
+
   return (
     <div>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-semibold text-ink">项目管理</h1>
-          <p className="mt-1 text-sm text-muted">共 {projects.length} 个项目</p>
+          <p className="mt-1 text-sm text-muted">
+            共 {projects.length} 个项目
+            {filteredProjects.length !== projects.length &&
+              `（当前匹配 ${filteredProjects.length} 个）`}
+          </p>
         </div>
         <button
           onClick={openCreate}
@@ -270,7 +295,54 @@ export default function ProjectsManager() {
         </button>
       </div>
 
-      <div className="mt-6 overflow-x-auto rounded-2xl border border-line bg-surface">
+      {/* 搜索与筛选栏 */}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <input
+          value={searchQ}
+          onChange={(e) => setSearchQ(e.target.value)}
+          placeholder="搜索标题 / ID / 标签..."
+          aria-label="搜索项目"
+          className="w-52 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink focus:border-primary focus:outline-none"
+        />
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          aria-label="按状态筛选"
+          className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink-soft focus:border-primary focus:outline-none"
+        >
+          <option value="">全部状态</option>
+          <option value="published">已发布</option>
+          <option value="draft">草稿</option>
+        </select>
+        <select
+          value={catFilter}
+          onChange={(e) => setCatFilter(e.target.value)}
+          aria-label="按分类筛选"
+          className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink-soft focus:border-primary focus:outline-none"
+        >
+          <option value="">全部分类</option>
+          {categories.map((c) => (
+            <option key={c.slug} value={c.slug}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+        {(searchQ || statusFilter || catFilter) && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearchQ("");
+              setStatusFilter("");
+              setCatFilter("");
+            }}
+            className="text-xs text-primary hover:underline"
+          >
+            清空筛选
+          </button>
+        )}
+      </div>
+
+      <div className="mt-4 overflow-x-auto rounded-2xl border border-line bg-surface">
         <table className="w-full min-w-[900px] text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">
@@ -291,14 +363,14 @@ export default function ProjectsManager() {
                   加载中...
                 </td>
               </tr>
-            ) : projects.length === 0 ? (
+            ) : filteredProjects.length === 0 ? (
               <tr>
                 <td colSpan={8} className="px-4 py-10 text-center text-muted">
-                  暂无项目
+                  暂无匹配项目
                 </td>
               </tr>
             ) : (
-              projects.map((p) => (
+              filteredProjects.map((p) => (
                 <tr key={p.id} className="border-b border-line last:border-0">
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
@@ -492,7 +564,7 @@ export default function ProjectsManager() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
                   <label htmlFor="pm-category" className="mb-1 block text-sm font-medium text-ink">
                     分类
@@ -519,6 +591,22 @@ export default function ProjectsManager() {
                     value={form.price}
                     onChange={(e) => setForm({ ...form, price: e.target.value })}
                     placeholder="如 ¥99"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pm-sort" className="mb-1 block text-sm font-medium text-ink">
+                    置顶权重 <span className="font-normal text-muted">（越大越靠前）</span>
+                  </label>
+                  <input
+                    id="pm-sort"
+                    type="number"
+                    min={0}
+                    max={100000}
+                    value={form.sortOrder}
+                    onChange={(e) =>
+                      setForm({ ...form, sortOrder: Number(e.target.value) || 0 })
+                    }
                     className={inputCls}
                   />
                 </div>

@@ -1,16 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import RedeemForm from "@/components/RedeemForm";
+import { getUserSession } from "@/lib/user-auth";
 
 export const metadata: Metadata = {
   title: "兑换码兑换 - 青戈技术小栈",
   description: "使用购买到的兑换码，兑换对应项目源码。",
 };
 
-// 说明：页面壳（Header 里的用户区）在服务端读取会话 cookie，
-// 因此本页随请求动态渲染，后台改站点设置后刷新即生效，无需额外 revalidate。
+export const dynamic = "force-dynamic";
 
-export default function RedeemPage() {
+export default async function RedeemPage() {
+  const user = await getUserSession();
+
   return (
     <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6">
       <div className="text-center">
@@ -23,7 +25,7 @@ export default function RedeemPage() {
       </div>
 
       <div className="mt-10 rounded-2xl border border-line bg-surface p-6 shadow-sm sm:p-8">
-        <RedeemForm />
+        <RedeemForm initialEmail={user?.email ?? ""} />
       </div>
 
       <div className="mt-8 text-center">

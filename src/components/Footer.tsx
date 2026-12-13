@@ -1,41 +1,6 @@
 import Link from "next/link";
 import { getSettings } from "@/lib/settings";
-
-// 二维码弹层组件（hover 显示）
-function QrHover({
-  label,
-  placeholder,
-  image,
-  hint,
-}: {
-  label: string;
-  placeholder: string;
-  image?: string;
-  hint: string;
-}) {
-  return (
-    <div className="group relative">
-      <span className="cursor-pointer text-sm text-ink-soft transition-colors hover:text-primary">
-        {label}
-      </span>
-      <div className="pointer-events-none absolute bottom-full left-1/2 z-40 mb-3 w-44 -translate-x-1/2 translate-y-1 rounded-xl border border-line bg-surface p-3 text-center opacity-0 shadow-lg transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100">
-        {image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={image}
-            alt={label}
-            className="aspect-square w-full rounded-lg object-cover"
-          />
-        ) : (
-          <div className="flex aspect-square w-full items-center justify-center rounded-lg bg-bg font-display text-2xl text-muted">
-            {placeholder}
-          </div>
-        )}
-        <p className="mt-2 text-xs text-ink-soft">{hint}</p>
-      </div>
-    </div>
-  );
-}
+import FooterQr from "@/components/FooterQr";
 
 export default function Footer() {
   const s = getSettings();
@@ -78,13 +43,13 @@ export default function Footer() {
           <div className="flex flex-col items-center gap-3 md:items-start">
             <span className="text-sm font-semibold text-ink">关注我</span>
             <div className="flex flex-col items-center gap-3 md:items-start">
-              <QrHover
+              <FooterQr
                 label="微信"
                 placeholder="微"
                 image={s.wechat_qr}
                 hint={s.contact_text}
               />
-              <QrHover
+              <FooterQr
                 label="粉丝群"
                 placeholder="群"
                 image={s.group_qr}
