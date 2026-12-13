@@ -4,16 +4,14 @@ import { requireSuper } from "@/lib/auth";
 import { buildLogQuery, LOG_COLUMNS } from "../route";
 import { getClientIp } from "@/lib/rate-limit";
 import { logAdmin } from "@/lib/admin-log";
+import { safeCsvCell } from "@/lib/observability/redact";
 
 /** 导出上限，避免一次拉爆内存 */
 const MAX_EXPORT = 50000;
 
-/** CSV 单元格转义：含逗号/引号/换行时用双引号包裹 */
+/** CSV 单元格转义（含公式注入防护） */
 function csvCell(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  const s = String(v);
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
+  return safeCsvCell(v);
 }
 
 const HEADERS = [

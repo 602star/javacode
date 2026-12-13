@@ -1,5 +1,7 @@
 import { getDb } from "./db";
 import type { SessionPayload } from "./crypto";
+import { logger } from "./observability/logger";
+import { redactString } from "./observability/redact";
 
 /** 审计级别：info 常规 / warn 需留意 / danger 高风险（删除、批量、设置变更、登录失败） */
 export type LogLevel = "info" | "warn" | "danger";
@@ -22,6 +24,10 @@ const ACTION_LEVEL: Array<[string, LogLevel]> = [
   ["admin.create", "warn"],
   ["admin.enable", "warn"],
   ["admin.password_change", "warn"],
+  ["alerts.rule_update", "warn"],
+  ["alerts.bark_test", "info"],
+  ["logs.export", "warn"],
+  ["system.wal_checkpoint", "warn"],
 ];
 
 function inferLevel(action: string): LogLevel {
@@ -33,7 +39,7 @@ function inferLevel(action: string): LogLevel {
 
 /**
  * 后台操作审计。
- * 只做“记录”用途，任何失败都不应阻断主流程。
+ * 写入失败时记录到结构化错误日志，避免静默丢失。
  */
 export function logAdmin(
   session: SessionPayload | null,
@@ -41,25 +47,45 @@ export function logAdmin(
   target?: string | null,
   detail?: string | null,
   ip?: string | null,
-  level?: LogLevel
+  level?: LogLevel,
+  opts?: { requestId?: string | null; result?: "success" | "failure" }
 ): void {
+  const finalLevel = level ?? inferLevel(action);
+  const safeDetail = detail ? redactString(String(detail), 500) : null;
+  const result = opts?.result ?? "success";
   try {
     getDb()
       .prepare(
-        `INSERT INTO admin_logs (admin_id, username, action, target, detail, ip, level)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO admin_logs (admin_id, username, action, target, detail, ip, level, result, request_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         session?.id ?? null,
         session?.username ?? null,
         action,
         target ?? null,
-        detail ? String(detail).slice(0, 500) : null,
+        safeDetail,
         ip ?? null,
-        level ?? inferLevel(action)
+        finalLevel,
+        result,
+        opts?.requestId ?? null
       );
-  } catch {
-    // 审计写入失败不影响业务
+    if (finalLevel === "danger") {
+      logger.warn(`高危管理操作: ${action}`, {
+        component: "admin-audit",
+        eventType: action,
+        requestId: opts?.requestId,
+        extra: { actor: session?.username ?? null, target: target ?? null, result },
+      });
+    }
+  } catch (err) {
+    logger.error("操作审计写入失败", {
+      component: "admin-audit",
+      eventType: "audit.write_failed",
+      requestId: opts?.requestId,
+      error: err,
+      extra: { action, target },
+    });
   }
 }
 
@@ -73,23 +99,34 @@ export function logAnonymous(
   target?: string | null,
   detail?: string | null,
   ip?: string | null,
-  level?: LogLevel
+  level?: LogLevel,
+  opts?: { requestId?: string | null; result?: "success" | "failure" }
 ): void {
+  const finalLevel = level ?? inferLevel(action);
+  const safeDetail = detail ? redactString(String(detail), 500) : null;
   try {
     getDb()
       .prepare(
-        `INSERT INTO admin_logs (admin_id, username, action, target, detail, ip, level)
-         VALUES (NULL, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO admin_logs (admin_id, username, action, target, detail, ip, level, result, request_id)
+         VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         username ?? null,
         action,
         target ?? null,
-        detail ? String(detail).slice(0, 500) : null,
+        safeDetail,
         ip ?? null,
-        level ?? inferLevel(action)
+        finalLevel,
+        opts?.result ?? "failure",
+        opts?.requestId ?? null
       );
-  } catch {
-    // 审计写入失败不影响业务
+  } catch (err) {
+    logger.error("匿名审计写入失败", {
+      component: "admin-audit",
+      eventType: "audit.write_failed",
+      requestId: opts?.requestId,
+      error: err,
+      extra: { action },
+    });
   }
 }

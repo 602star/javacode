@@ -6,6 +6,9 @@ import { ADMIN_COOKIE } from "@/lib/auth";
 import { isSecureRequest } from "@/lib/cookie-secure";
 import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { logAdmin, logAnonymous } from "@/lib/admin-log";
+import { generateRequestId } from "@/lib/observability/config";
+import { recordLoginEvent } from "@/lib/observability/login-audit";
+import { httpMetrics } from "@/lib/observability/http-metrics";
 
 // 防暴力破解：同一 IP 5 分钟 8 次；全站兜底 5 分钟 300 次
 // （后者用于抵御伪造 X-Forwarded-For 轮换 IP 的情况）
@@ -16,30 +19,54 @@ const checkRate = createGuardedLimiter({
 });
 
 export async function POST(req: NextRequest) {
+  const started = Date.now();
+  const requestId = req.headers.get("x-request-id") || generateRequestId();
   const ip = getClientIp(req);
+  const ua = req.headers.get("user-agent");
+
+  const finish = (status: number, body: Record<string, unknown>, errorCode?: string) => {
+    httpMetrics.record({
+      method: "POST",
+      path: "/api/admin/login",
+      status,
+      durationMs: Date.now() - started,
+      requestId,
+      ip,
+      userAgent: ua,
+      errorCode: errorCode ?? null,
+      message: typeof body.error === "string" ? body.error : null,
+    });
+    return NextResponse.json(body, {
+      status,
+      headers: { "X-Request-Id": requestId },
+    });
+  };
 
   const rl = checkRate(ip);
   if (!rl.ok) {
-    return NextResponse.json(
-      { error: `尝试次数过多，请 ${rl.retryAfterSec} 秒后再试` },
-      { status: 429 }
-    );
+    recordLoginEvent({
+      actorType: "admin",
+      eventType: "login.blocked",
+      result: "blocked",
+      reasonCode: "RATE_LIMITED",
+      ip,
+      userAgent: ua,
+      requestId,
+    });
+    return finish(429, { error: `尝试次数过多，请 ${rl.retryAfterSec} 秒后再试` }, "RATE_LIMITED");
   }
 
   let body: { username?: string; password?: string };
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
+    return finish(400, { error: "请求格式错误" }, "INVALID_PAYLOAD");
   }
 
   const username = String(body?.username ?? "").trim();
   const password = String(body?.password ?? "");
   if (!username || !password) {
-    return NextResponse.json(
-      { error: "请输入用户名和密码" },
-      { status: 400 }
-    );
+    return finish(400, { error: "请输入用户名和密码" }, "INVALID_PAYLOAD");
   }
 
   const db = getDb();
@@ -57,31 +84,46 @@ export async function POST(req: NextRequest) {
     | undefined;
 
   if (!admin || !verifyPassword(password, admin.password_hash)) {
-    // 记录失败尝试：这是排查暴力破解的唯一线索。
-    // 生产环境只落 IP，不落用户输入的用户名，避免日志里堆积无关字符串。
     logAnonymous(
       process.env.NODE_ENV === "production" ? null : username,
       "admin.login_failed",
       null,
       "密码错误或账号不存在",
-      ip
+      ip,
+      "danger",
+      { requestId, result: "failure" }
     );
-    return NextResponse.json(
-      { error: "用户名或密码错误" },
-      { status: 401 }
-    );
+    recordLoginEvent({
+      actorType: "admin",
+      userId: admin?.id ?? null,
+      identifier: username,
+      eventType: "login.failure",
+      result: "failure",
+      reasonCode: "BAD_CREDENTIALS",
+      ip,
+      userAgent: ua,
+      requestId,
+    });
+    return finish(401, { error: "用户名或密码错误" }, "BAD_CREDENTIALS");
   }
 
-  // 停用账号不允许登录（与 getSession 的校验保持一致）。
-  // 关键：响应文案与状态码必须与「密码错误」完全一致，否则等于告诉攻击者
-  // 「该用户名真实存在且密码已猜对」——与上面的统一文案策略自相矛盾。
-  // 账号确实被停用这一信息，通过审计日志与邮件通知账号持有人，不回显给请求方。
   if (admin.status !== "active") {
-    logAnonymous(admin.username, "admin.login_failed", null, "账号已停用", ip);
-    return NextResponse.json(
-      { error: "用户名或密码错误" },
-      { status: 401 }
-    );
+    logAnonymous(admin.username, "admin.login_failed", null, "账号已停用", ip, "danger", {
+      requestId,
+      result: "failure",
+    });
+    recordLoginEvent({
+      actorType: "admin",
+      userId: admin.id,
+      identifier: admin.username,
+      eventType: "login.blocked",
+      result: "blocked",
+      reasonCode: "ACCOUNT_DISABLED",
+      ip,
+      userAgent: ua,
+      requestId,
+    });
+    return finish(401, { error: "用户名或密码错误" }, "ACCOUNT_DISABLED");
   }
 
   const token = signToken({
@@ -92,7 +134,6 @@ export async function POST(req: NextRequest) {
   const cookieStore = await cookies();
   cookieStore.set(ADMIN_COOKIE, token, {
     httpOnly: true,
-    // 按请求真实协议判定，避免 HTTP 部署下浏览器丢弃 cookie
     secure: isSecureRequest(req),
     sameSite: "lax",
     path: "/",
@@ -108,8 +149,21 @@ export async function POST(req: NextRequest) {
     "admin.login",
     null,
     admin.role === "super" ? "超级管理员登录" : "管理员登录",
-    ip
+    ip,
+    "info",
+    { requestId, result: "success" }
   );
+  recordLoginEvent({
+    actorType: "admin",
+    userId: admin.id,
+    identifier: admin.username,
+    eventType: "login.success",
+    result: "success",
+    reasonCode: "OK",
+    ip,
+    userAgent: ua,
+    requestId,
+  });
 
-  return NextResponse.json({ ok: true, username: admin.username });
+  return finish(200, { ok: true, username: admin.username });
 }

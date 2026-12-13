@@ -1,0 +1,94 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
+import { requireSuper } from "@/lib/auth";
+import { logAdmin } from "@/lib/admin-log";
+import { getClientIp } from "@/lib/rate-limit";
+import { safeCsvCell } from "@/lib/observability/redact";
+
+export const dynamic = "force-dynamic";
+
+const MAX_EXPORT = 10000;
+
+export async function GET(req: NextRequest) {
+  const guard = await requireSuper();
+  if ("error" in guard) return guard.error;
+
+  const sp = req.nextUrl.searchParams;
+  const type = (sp.get("type") ?? "operations").trim();
+  const db = getDb();
+
+  let headers: string[] = [];
+  let lines: string[] = [];
+
+  if (type === "system") {
+    headers = ["时间(UTC)", "级别", "组件", "事件", "RequestID", "消息", "实例"];
+    const rows = db
+      .prepare(`SELECT created_at, level, component, event_type, request_id, message, instance_id FROM obs_system_logs ORDER BY id DESC LIMIT ?`)
+      .all(MAX_EXPORT) as Array<Record<string, unknown>>;
+    lines = rows.map((r) =>
+      [r.created_at, r.level, r.component, r.event_type, r.request_id, r.message, r.instance_id]
+        .map(safeCsvCell)
+        .join(",")
+    );
+  } else if (type === "access") {
+    headers = ["时间(UTC)", "方法", "路由模板", "状态码", "耗时(ms)", "IP", "RequestID", "消息"];
+    const rows = db
+      .prepare(`SELECT occurred_at, method, route_template, status, duration_ms, ip, request_id, message FROM obs_http_error_events ORDER BY id DESC LIMIT ?`)
+      .all(MAX_EXPORT) as Array<Record<string, unknown>>;
+    lines = rows.map((r) =>
+      [r.occurred_at, r.method, r.route_template, r.status, r.duration_ms, r.ip, r.request_id, r.message]
+        .map(safeCsvCell)
+        .join(",")
+    );
+  } else if (type === "login") {
+    headers = ["时间(UTC)", "身份类型", "结果", "事件", "原因码", "账号摘要", "IP", "RequestID"];
+    const rows = db
+      .prepare(`SELECT occurred_at, actor_type, result, event_type, reason_code, identifier_hash, ip, request_id FROM obs_login_events ORDER BY id DESC LIMIT ?`)
+      .all(MAX_EXPORT) as Array<Record<string, unknown>>;
+    lines = rows.map((r) =>
+      [r.occurred_at, r.actor_type, r.result, r.event_type, r.reason_code, r.identifier_hash, r.ip, r.request_id]
+        .map(safeCsvCell)
+        .join(",")
+    );
+  } else if (type === "tasks") {
+    headers = ["开始时间(UTC)", "任务名", "状态", "耗时(ms)", "错误码", "详情", "实例"];
+    const rows = db
+      .prepare(`SELECT started_at, job_key, status, duration_ms, error_code, detail, instance_id FROM obs_task_runs ORDER BY id DESC LIMIT ?`)
+      .all(MAX_EXPORT) as Array<Record<string, unknown>>;
+    lines = rows.map((r) =>
+      [r.started_at, r.job_key, r.status, r.duration_ms, r.error_code, r.detail, r.instance_id]
+        .map(safeCsvCell)
+        .join(",")
+    );
+  } else {
+    headers = ["时间", "级别", "操作人", "操作", "对象", "详情", "IP", "RequestID"];
+    const rows = db
+      .prepare(`SELECT created_at, level, username, action, target, detail, ip, request_id FROM admin_logs ORDER BY id DESC LIMIT ?`)
+      .all(MAX_EXPORT) as Array<Record<string, unknown>>;
+    lines = rows.map((r) =>
+      [r.created_at, r.level, r.username, r.action, r.target, r.detail, r.ip, r.request_id]
+        .map(safeCsvCell)
+        .join(",")
+    );
+  }
+
+  const csv = "\uFEFF" + [headers.join(","), ...lines].join("\r\n");
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+
+  logAdmin(
+    guard.session,
+    "logs.export",
+    type,
+    `导出 ${type} 日志 ${lines.length} 条`,
+    getClientIp(req),
+    "warn"
+  );
+
+  return new NextResponse(csv, {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="obs-${type}-logs-${stamp}.csv"`,
+      "Cache-Control": "no-store",
+    },
+  });
+}

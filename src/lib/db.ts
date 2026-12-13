@@ -208,6 +208,219 @@ function migrate(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_download_logs_user ON download_logs(user_id);
     CREATE INDEX IF NOT EXISTS idx_redeem_logs_code ON redeem_logs(code);
     CREATE INDEX IF NOT EXISTS idx_grants_code ON access_grants(code);
+
+    -- =====================================================================
+    -- 可观测性核心表（统一 obs_ 前缀，时间统一 UTC ISO 8601 字符串）
+    -- =====================================================================
+
+    -- 1. 系统日志索引（warn/error/fatal 与重要业务事件，经脱敏后异步批量入库）
+    CREATE TABLE IF NOT EXISTS obs_system_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at TEXT NOT NULL,
+      service TEXT NOT NULL DEFAULT 'web',
+      instance_id TEXT NOT NULL DEFAULT '',
+      level TEXT NOT NULL,
+      component TEXT NOT NULL,
+      event_type TEXT,
+      request_id TEXT,
+      message TEXT NOT NULL,
+      error_json TEXT,
+      extra_json TEXT NOT NULL DEFAULT '{}'
+    );
+
+    -- 2. 登录安全审计（管理员 + 前台用户，可靠直写）
+    CREATE TABLE IF NOT EXISTS obs_login_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      occurred_at TEXT NOT NULL,
+      actor_type TEXT NOT NULL DEFAULT 'admin',
+      user_id TEXT,
+      identifier_hash TEXT,
+      event_type TEXT NOT NULL DEFAULT 'login.attempt',
+      result TEXT NOT NULL CHECK (result IN ('success', 'failure', 'blocked')),
+      reason_code TEXT,
+      auth_method TEXT NOT NULL DEFAULT 'password',
+      ip TEXT,
+      user_agent TEXT,
+      request_id TEXT
+    );
+
+    -- 3. HTTP 分钟指标桶（QPS / 5xx / 延迟直方图）
+    CREATE TABLE IF NOT EXISTS obs_http_metric_buckets (
+      bucket_at TEXT NOT NULL,
+      service TEXT NOT NULL DEFAULT 'web',
+      instance_id TEXT NOT NULL DEFAULT '',
+      route_template TEXT NOT NULL,
+      method TEXT NOT NULL,
+      status_class TEXT NOT NULL,
+      request_count INTEGER NOT NULL DEFAULT 0,
+      error_count INTEGER NOT NULL DEFAULT 0,
+      duration_sum_ms REAL NOT NULL DEFAULT 0,
+      histogram_json TEXT NOT NULL DEFAULT '[]',
+      PRIMARY KEY (bucket_at, service, instance_id, route_template, method, status_class)
+    );
+
+    -- 4. HTTP 访问 / 错误请求明细（4xx/5xx 或按需抽样）
+    CREATE TABLE IF NOT EXISTS obs_http_error_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      occurred_at TEXT NOT NULL,
+      request_id TEXT,
+      method TEXT NOT NULL,
+      route_template TEXT NOT NULL,
+      path TEXT NOT NULL,
+      status INTEGER NOT NULL,
+      duration_ms REAL NOT NULL DEFAULT 0,
+      ip TEXT,
+      user_agent TEXT,
+      error_code TEXT,
+      message TEXT
+    );
+
+    -- 5. 时序指标采样（Node 运行时 / cgroup / SQLite / 采集器自监控）
+    CREATE TABLE IF NOT EXISTS obs_metric_samples (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      recorded_at TEXT NOT NULL,
+      service TEXT NOT NULL DEFAULT 'web',
+      instance_id TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL,
+      metric_key TEXT NOT NULL,
+      value REAL NOT NULL,
+      unit TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ok',
+      tags_json TEXT NOT NULL DEFAULT '{}'
+    );
+
+    -- 6. 采集与后台任务心跳状态机
+    CREATE TABLE IF NOT EXISTS obs_job_heartbeats (
+      job_key TEXT NOT NULL,
+      instance_id TEXT NOT NULL DEFAULT '',
+      last_status TEXT NOT NULL DEFAULT 'unknown',
+      last_started_at TEXT,
+      last_finished_at TEXT,
+      last_success_at TEXT,
+      last_failure_at TEXT,
+      failure_streak INTEGER NOT NULL DEFAULT 0,
+      expected_interval_sec INTEGER NOT NULL DEFAULT 60,
+      max_runtime_sec INTEGER NOT NULL DEFAULT 30,
+      last_duration_ms INTEGER,
+      last_error_code TEXT,
+      last_error_message TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (job_key, instance_id)
+    );
+
+    -- 7. 任务运行日志（1Panel 风格任务日志）
+    CREATE TABLE IF NOT EXISTS obs_task_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id TEXT NOT NULL,
+      job_key TEXT NOT NULL,
+      instance_id TEXT NOT NULL DEFAULT '',
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      attempt INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL,
+      duration_ms INTEGER,
+      error_code TEXT,
+      detail TEXT,
+      request_id TEXT
+    );
+
+    -- 8. 告警规则 / 告警事件 / 通知投递记录（三张表闭环）
+    CREATE TABLE IF NOT EXISTS obs_alert_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      rule_key TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      metric_key TEXT NOT NULL,
+      operator TEXT NOT NULL DEFAULT 'gt',
+      threshold REAL NOT NULL,
+      recovery_threshold REAL,
+      window_seconds INTEGER NOT NULL DEFAULT 300,
+      min_samples INTEGER NOT NULL DEFAULT 1,
+      for_seconds INTEGER NOT NULL DEFAULT 120,
+      severity TEXT NOT NULL DEFAULT 'warning',
+      cooldown_seconds INTEGER NOT NULL DEFAULT 1200,
+      notify_channels TEXT NOT NULL DEFAULT 'bark',
+      description TEXT,
+      updated_by TEXT,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS obs_alert_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      rule_id INTEGER NOT NULL,
+      rule_key TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('firing', 'acknowledged', 'resolved', 'silenced')),
+      severity TEXT NOT NULL DEFAULT 'warning',
+      started_at TEXT NOT NULL,
+      resolved_at TEXT,
+      silenced_until TEXT,
+      last_evaluated_at TEXT NOT NULL,
+      last_value REAL,
+      threshold REAL,
+      summary TEXT NOT NULL,
+      dimensions_json TEXT NOT NULL DEFAULT '{}',
+      related_request_id TEXT,
+      dedupe_count INTEGER NOT NULL DEFAULT 1,
+      last_notified_at TEXT,
+      acked_by TEXT,
+      acked_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS obs_notification_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER,
+      channel TEXT NOT NULL,
+      event_kind TEXT NOT NULL DEFAULT 'firing',
+      attempt INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'sent', 'failed')),
+      http_status INTEGER,
+      next_retry_at TEXT,
+      last_error_code TEXT,
+      last_error_message TEXT,
+      summary TEXT,
+      created_at TEXT NOT NULL,
+      sent_at TEXT
+    );
+
+    -- 9. 网站访问分析（聚合桶 + 访客去重）
+    CREATE TABLE IF NOT EXISTS obs_traffic_buckets (
+      bucket_at TEXT NOT NULL,
+      granularity TEXT NOT NULL DEFAULT 'hour',
+      path_template TEXT NOT NULL,
+      country_code TEXT NOT NULL DEFAULT 'ZZ',
+      pv INTEGER NOT NULL DEFAULT 0,
+      session_starts INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (bucket_at, granularity, path_template, country_code)
+    );
+
+    CREATE TABLE IF NOT EXISTS obs_visitor_seen (
+      visitor_hash TEXT PRIMARY KEY,
+      first_seen_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      last_session_at TEXT NOT NULL,
+      last_path TEXT,
+      country_code TEXT NOT NULL DEFAULT 'ZZ',
+      is_logged_in INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_obs_syslog_time ON obs_system_logs(created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_syslog_level ON obs_system_logs(level, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_syslog_req ON obs_system_logs(request_id);
+    CREATE INDEX IF NOT EXISTS idx_obs_login_time ON obs_login_events(occurred_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_login_result ON obs_login_events(result, occurred_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_login_ip ON obs_login_events(ip, occurred_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_http_bucket_time ON obs_http_metric_buckets(bucket_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_http_err_time ON obs_http_error_events(occurred_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_http_err_req ON obs_http_error_events(request_id);
+    CREATE INDEX IF NOT EXISTS idx_obs_metric_series ON obs_metric_samples(metric_key, recorded_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_metric_time ON obs_metric_samples(recorded_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_task_runs_time ON obs_task_runs(started_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_alert_events_fp ON obs_alert_events(fingerprint, status);
+    CREATE INDEX IF NOT EXISTS idx_obs_alert_events_time ON obs_alert_events(started_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_deliveries_time ON obs_notification_deliveries(created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_traffic_time ON obs_traffic_buckets(granularity, bucket_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_obs_visitor_last ON obs_visitor_seen(last_seen_at DESC);
   `);
 
   // —— 增量列（兼容已有数据库，无需重建）——
@@ -279,13 +492,20 @@ function migrate(db: Database.Database) {
     "token_version INTEGER NOT NULL DEFAULT 0"
   );
 
-  // —— 审计日志：级别（info / warn / danger）——
+  // —— 审计日志：级别（info / warn / danger）、结果、Request ID ——
   ensureColumn(
     db,
     "admin_logs",
     "level",
     "level TEXT NOT NULL DEFAULT 'info'"
   );
+  ensureColumn(
+    db,
+    "admin_logs",
+    "result",
+    "result TEXT NOT NULL DEFAULT 'success'"
+  );
+  ensureColumn(db, "admin_logs", "request_id", "request_id TEXT");
 
   // —— 迁移：确保至少有一个启用的超管，否则后台会把自己锁在门外 ——
   // 仅当当前没有任何超管时，把最早创建的启用账号提升为超管。
@@ -686,5 +906,160 @@ function seed(db: Database.Database) {
       for (const [code, pid] of SEED_CODES) insert.run(code, pid);
     });
     insertAll();
+  }
+
+  // 默认告警规则（对照设计基线 8.2，仅当规则表为空时种子化）
+  const ruleCount = (
+    db.prepare("SELECT COUNT(*) AS c FROM obs_alert_rules").get() as { c: number }
+  ).c;
+  if (ruleCount === 0) {
+    const nowIso = new Date().toISOString();
+    const insertRule = db.prepare(`
+      INSERT OR IGNORE INTO obs_alert_rules (
+        rule_key, name, enabled, metric_key, operator, threshold, recovery_threshold,
+        window_seconds, min_samples, for_seconds, severity, cooldown_seconds,
+        notify_channels, description, updated_by, updated_at
+      ) VALUES (
+        @rule_key, @name, @enabled, @metric_key, @operator, @threshold, @recovery_threshold,
+        @window_seconds, @min_samples, @for_seconds, @severity, @cooldown_seconds,
+        @notify_channels, @description, 'system', @updated_at
+      )
+    `);
+    const defaultRules = [
+      {
+        rule_key: "container_mem_high",
+        name: "容器内存使用率过高",
+        enabled: 1,
+        metric_key: "container_memory_usage_percent",
+        operator: "gt",
+        threshold: 90,
+        recovery_threshold: 80,
+        window_seconds: 300,
+        min_samples: 3,
+        for_seconds: 300,
+        severity: "critical",
+        cooldown_seconds: 1200,
+        notify_channels: "bark",
+        description: "容器 cgroup 内存使用率持续 5 分钟超过 90%（低于 80% 恢复）",
+      },
+      {
+        rule_key: "process_rss_high",
+        name: "Node 进程 RSS 内存偏高",
+        enabled: 1,
+        metric_key: "process_rss_mb",
+        operator: "gt",
+        threshold: 768,
+        recovery_threshold: 640,
+        window_seconds: 300,
+        min_samples: 3,
+        for_seconds: 300,
+        severity: "warning",
+        cooldown_seconds: 1800,
+        notify_channels: "bark",
+        description: "Node.js 进程 RSS 常驻内存持续超过 768 MiB",
+      },
+      {
+        rule_key: "event_loop_delay_high",
+        name: "事件循环延迟 P95 过高",
+        enabled: 1,
+        metric_key: "event_loop_delay_p95_ms",
+        operator: "gt",
+        threshold: 200,
+        recovery_threshold: 100,
+        window_seconds: 300,
+        min_samples: 3,
+        for_seconds: 300,
+        severity: "warning",
+        cooldown_seconds: 1200,
+        notify_channels: "bark",
+        description: "Node.js Event Loop Delay P95 持续超过 200ms",
+      },
+      {
+        rule_key: "http_5xx_rate_high",
+        name: "HTTP 5xx 错误率升高",
+        enabled: 1,
+        metric_key: "http_5xx_rate_percent",
+        operator: "gt",
+        threshold: 5,
+        recovery_threshold: 2,
+        window_seconds: 300,
+        min_samples: 20,
+        for_seconds: 180,
+        severity: "critical",
+        cooldown_seconds: 1200,
+        notify_channels: "bark",
+        description: "5 分钟窗口内 HTTP 5xx 错误率超过 5%（且至少 20 个请求）",
+      },
+      {
+        rule_key: "http_p95_latency_high",
+        name: "HTTP 请求 P95 延迟过高",
+        enabled: 1,
+        metric_key: "http_latency_p95_ms",
+        operator: "gt",
+        threshold: 1000,
+        recovery_threshold: 600,
+        window_seconds: 300,
+        min_samples: 20,
+        for_seconds: 300,
+        severity: "warning",
+        cooldown_seconds: 1800,
+        notify_channels: "bark",
+        description: "5 分钟窗口内 HTTP P95 延迟超过 1000ms",
+      },
+      {
+        rule_key: "sqlite_wal_large",
+        name: "SQLite WAL 文件过大",
+        enabled: 1,
+        metric_key: "sqlite_wal_mb",
+        operator: "gt",
+        threshold: 64,
+        recovery_threshold: 32,
+        window_seconds: 300,
+        min_samples: 2,
+        for_seconds: 300,
+        severity: "warning",
+        cooldown_seconds: 3600,
+        notify_channels: "bark",
+        description: "SQLite -wal 文件持续超过 64 MiB，建议检查长事务或触发 checkpoint",
+      },
+      {
+        rule_key: "sqlite_busy_spike",
+        name: "SQLite 写锁冲突 (SQLITE_BUSY)",
+        enabled: 1,
+        metric_key: "sqlite_busy_delta",
+        operator: "gt",
+        threshold: 5,
+        recovery_threshold: 0,
+        window_seconds: 300,
+        min_samples: 1,
+        for_seconds: 60,
+        severity: "warning",
+        cooldown_seconds: 1200,
+        notify_channels: "bark",
+        description: "5 分钟内发生多次 SQLITE_BUSY / SQLITE_LOCKED 锁冲突",
+      },
+      {
+        rule_key: "log_sink_dropped",
+        name: "日志队列发生丢弃",
+        enabled: 1,
+        metric_key: "log_sink_dropped_delta",
+        operator: "gt",
+        threshold: 0,
+        recovery_threshold: 0,
+        window_seconds: 300,
+        min_samples: 1,
+        for_seconds: 60,
+        severity: "warning",
+        cooldown_seconds: 1800,
+        notify_channels: "bark",
+        description: "异步系统日志队列已满或落库失败导致日志丢弃",
+      },
+    ];
+    const tx = db.transaction(() => {
+      for (const r of defaultRules) {
+        insertRule.run({ ...r, updated_at: nowIso });
+      }
+    });
+    tx();
   }
 }

@@ -45,6 +45,17 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   // 交付防护默认策略（0 = 不限制）
   download_expire_days: "30",
   download_max_downloads: "0",
+  // —— 可观测性与告警推送（Bark）——
+  bark_enabled: "false",
+  bark_url: "https://api.day.app",
+  bark_device_key: "",
+  // 可信反向代理 IP/前缀列表（英文逗号分隔；留空时保持原有 XFF 最右段策略）
+  trusted_proxies: "",
+  // 可观测性保留天数
+  obs_system_logs_days: "14",
+  obs_login_audit_days: "180",
+  obs_metrics_days: "14",
+  obs_alerts_days: "90",
 };
 
 // 设置项的展示元数据（后台设置页用）。select 类型需配 options。
@@ -163,5 +174,45 @@ export const SETTING_FIELDS: Array<{
     label: "下载链接默认次数上限",
     hint: "单条凭证最多下载次数，0 = 不限制",
     group: "通知与交付",
+  },
+
+  // —— 可观测性与告警（Bark）——
+  {
+    key: "bark_enabled",
+    label: "启用 Bark 告警推送",
+    type: "bool",
+    hint: "开启后，触发或恢复告警时会通过服务端 HTTPS POST 发送至 Bark",
+    group: "监控与告警",
+  },
+  {
+    key: "bark_url",
+    label: "Bark 服务地址",
+    hint: "仅允许 HTTPS，默认 https://api.day.app（自建请填域名，不含 device_key）",
+    group: "监控与告警",
+  },
+  {
+    key: "bark_device_key",
+    label: "Bark Device Key",
+    type: "password",
+    hint: "仅服务端加密/安全保存，绝不写入日志或前端 URL",
+    group: "监控与告警",
+  },
+  {
+    key: "trusted_proxies",
+    label: "可信反向代理网段/IP",
+    hint: "英文逗号分隔（如 127.0.0.1,10.0.0.0/8,172.16.0.0/12）。配置后仅信任列表内的代理透传头",
+    group: "监控与告警",
+  },
+  {
+    key: "obs_system_logs_days",
+    label: "系统/错误日志保留天数",
+    hint: "默认 14 天，后台定时任务分批清理",
+    group: "监控与告警",
+  },
+  {
+    key: "obs_login_audit_days",
+    label: "登录审计保留天数",
+    hint: "默认 180 天，满足安全合规追溯",
+    group: "监控与告警",
   },
 ];

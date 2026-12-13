@@ -78,26 +78,77 @@ export function createGuardedLimiter(opts: {
   };
 }
 
+function normalizeIp(raw: string): string {
+  const s = raw.trim();
+  // 处理 IPv4-mapped IPv6（::ffff:127.0.0.1）
+  if (s.toLowerCase().startsWith("::ffff:")) return s.slice(7);
+  return s;
+}
+
+function ipToInt(ip: string): number | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m) return null;
+  const parts = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (parts.some((n) => n < 0 || n > 255)) return null;
+  return (((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3]) >>> 0;
+}
+
+function isIpInRule(ip: string, rule: string): boolean {
+  const target = normalizeIp(ip);
+  const r = normalizeIp(rule);
+  if (!r) return false;
+  if (r === "*" || r === target) return true;
+  if (r.includes("/")) {
+    const [net, bitsStr] = r.split("/");
+    const bits = Number(bitsStr);
+    const ipInt = ipToInt(target);
+    const netInt = ipToInt(net);
+    if (ipInt === null || netInt === null || !Number.isInteger(bits) || bits < 0 || bits > 32) {
+      return false;
+    }
+    const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
+    return (ipInt & mask) === (netInt & mask);
+  }
+  return false;
+}
+
+function getTrustedProxies(): string[] {
+  const raw = process.env.TRUSTED_PROXIES ?? "";
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 /**
- * 取客户端标识，用于限流分桶。
+ * 取客户端真实 IP（遵循可信反向代理边界）。
  *
- * 取 X-Forwarded-For 的**最右段**（最靠近服务端的一项）：
- * - 反向代理用 $proxy_add_x_forwarded_for（追加）时，最右段是代理看到的
- *   真实客户端地址，伪造的左侧内容会被忽略；
- * - 反向代理用 $remote_addr（覆写）时，整个头就是真实地址；
- * - 服务端直连且客户端未带该头时，Next 会填入 socket 地址。
- *
- * 注意：若服务直连公网，攻击者仍可自行伪造整个头。这种情况下由
- * createGuardedLimiter 的全局兜底限制总速率，不依赖 IP 的准确性。
+ * - 若配置了 TRUSTED_PROXIES（如 "127.0.0.1,10.0.0.0/8,172.16.0.0/12"），
+ *   从 X-Forwarded-For 最右端向左剥离所有可信代理 IP，返回第一个非代理 IP；
+ * - 未配置时，取 X-Forwarded-For 最右段（单层反代追加的真实对端地址），
+ *   忽略客户端可能伪造的左侧段。
  */
 export function getClientIp(req: NextRequest): string {
+  const trusted = getTrustedProxies();
   const fwd = req.headers.get("x-forwarded-for");
   if (fwd) {
     const parts = fwd
       .split(",")
-      .map((s) => s.trim())
+      .map((s) => normalizeIp(s))
       .filter(Boolean);
-    if (parts.length > 0) return parts[parts.length - 1];
+    if (parts.length > 0) {
+      if (trusted.length > 0) {
+        for (let i = parts.length - 1; i >= 0; i--) {
+          if (!trusted.some((rule) => isIpInRule(parts[i], rule))) {
+            return parts[i];
+          }
+        }
+        return parts[0];
+      }
+      return parts[parts.length - 1];
+    }
   }
-  return req.headers.get("x-real-ip")?.trim() || "unknown";
+  const realIp = req.headers.get("x-real-ip");
+  if (realIp?.trim()) return normalizeIp(realIp);
+  return "unknown";
 }

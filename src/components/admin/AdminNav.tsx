@@ -14,9 +14,11 @@ const NAV = [
   { href: "/admin/users", label: "用户管理", icon: "👥" },
   { href: "/admin/emails", label: "邮件发件箱", icon: "✉️" },
   // —— 以下仅超管可见 ——
-  { href: "/admin/system", label: "系统状态", icon: "🖥️", superOnly: true },
+  { href: "/admin/system", label: "运行监控", icon: "🖥️", superOnly: true },
+  { href: "/admin/analytics", label: "访问分析", icon: "📈", superOnly: true },
+  { href: "/admin/alerts", label: "告警中心", icon: "🔔", superOnly: true },
+  { href: "/admin/logs", label: "日志管理", icon: "🧾", superOnly: true },
   { href: "/admin/settings", label: "站点设置", icon: "⚙️", superOnly: true },
-  { href: "/admin/logs", label: "操作日志", icon: "🧾", superOnly: true },
   { href: "/admin/admins", label: "管理员", icon: "👤", superOnly: true },
 ];
 

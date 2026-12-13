@@ -5,6 +5,8 @@ import { userCookieOptions } from "@/lib/user-auth";
 import { isSecureRequest } from "@/lib/cookie-secure";
 import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { getDb } from "@/lib/db";
+import { generateRequestId } from "@/lib/observability/config";
+import { recordLoginEvent } from "@/lib/observability/login-audit";
 
 // 防批量注册：同 IP 每小时最多 20 次
 const checkRate = createGuardedLimiter({
@@ -44,6 +46,17 @@ export async function POST(req: NextRequest) {
 
   const user = result.user;
   touchUserLogin(user.id);
+  recordLoginEvent({
+    actorType: "user",
+    userId: user.id,
+    identifier: user.email,
+    eventType: "register.success",
+    result: "success",
+    reasonCode: "REGISTER_OK",
+    ip,
+    userAgent: req.headers.get("user-agent"),
+    requestId: req.headers.get("x-request-id") || generateRequestId(),
+  });
 
   const res = NextResponse.json({
     ok: true,
