@@ -56,6 +56,10 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   obs_login_audit_days: "180",
   obs_metrics_days: "14",
   obs_alerts_days: "90",
+  // —— 自更新配置（私有仓库 Release）——
+  update_repo: "",
+  update_channel: "stable",
+  update_keep_releases: "3",
 };
 
 // 设置项的展示元数据（后台设置页用）。select 类型需配 options。
@@ -214,5 +218,27 @@ export const SETTING_FIELDS: Array<{
     label: "登录审计保留天数",
     hint: "默认 180 天，满足安全合规追溯",
     group: "监控与告警",
+  },
+  {
+    key: "update_repo",
+    label: "更新源仓库 (owner/repo)",
+    hint: "如 your-org/codenice-clone；也可通过环境变量 UPDATE_REPO 指定。Token 请通过 Secret 文件挂载，不存此处",
+    group: "系统更新",
+  },
+  {
+    key: "update_channel",
+    label: "更新渠道",
+    type: "select",
+    options: [
+      { value: "stable", label: "稳定版 (stable)" },
+      { value: "beta", label: "测试版 (beta)" },
+    ],
+    group: "系统更新",
+  },
+  {
+    key: "update_keep_releases",
+    label: "本地保留历史版本数",
+    hint: "默认保留最近 3 个已验证版本供快速回滚",
+    group: "系统更新",
   },
 ];

@@ -106,7 +106,13 @@ export async function DELETE(
 
   // 再删磁盘文件（失败只记日志，不回滚数据库）
   if (row.delivery_file) {
-    const dir = path.join(process.cwd(), "storage", "delivery", id);
+    const dir = path.join(
+      process.env.APP_STORAGE_DIR
+        ? path.resolve(process.env.APP_STORAGE_DIR)
+        : path.join(process.cwd(), "storage"),
+      "delivery",
+      id
+    );
     try {
       fs.rmSync(dir, { recursive: true, force: true });
     } catch (e) {

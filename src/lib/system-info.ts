@@ -191,7 +191,9 @@ export function getSystemInfo(): SystemInfo {
   const cpus = os.cpus();
   const loadAvg = os.loadavg();
 
-  const storageDir = path.join(process.cwd(), "storage");
+  const storageDir = process.env.APP_STORAGE_DIR
+    ? path.resolve(process.env.APP_STORAGE_DIR)
+    : path.join(process.cwd(), "storage");
   const storageExists = fs.existsSync(storageDir);
   const storage = storageExists
     ? dirStats(storageDir)

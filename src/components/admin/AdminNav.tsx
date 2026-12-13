@@ -18,6 +18,7 @@ const NAV = [
   { href: "/admin/analytics", label: "访问分析", icon: "📈", superOnly: true },
   { href: "/admin/alerts", label: "告警中心", icon: "🔔", superOnly: true },
   { href: "/admin/logs", label: "日志管理", icon: "🧾", superOnly: true },
+  { href: "/admin/updates", label: "系统更新", icon: "🚀", superOnly: true },
   { href: "/admin/settings", label: "站点设置", icon: "⚙️", superOnly: true },
   { href: "/admin/admins", label: "管理员", icon: "👤", superOnly: true },
 ];

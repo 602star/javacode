@@ -15,7 +15,12 @@ import { randomBytes } from "node:crypto";
  */
 
 const DEV_FALLBACK_SECRET = "dev-only-insecure-secret-do-not-use-in-production";
-const SECRET_FILE = path.join(process.cwd(), "data", ".session-secret");
+const SECRET_FILE = path.join(
+  process.env.APP_DATA_DIR
+    ? path.resolve(process.env.APP_DATA_DIR)
+    : path.join(process.cwd(), "data"),
+  ".session-secret"
+);
 
 let cached: string | null = null;
 

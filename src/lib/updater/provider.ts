@@ -1,0 +1,234 @@
+import fs from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { Readable } from "node:stream";
+import { getSetting } from "@/lib/settings";
+import { isAllowedDownloadUrl } from "./crypto";
+import type {
+  ReleaseAsset,
+  ReleaseChannel,
+  ReleaseMetadata,
+  UpdateProvider,
+} from "./types";
+
+/**
+ * GitHub 私有仓库 Releases 适配器（设计基线 9 / 10.3）。
+ *
+ * 凭据读取优先级（绝不写入镜像或前端）：
+ * 1. RELEASE_TOKEN_FILE（推荐：Docker Compose file-based secret，如 /run/secrets/release_read_token）
+ * 2. RELEASE_TOKEN 环境变量
+ *
+ * 下载私有 Release 资产时：
+ * - 第一步带 Authorization 请求 api.github.com 的 asset endpoint（Accept: application/octet-stream），使用 redirect: 'manual'；
+ * - 拿到 302 Location（通常指向 objects.githubusercontent.com 预签名短期 URL）后校验域名白名单，
+ *   再发起**不带 Authorization 头**的第二步流式下载，防止 Token 泄露给第三方对象存储，同时限制文件体积上限。
+ */
+
+export function readReleaseToken(): string | null {
+  const tokenFile = process.env.RELEASE_TOKEN_FILE?.trim();
+  if (tokenFile && fs.existsSync(tokenFile)) {
+    try {
+      const content = fs.readFileSync(tokenFile, "utf8").trim();
+      if (content) return content;
+    } catch {
+      // ignore
+    }
+  }
+  const envToken = process.env.RELEASE_TOKEN?.trim();
+  if (envToken) return envToken;
+  return null;
+}
+
+export function getUpdateRepo(): string {
+  return (process.env.UPDATE_REPO || getSetting("update_repo") || "").trim();
+}
+
+export function getUpdateChannel(): ReleaseChannel {
+  const ch = (process.env.UPDATE_CHANNEL || getSetting("update_channel") || "stable").trim();
+  return ch === "beta" ? "beta" : "stable";
+}
+
+export function getProviderConfigStatus(): {
+  provider: string;
+  repo: string;
+  channel: ReleaseChannel;
+  tokenConfigured: boolean;
+  tokenSource: "secret_file" | "env" | "none";
+} {
+  const tokenFile = process.env.RELEASE_TOKEN_FILE?.trim();
+  const hasFile = Boolean(tokenFile && fs.existsSync(tokenFile));
+  const hasEnv = Boolean(process.env.RELEASE_TOKEN?.trim());
+  return {
+    provider: "github",
+    repo: getUpdateRepo(),
+    channel: getUpdateChannel(),
+    tokenConfigured: hasFile || hasEnv,
+    tokenSource: hasFile ? "secret_file" : hasEnv ? "env" : "none",
+  };
+}
+
+type GhReleaseRaw = {
+  tag_name: string;
+  name?: string;
+  body?: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  published_at?: string;
+  html_url?: string;
+  assets?: Array<{
+    name: string;
+    size: number;
+    url: string;
+    browser_download_url: string;
+  }>;
+};
+
+function mapRelease(raw: GhReleaseRaw): ReleaseMetadata {
+  return {
+    tagName: raw.tag_name,
+    version: raw.tag_name.replace(/^v/i, ""),
+    name: raw.name || raw.tag_name,
+    body: raw.body || "",
+    prerelease: Boolean(raw.prerelease),
+    publishedAt: raw.published_at ?? null,
+    htmlUrl: raw.html_url ?? null,
+    assets: (raw.assets ?? []).map((a) => ({
+      name: a.name,
+      size: a.size,
+      apiUrl: a.url,
+      browserDownloadUrl: a.browser_download_url,
+    })),
+  };
+}
+
+export class GitHubReleaseProvider implements UpdateProvider {
+  public readonly name = "github";
+  private readonly repo: string;
+  private readonly token: string | null;
+
+  constructor(repo?: string, token?: string | null) {
+    this.repo = (repo ?? getUpdateRepo()).trim();
+    this.token = token !== undefined ? token : readReleaseToken();
+  }
+
+  private assertRepo(): void {
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(this.repo)) {
+      throw new Error("未配置有效的更新源仓库（格式应为 owner/repo）");
+    }
+  }
+
+  private authHeaders(accept = "application/vnd.github+json"): Record<string, string> {
+    const h: Record<string, string> = {
+      Accept: accept,
+      "User-Agent": "codenice-updater/2.0",
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
+    if (this.token) {
+      h.Authorization = `Bearer ${this.token}`;
+    }
+    return h;
+  }
+
+  public async getLatestRelease(channel: ReleaseChannel): Promise<ReleaseMetadata | null> {
+    this.assertRepo();
+    const url =
+      channel === "stable"
+        ? `https://api.github.com/repos/${this.repo}/releases/latest`
+        : `https://api.github.com/repos/${this.repo}/releases?per_page=10`;
+
+    const res = await fetch(url, {
+      headers: this.authHeaders(),
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (res.status === 404) return null;
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`GitHub 认证或权限不足 (HTTP ${res.status})，请检查 Release 只读 Token`);
+    }
+    if (!res.ok) {
+      throw new Error(`查询 GitHub Release 失败 (HTTP ${res.status})`);
+    }
+
+    if (channel === "stable") {
+      const data = (await res.json()) as GhReleaseRaw;
+      return mapRelease(data);
+    }
+
+    const list = (await res.json()) as GhReleaseRaw[];
+    const candidate = list.find((r) => !r.draft);
+    return candidate ? mapRelease(candidate) : null;
+  }
+
+  public async getRelease(version: string): Promise<ReleaseMetadata | null> {
+    this.assertRepo();
+    const tag = version.startsWith("v") ? version : `v${version}`;
+    const url = `https://api.github.com/repos/${this.repo}/releases/tags/${encodeURIComponent(tag)}`;
+
+    const res = await fetch(url, {
+      headers: this.authHeaders(),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new Error(`获取 Release ${tag} 失败 (HTTP ${res.status})`);
+    }
+    return mapRelease((await res.json()) as GhReleaseRaw);
+  }
+
+  public async downloadAsset(
+    asset: ReleaseAsset,
+    destination: string,
+    maxBytes: number
+  ): Promise<void> {
+    if (asset.size > maxBytes) {
+      throw new Error(`资产 ${asset.name} 体积 (${asset.size}) 超出允许上限 (${maxBytes})`);
+    }
+    if (!isAllowedDownloadUrl(asset.apiUrl)) {
+      throw new Error(`拒绝访问不在白名单内的下载地址: ${asset.apiUrl}`);
+    }
+
+    // 第一步：向 GitHub API 请求资产，手动处理 302 避免泄露 Authorization
+    let res = await fetch(asset.apiUrl, {
+      headers: this.authHeaders("application/octet-stream"),
+      redirect: "manual",
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc || !isAllowedDownloadUrl(loc)) {
+        throw new Error("下载重定向目标不在可信域名白名单内，已按 SSRF 策略拦截");
+      }
+      res = await fetch(loc, {
+        headers: { "User-Agent": "codenice-updater/2.0" },
+        redirect: "manual",
+        signal: AbortSignal.timeout(180_000),
+      });
+    }
+
+    if (!res.ok || !res.body) {
+      throw new Error(`下载资产 ${asset.name} 失败 (HTTP ${res.status})`);
+    }
+
+    const contentLen = Number(res.headers.get("content-length") || 0);
+    if (contentLen > maxBytes) {
+      throw new Error(`下载响应体大小 (${contentLen}) 超出允许上限`);
+    }
+
+    let downloaded = 0;
+    const webStream = res.body;
+    const nodeReadable = Readable.fromWeb(webStream as unknown as import("node:stream/web").ReadableStream);
+    nodeReadable.on("data", (chunk: Buffer) => {
+      downloaded += chunk.length;
+      if (downloaded > maxBytes) {
+        nodeReadable.destroy(new Error("下载流体积超过安全上限，已中止"));
+      }
+    });
+
+    const writer = fs.createWriteStream(destination);
+    await pipeline(nodeReadable, writer);
+  }
+}
+
+export function createUpdateProvider(): UpdateProvider {
+  return new GitHubReleaseProvider();
+}

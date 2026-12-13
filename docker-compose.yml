@@ -1,0 +1,46 @@
+services:
+  app:
+    # 生产部署请指向你的 GHCR 私有镜像（首次安装由宿主机 docker login ghcr.io 认证）
+    image: ${APP_IMAGE:-ghcr.io/your-owner/codenice-clone:latest}
+    container_name: codenice-app
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${APP_PORT:-3789}:3789"
+    environment:
+      NODE_ENV: production
+      APP_RUNTIME_DIR: /app/runtime
+      APP_DATA_DIR: /app/data
+      APP_STORAGE_DIR: /app/storage
+      # 仅传递文件路径，Token 内容通过下方 file-based secret 只读挂载，不进镜像
+      RELEASE_TOKEN_FILE: /run/secrets/release_read_token
+      UPDATE_REPO: ${UPDATE_REPO:-}
+      UPDATE_CHANNEL: ${UPDATE_CHANNEL:-stable}
+      # 签名公钥（可公开，多公钥用 || 分隔便于轮换；私钥仅保存在 CI Secrets）
+      UPDATE_SIGNING_PUBLIC_KEYS: ${UPDATE_SIGNING_PUBLIC_KEYS:-}
+      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
+      # 可选：Bark 告警推送
+      BARK_ENABLED: ${BARK_ENABLED:-false}
+      BARK_URL: ${BARK_URL:-https://api.day.app}
+      BARK_DEVICE_KEY: ${BARK_DEVICE_KEY:-}
+    secrets:
+      - release_read_token
+    volumes:
+      - app_runtime:/app/runtime
+      - app_data:/app/data
+      - app_storage:/app/storage
+    logging:
+      driver: local
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+secrets:
+  release_read_token:
+    # 宿主机上应设置 chmod 400/440 且与容器 uid 1001 可读
+    file: ./secrets/release_read_token
+
+volumes:
+  app_runtime:
+  app_data:
+  app_storage:

@@ -29,6 +29,11 @@
 # 站内托管交付文件（源码包等，体积大且含付费内容，不入库）
 /storage/
 
+# 自更新持久化运行目录、本地 Secret 文件与发布打包产物
+/runtime/
+/secrets/
+/dist-release/
+
 # misc
 .DS_Store
 *.pem

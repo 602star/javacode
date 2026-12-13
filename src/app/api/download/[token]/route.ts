@@ -13,7 +13,9 @@ import {
 import { getClientIp } from "@/lib/rate-limit";
 
 // 站内托管交付文件目录（不在 public 下，必须凭有效凭证才能取）
-const STORAGE_DIR = path.join(process.cwd(), "storage");
+const STORAGE_DIR = process.env.APP_STORAGE_DIR
+  ? path.resolve(process.env.APP_STORAGE_DIR)
+  : path.join(process.cwd(), "storage");
 
 const MIME_BY_EXT: Record<string, string> = {
   ".zip": "application/zip",

@@ -25,30 +25,51 @@ RUN npm run build
 FROM node:20-bookworm-slim AS runner
 WORKDIR /app
 
+ARG APP_VERSION=0.1.0
+ARG APP_BUILD_COMMIT=dev
+ARG UPDATE_SIGNING_PUBLIC_KEYS=""
+
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     PORT=3789 \
-    HOSTNAME=0.0.0.0
+    HOSTNAME=0.0.0.0 \
+    APP_VERSION=${APP_VERSION} \
+    APP_BUILD_COMMIT=${APP_BUILD_COMMIT} \
+    APP_RUNTIME_DIR=/app/runtime \
+    APP_DATA_DIR=/app/data \
+    APP_STORAGE_DIR=/app/storage \
+    UPDATE_SIGNING_PUBLIC_KEYS=${UPDATE_SIGNING_PUBLIC_KEYS}
+
+# 仅安装最小运行工具（tar 用于安全解压自更新包，ca-certificates 用于 HTTPS）
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates tar \
+    && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd --system --gid 1001 nodejs \
     && useradd --system --uid 1001 --gid nodejs nextjs
 
-# 独立产物已包含所需依赖
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
-COPY --from=builder --chown=nextjs:nodejs /app/public ./public
+# 镜像内置 bootstrap 产物（绝不内置任何 GitHub Token 或签名私钥）
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone /app/bootstrap/
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static /app/bootstrap/.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/public /app/bootstrap/public
+COPY --chown=nextjs:nodejs deploy/bootstrap-entrypoint.sh /app/bootstrap-entrypoint.sh
+RUN chmod +x /app/bootstrap-entrypoint.sh \
+    && printf '{"version":"%s","commit":"%s","builtAt":"%s"}\n' \
+       "${APP_VERSION}" "${APP_BUILD_COMMIT}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+       > /app/bootstrap/release-meta.json \
+    && chown nextjs:nodejs /app/bootstrap/release-meta.json
 
-# 数据与交付文件目录（建议挂载卷持久化）
-# 先清掉构建阶段的痕迹，确保容器从空库启动（首次启动会初始化并写入基础数据）
-RUN rm -rf /app/data /app/storage \
-    && mkdir -p /app/data /app/storage \
-    && chown -R nextjs:nodejs /app/data /app/storage
-VOLUME ["/app/data", "/app/storage"]
+# 持久化目录：runtime（Web 自更新版本目录）、data（SQLite）、storage（交付文件）
+RUN rm -rf /app/bootstrap/data /app/bootstrap/storage \
+    && mkdir -p /app/runtime /app/data /app/storage \
+    && chown -R nextjs:nodejs /app/runtime /app/data /app/storage
+
+VOLUME ["/app/runtime", "/app/data", "/app/storage"]
 
 USER nextjs
 EXPOSE 3789
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:3789/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:3789/api/livez').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-CMD ["node", "server.js"]
+ENTRYPOINT ["/app/bootstrap-entrypoint.sh"]

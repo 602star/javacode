@@ -7,7 +7,9 @@ import { TECH_TAGS } from "./constants";
 import { SETTING_DEFAULTS } from "./site-defaults";
 import { DEMO_CONTENT } from "./demo-content";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_DIR = process.env.APP_DATA_DIR
+  ? path.resolve(process.env.APP_DATA_DIR)
+  : path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "app.db");
 
 /** 数据库文件与数据目录路径（供系统状态页统计文件体积） */
