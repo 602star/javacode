@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 export default function LoginForm() {
@@ -13,6 +13,11 @@ export default function LoginForm() {
 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -63,7 +68,7 @@ export default function LoginForm() {
           <p className="mt-1 text-sm text-muted">青戈技术小栈 · 管理后台</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-8 space-y-4">
+        <form method="post" onSubmit={handleSubmit} className="mt-8 space-y-4">
           <div>
             <label htmlFor="username" className="mb-1.5 block text-sm font-medium text-ink">
               用户名
@@ -101,7 +106,7 @@ export default function LoginForm() {
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || !hydrated}
             className="w-full rounded-lg bg-primary py-2.5 font-semibold text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             {loading ? "登录中..." : "登录"}
@@ -109,7 +114,7 @@ export default function LoginForm() {
         </form>
 
         <p className="mt-6 text-center text-xs text-muted">
-          默认账号 admin / admin123，登录后请及时修改密码
+          首次启动空库时，初始超管口令由 ADMIN_INITIAL_PASSWORD 指定或随机生成并打印在服务端日志中
         </p>
       </div>
     </div>

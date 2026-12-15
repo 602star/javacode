@@ -1,6 +1,14 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // 允许开发模式下通过本机 IP / 局域网 IP / .local 访问，避免 /_next/static 被跨源拦截导致前端无法水合
+  allowedDevOrigins: [
+    "127.0.0.1",
+    "192.168.*.*",
+    "10.*.*.*",
+    "172.*.*.*",
+    "*.local",
+  ],
   // 原生模块不参与打包，运行时从 node_modules 加载
   serverExternalPackages: ["better-sqlite3"],
   // 独立产物：部署时无需带完整 node_modules，显著减小体积

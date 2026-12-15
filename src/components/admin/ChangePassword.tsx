@@ -42,7 +42,7 @@ export default function ChangePassword() {
   return (
     <div className="rounded-2xl border border-line bg-surface p-6">
       <h2 className="font-display text-lg font-semibold text-ink">🔒 修改密码</h2>
-      <form onSubmit={submit} className="mt-4 space-y-3">
+      <form method="post" onSubmit={submit} className="mt-4 space-y-3">
         <div>
           <label htmlFor="cp-old" className="mb-1 block text-sm text-ink-soft">
             原密码

@@ -210,7 +210,7 @@ export default function AccountSettings({
       )}
 
       {openTab === "password" && (
-        <form onSubmit={handlePassword} className="mt-4 max-w-md space-y-3 border-t border-line pt-4">
+        <form method="post" onSubmit={handlePassword} className="mt-4 max-w-md space-y-3 border-t border-line pt-4">
           <input
             type="password"
             required
