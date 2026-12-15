@@ -2,6 +2,10 @@
 
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import ProjectPicker, {
+  type PickerCategory,
+  type PickerProject,
+} from "@/components/admin/ProjectPicker";
 
 type CodeRow = {
   id: number;
@@ -16,6 +20,13 @@ type CodeRow = {
   project_title: string | null;
 };
 
+type Summary = {
+  total: number;
+  unused: number;
+  used: number;
+  disabled: number;
+};
+
 const STATUS_META: Record<string, { label: string; cls: string }> = {
   unused: { label: "未使用", cls: "bg-success/10 text-success" },
   used: { label: "已使用", cls: "bg-line text-muted" },
@@ -24,11 +35,24 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
 
 const PAGE_SIZE = 20;
 
+function isExpired(expiresAt?: string | null): boolean {
+  if (!expiresAt) return false;
+  const ms = Date.parse(expiresAt.replace(" ", "T"));
+  return Number.isFinite(ms) && ms <= Date.now();
+}
+
 export default function CodesManager() {
   const [codes, setCodes] = useState<CodeRow[]>([]);
-  const [projects, setProjects] = useState<
-    { id: string; title: string; status?: string }[]
-  >([]);
+  const [summary, setSummary] = useState<Summary>({
+    total: 0,
+    unused: 0,
+    used: 0,
+    disabled: 0,
+  });
+  const [projects, setProjects] = useState<PickerProject[]>([]);
+  const [categories, setCategories] = useState<PickerCategory[]>([]);
+
+  // 列表筛选
   const [statusFilter, setStatusFilter] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
   const [q, setQ] = useState("");
@@ -38,14 +62,25 @@ export default function CodesManager() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
 
+  // 复制反馈
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [bulkCopied, setBulkCopied] = useState(false);
+  const [genCopied, setGenCopied] = useState(false);
+
+  // 弹窗：批量生成 / 批量导入
+  const [modalMode, setModalMode] = useState<"generate" | "import" | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  // 批量生成表单
   const [genProject, setGenProject] = useState("");
   const [genCount, setGenCount] = useState(10);
   const [genPrefix, setGenPrefix] = useState("CN");
   const [genNote, setGenNote] = useState("");
   const [genExpires, setGenExpires] = useState("");
   const [generated, setGenerated] = useState<string[]>([]);
-  const [msg, setMsg] = useState("");
 
+  // 批量导入表单
   const [impProject, setImpProject] = useState("");
   const [impText, setImpText] = useState("");
   const [impNote, setImpNote] = useState("");
@@ -63,85 +98,115 @@ export default function CodesManager() {
       return await res.json();
     },
     [statusFilter, projectFilter, query, page],
-    (data: { codes?: unknown[]; total?: number }) => {
+    (data: { codes?: unknown[]; total?: number; summary?: Summary }) => {
       setCodes((data.codes as CodeRow[]) || []);
       setTotal(data.total || 0);
+      if (data.summary) setSummary(data.summary);
       setSelectedIds([]);
     }
   );
 
   useFetchOnMount(
     async () => {
-      const res = await fetch("/api/admin/projects");
-      return await res.json();
+      const [pRes, cRes] = await Promise.all([
+        fetch("/api/admin/projects"),
+        fetch("/api/admin/categories"),
+      ]);
+      const [pData, cData] = await Promise.all([pRes.json(), cRes.json()]);
+      return {
+        projects: (pData.projects as PickerProject[]) || [],
+        categories: (cData.categories as PickerCategory[]) || [],
+      };
     },
     [],
-    (data: { projects?: unknown[] }) =>
-      setProjects(
-        (data.projects as { id: string; title: string; status?: string }[]) || []
-      )
+    (data: { projects: PickerProject[]; categories: PickerCategory[] }) => {
+      setProjects(data.projects);
+      setCategories(data.categories);
+    }
   );
+
+  function openModal(mode: "generate" | "import") {
+    setModalMode(mode);
+    setMsg("");
+    // 如果列表正在按某个项目筛选，顺手预填到弹窗里减少一次选择
+    if (projectFilter) {
+      if (mode === "generate" && !genProject) setGenProject(projectFilter);
+      if (mode === "import" && !impProject) setImpProject(projectFilter);
+    }
+  }
 
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
+    if (!genProject) return;
+    setSubmitting(true);
     setMsg("");
-    const res = await fetch("/api/admin/redeem-codes", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        mode: "generate",
-        projectId: genProject,
-        count: genCount,
-        prefix: genPrefix,
-        note: genNote.trim() || undefined,
-        expiresAt: genExpires || undefined,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setGenerated(data.codes || []);
-      setMsg(`成功生成 ${data.count} 个兑换码`);
-      setPage(1);
-      load();
-    } else {
-      setMsg(data.error || "生成失败");
+    try {
+      const res = await fetch("/api/admin/redeem-codes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "generate",
+          projectId: genProject,
+          count: genCount,
+          prefix: genPrefix,
+          note: genNote.trim() || undefined,
+          expiresAt: genExpires || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setGenerated(data.codes || []);
+        setMsg(`成功生成 ${data.count} 个兑换码`);
+        setPage(1);
+        load();
+      } else {
+        setMsg(data.error || "生成失败");
+      }
+    } catch {
+      setMsg("网络错误，请重试");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   async function handleImport(e: React.FormEvent) {
     e.preventDefault();
+    if (!impProject) return;
     setMsg("");
-    const codes = impText
+    const list = impText
       .split(/[\n,，]/)
       .map((c) => c.trim())
       .filter(Boolean);
-    if (codes.length === 0) {
+    if (list.length === 0) {
       setMsg("请粘贴兑换码（每行一个）");
       return;
     }
-    const res = await fetch("/api/admin/redeem-codes", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        mode: "import",
-        projectId: impProject,
-        codes,
-        note: impNote.trim() || undefined,
-        expiresAt: impExpires || undefined,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setMsg(
-        `成功导入 ${data.count} 个兑换码${
-          data.skipped ? `，跳过重复 ${data.skipped} 个` : ""
-        }`
-      );
-      setImpText("");
-      setPage(1);
-      load();
-    } else {
-      setMsg(data.error || "导入失败");
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/admin/redeem-codes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "import",
+          projectId: impProject,
+          codes: list,
+          note: impNote.trim() || undefined,
+          expiresAt: impExpires || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setImpText("");
+        setMsg(`成功导入 ${data.count} 个（跳过重复 ${data.skipped} 个）`);
+        setPage(1);
+        load();
+      } else {
+        setMsg(data.error || "导入失败");
+      }
+    } catch {
+      setMsg("网络错误，请重试");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -153,7 +218,7 @@ export default function CodesManager() {
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      setMsg(data.error || "操作失败，请重试");
+      alert(data.error || "操作失败，请重试");
       return;
     }
     load();
@@ -161,10 +226,12 @@ export default function CodesManager() {
 
   async function remove(id: number) {
     if (!confirm("确定删除该兑换码？")) return;
-    const res = await fetch(`/api/admin/redeem-codes/${id}`, { method: "DELETE" });
+    const res = await fetch(`/api/admin/redeem-codes/${id}`, {
+      method: "DELETE",
+    });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      setMsg(data.error || "删除失败，请重试");
+      alert(data.error || "删除失败，请重试");
       return;
     }
     load();
@@ -177,55 +244,101 @@ export default function CodesManager() {
   }
 
   function toggleSelectAll() {
-    if (codes.length > 0 && selectedIds.length === codes.length) {
+    if (selectedIds.length === codes.length && codes.length > 0) {
       setSelectedIds([]);
     } else {
       setSelectedIds(codes.map((c) => c.id));
     }
   }
 
+  async function copyCode(id: number, code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+    } catch {
+      alert("复制失败，请手动复制");
+    }
+  }
+
+  async function copySelectedCodes() {
+    const picked = codes
+      .filter((c) => selectedIds.includes(c.id))
+      .map((c) => c.code);
+    if (picked.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(picked.join("\n"));
+      setBulkCopied(true);
+      setTimeout(() => setBulkCopied(false), 1800);
+    } catch {
+      alert("复制失败，请检查剪贴板权限");
+    }
+  }
+
+  async function copyGeneratedCodes() {
+    if (generated.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(generated.join("\n"));
+      setGenCopied(true);
+      setTimeout(() => setGenCopied(false), 1800);
+    } catch {
+      alert("复制失败，请检查剪贴板权限");
+    }
+  }
+
+  function downloadGeneratedTxt() {
+    if (generated.length === 0) return;
+    const blob = new Blob([generated.join("\n") + "\n"], {
+      type: "text/plain;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `redeem-codes-${new Date().toISOString().slice(0, 10)}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   async function bulkAction(act: "disable" | "enable" | "delete") {
     if (selectedIds.length === 0) return;
     const label =
-      act === "disable" ? "批量禁用" : act === "enable" ? "批量启用" : "批量删除";
-    if (!confirm(`确定对选中的 ${selectedIds.length} 条兑换码执行「${label}」？`)) {
+      act === "disable" ? "禁用" : act === "enable" ? "启用" : "删除";
+    if (!confirm(`确定批量${label}选中的 ${selectedIds.length} 条兑换码？`)) {
       return;
     }
     setBulkBusy(true);
-    setMsg("");
     try {
       const res = await fetch("/api/admin/redeem-codes", {
         method: act === "delete" ? "DELETE" : "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
-          act === "delete"
-            ? { ids: selectedIds }
-            : { ids: selectedIds, action: act }
+          act === "delete" ? { ids: selectedIds } : { ids: selectedIds, action: act }
         ),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        setMsg(`${label}完成，实际影响 ${data.affected ?? 0} 条`);
-        setSelectedIds([]);
-        load();
-      } else {
-        setMsg(data.error || `${label}失败`);
+      if (!res.ok) {
+        alert(data.error || `批量${label}失败`);
+        return;
       }
+      setMsg(`已批量${label} ${data.affected ?? selectedIds.length} 条兑换码`);
+      setSelectedIds([]);
+      load();
     } finally {
       setBulkBusy(false);
     }
   }
 
-  function copyAll() {
-    navigator.clipboard.writeText(generated.join("\n"));
-  }
-
   async function handleExport() {
-    const q = statusFilter ? `?status=${statusFilter}` : "";
-    const res = await fetch(`/api/admin/redeem-codes/export${q}`);
+    const params = new URLSearchParams();
+    if (statusFilter) params.set("status", statusFilter);
+    if (projectFilter) params.set("projectId", projectFilter);
+    const res = await fetch(
+      `/api/admin/redeem-codes/export?${params.toString()}`
+    );
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setMsg(data.error || "导出失败");
+      alert("导出失败");
       return;
     }
     const blob = await res.blob();
@@ -240,300 +353,246 @@ export default function CodesManager() {
   }
 
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
+  const selectedGenProject = projects.find((p) => p.id === genProject);
+  const selectedImpProject = projects.find((p) => p.id === impProject);
+  const hasFilters = Boolean(statusFilter || projectFilter || query);
+
+  const statCards = [
+    { key: "", label: "全部兑换码", value: summary.total, tone: "text-ink" },
+    {
+      key: "unused",
+      label: "未使用库存",
+      value: summary.unused,
+      tone: "text-success",
+    },
+    { key: "used", label: "已使用", value: summary.used, tone: "text-ink-soft" },
+    {
+      key: "disabled",
+      label: "已禁用",
+      value: summary.disabled,
+      tone: "text-red-500",
+    },
+  ];
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-semibold text-ink">兑换码管理</h1>
-      <p className="mt-1 text-sm text-muted">生成、导入、核销兑换码</p>
-
-      {/* 生成 / 导入 */}
-      <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="rounded-2xl border border-line bg-surface p-5">
-          <h2 className="font-medium text-ink">🎟️ 批量生成</h2>
-          <form onSubmit={handleGenerate} className="mt-4 space-y-3">
-            <div>
-              <label htmlFor="gen-project" className="mb-1 block text-sm text-ink-soft">
-                关联项目
-              </label>
-              <select
-                id="gen-project"
-                value={genProject}
-                onChange={(e) => setGenProject(e.target.value)}
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
-              >
-                <option value="">请选择项目</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                    {p.status && p.status !== "published" ? "（已下架/草稿）" : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="gen-count" className="mb-1 block text-sm text-ink-soft">
-                  数量
-                </label>
-                <input
-                  id="gen-count"
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={genCount}
-                  onChange={(e) => setGenCount(Number(e.target.value))}
-                  className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
-                />
-              </div>
-              <div>
-                <label htmlFor="gen-prefix" className="mb-1 block text-sm text-ink-soft">
-                  前缀
-                </label>
-                <input
-                  id="gen-prefix"
-                  value={genPrefix}
-                  onChange={(e) => setGenPrefix(e.target.value)}
-                  className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="gen-note" className="mb-1 block text-sm text-ink-soft">
-                  批次 / 渠道备注（选填）
-                </label>
-                <input
-                  id="gen-note"
-                  value={genNote}
-                  onChange={(e) => setGenNote(e.target.value)}
-                  placeholder="如：闲鱼店 / 活动批A"
-                  className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
-                />
-              </div>
-              <div>
-                <label htmlFor="gen-expires" className="mb-1 block text-sm text-ink-soft">
-                  截止日期（选填）
-                </label>
-                <input
-                  id="gen-expires"
-                  type="date"
-                  value={genExpires}
-                  onChange={(e) => setGenExpires(e.target.value)}
-                  className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              disabled={!genProject}
-              className="w-full rounded-lg bg-primary py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
-            >
-              生成兑换码
-            </button>
-          </form>
-
-          {generated.length > 0 && (
-            <div className="mt-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-muted">本次生成 {generated.length} 个：</span>
-                <button onClick={copyAll} className="text-xs text-primary hover:underline">
-                  复制全部
-                </button>
-              </div>
-              <div className="mt-2 max-h-32 overflow-auto rounded-lg bg-bg p-3 font-mono text-xs text-ink-soft">
-                {generated.map((c) => (
-                  <div key={c}>{c}</div>
-                ))}
-              </div>
-            </div>
-          )}
+      {/* 顶部标题与高频操作按钮 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-ink">
+            兑换码管理
+          </h1>
+          <p className="mt-1 text-sm text-muted">
+            查看库存、一键复制发码、批量生成与导入
+          </p>
         </div>
-
-        <div className="rounded-2xl border border-line bg-surface p-5">
-          <h2 className="font-medium text-ink">📥 批量导入</h2>
-          <form onSubmit={handleImport} className="mt-4 space-y-3">
-            <div>
-              <label htmlFor="imp-project" className="mb-1 block text-sm text-ink-soft">
-                关联项目
-              </label>
-              <select
-                id="imp-project"
-                value={impProject}
-                onChange={(e) => setImpProject(e.target.value)}
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
-              >
-                <option value="">请选择项目</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                    {p.status && p.status !== "published" ? "（已下架/草稿）" : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="imp-codes" className="mb-1 block text-sm text-ink-soft">
-                兑换码（每行一个）
-              </label>
-              <textarea
-                id="imp-codes"
-                value={impText}
-                onChange={(e) => setImpText(e.target.value)}
-                rows={5}
-                placeholder={"CN-XXXX-XXXX-XXXX\nCN-YYYY-YYYY-YYYY"}
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs focus:border-primary focus:outline-none"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="imp-note" className="mb-1 block text-sm text-ink-soft">
-                  批次 / 渠道备注（选填）
-                </label>
-                <input
-                  id="imp-note"
-                  value={impNote}
-                  onChange={(e) => setImpNote(e.target.value)}
-                  placeholder="如：淘宝店铺"
-                  className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
-                />
-              </div>
-              <div>
-                <label htmlFor="imp-expires" className="mb-1 block text-sm text-ink-soft">
-                  截止日期（选填）
-                </label>
-                <input
-                  id="imp-expires"
-                  type="date"
-                  value={impExpires}
-                  onChange={(e) => setImpExpires(e.target.value)}
-                  className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              disabled={!impProject}
-              className="w-full rounded-lg bg-primary py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
-            >
-              导入兑换码
-            </button>
-          </form>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openModal("generate")}
+            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover"
+          >
+            ➕ 批量生成
+          </button>
+          <button
+            type="button"
+            onClick={() => openModal("import")}
+            className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-ink transition-colors hover:border-primary hover:text-primary"
+          >
+            📥 批量导入
+          </button>
+          <button
+            type="button"
+            onClick={handleExport}
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+          >
+            ⬇ 导出 CSV
+          </button>
         </div>
       </div>
 
-      {msg && (
-        <div className="mt-4 rounded-lg border border-line bg-surface px-4 py-2.5 text-sm text-ink-soft">
-          {msg}
+      {/* 状态库存统计条（点击直接切换筛选） */}
+      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {statCards.map((card) => {
+          const active = statusFilter === card.key;
+          return (
+            <button
+              key={card.key || "all"}
+              type="button"
+              onClick={() => {
+                setStatusFilter(card.key);
+                setPage(1);
+              }}
+              className={`rounded-xl border px-4 py-3 text-left transition-all ${
+                active
+                  ? "border-primary bg-primary-soft/50 shadow-xs"
+                  : "border-line bg-surface hover:border-primary/40"
+              }`}
+            >
+              <div className="text-xs text-muted">{card.label}</div>
+              <div
+                className={`mt-1 font-display text-2xl font-semibold ${card.tone}`}
+              >
+                {card.value}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 操作提示 / 最近生成结果条 */}
+      {msg && !modalMode && (
+        <div className="mt-4 flex items-center justify-between rounded-xl border border-success/30 bg-success/10 px-4 py-2.5 text-sm text-success">
+          <span>{msg}</span>
+          <button
+            type="button"
+            onClick={() => setMsg("")}
+            className="text-xs opacity-70 hover:opacity-100"
+          >
+            ✕
+          </button>
         </div>
       )}
 
-      {/* 列表筛选与批量操作 */}
-      <div className="mt-6 flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-muted">状态：</span>
-            {["", "unused", "used", "disabled"].map((s) => (
+      {generated.length > 0 && !modalMode && (
+        <div className="mt-4 rounded-xl border border-primary/30 bg-surface p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-medium text-ink">
+              本次新生成 {generated.length} 个兑换码
+            </span>
+            <div className="flex flex-wrap gap-2 text-xs">
               <button
-                key={s || "all"}
-                onClick={() => {
-                  setStatusFilter(s);
-                  setPage(1);
-                }}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                  statusFilter === s
-                    ? "bg-primary text-white"
-                    : "border border-line bg-surface text-ink-soft hover:border-primary hover:text-primary"
-                }`}
+                type="button"
+                onClick={copyGeneratedCodes}
+                className="rounded-md bg-primary px-3 py-1 font-medium text-white hover:bg-primary-hover"
               >
-                {s === "" ? "全部" : STATUS_META[s].label}
+                {genCopied ? "✓ 已复制全部" : "📋 一键复制全部"}
               </button>
-            ))}
-            <select
-              value={projectFilter}
-              onChange={(e) => {
-                setProjectFilter(e.target.value);
-                setPage(1);
-              }}
-              aria-label="按项目筛选兑换码"
-              className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-ink-soft focus:border-primary focus:outline-none"
-            >
-              <option value="">全部项目</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
-            <span className="text-xs text-muted">共 {total} 个</span>
+              <button
+                type="button"
+                onClick={downloadGeneratedTxt}
+                className="rounded-md border border-line bg-bg px-3 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary"
+              >
+                ⬇ 下载 TXT
+              </button>
+              <button
+                type="button"
+                onClick={() => setGenerated([])}
+                className="rounded-md px-2 py-1 text-muted hover:text-ink"
+              >
+                收起
+              </button>
+            </div>
           </div>
+          <pre className="mt-2.5 max-h-36 overflow-auto rounded-lg bg-bg p-3 font-mono text-xs leading-relaxed text-ink">
+            {generated.join("\n")}
+          </pre>
+        </div>
+      )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setPage(1);
-                setQuery(q.trim());
-              }}
-              className="flex items-center gap-1.5"
-            >
-              <input
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="搜索兑换码 / 项目名"
-                aria-label="搜索兑换码"
-                className="w-44 rounded-lg border border-line bg-bg px-2.5 py-1 text-xs text-ink focus:border-primary focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-soft hover:border-primary hover:text-primary"
-              >
-                搜索
-              </button>
-            </form>
+      {/* 筛选工具栏：按分组/标签选项目 + 关键词搜索 */}
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <ProjectPicker
+            projects={projects}
+            categories={categories}
+            value={projectFilter}
+            onChange={(id) => {
+              setProjectFilter(id);
+              setPage(1);
+            }}
+            allowAll
+            allLabel="全部项目（按分类/标签筛选）"
+            ariaLabel="按项目筛选兑换码"
+            className="w-64 sm:w-72"
+          />
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setPage(1);
+              setQuery(q.trim());
+            }}
+            className="flex items-center gap-1.5"
+          >
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="搜索兑换码 / 备注 / 项目..."
+              aria-label="搜索兑换码"
+              className="w-48 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none sm:w-56"
+            />
             <button
-              onClick={handleExport}
-              className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+              type="submit"
+              className="rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
             >
-              ⬇ 导出 CSV
+              搜索
             </button>
-          </div>
+          </form>
+
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter("");
+                setProjectFilter("");
+                setQ("");
+                setQuery("");
+                setPage(1);
+              }}
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              清空筛选
+            </button>
+          )}
         </div>
 
-        {selectedIds.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary-soft/50 px-3 py-2 text-xs">
-            <span className="font-medium text-ink">
-              已选 {selectedIds.length} 条
-            </span>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => bulkAction("disable")}
-              className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50"
-            >
-              批量禁用
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => bulkAction("enable")}
-              className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-success hover:border-success disabled:opacity-50"
-            >
-              批量启用
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => bulkAction("delete")}
-              className="rounded-md border border-red-200 bg-surface px-2.5 py-1 font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
-            >
-              批量删除
-            </button>
-          </div>
-        )}
+        <span className="text-xs text-muted">当前匹配 {total} 条</span>
       </div>
 
+      {/* 批量操作条 */}
+      {selectedIds.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary-soft/50 px-3.5 py-2 text-xs">
+          <span className="font-medium text-ink">
+            已选 {selectedIds.length} 条
+          </span>
+          <button
+            type="button"
+            onClick={copySelectedCodes}
+            className="rounded-md bg-primary px-2.5 py-1 font-medium text-white hover:bg-primary-hover"
+          >
+            {bulkCopied ? "✓ 已复制" : "📋 复制选中码"}
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => bulkAction("disable")}
+            className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50"
+          >
+            批量禁用
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => bulkAction("enable")}
+            className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-success hover:border-success disabled:opacity-50"
+          >
+            批量启用
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => bulkAction("delete")}
+            className="rounded-md border border-red-200 bg-surface px-2.5 py-1 font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+          >
+            批量删除
+          </button>
+        </div>
+      )}
+
+      {/* 兑换码列表 */}
       <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-surface">
-        <table className="w-full min-w-[760px] text-sm">
+        <table className="w-full min-w-[780px] text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">
               <th className="w-10 px-4 py-3">
@@ -545,7 +604,7 @@ export default function CodesManager() {
                 />
               </th>
               <th className="px-4 py-3 font-medium">兑换码</th>
-              <th className="px-4 py-3 font-medium">项目</th>
+              <th className="px-4 py-3 font-medium">关联项目</th>
               <th className="px-4 py-3 font-medium">备注 / 有效期</th>
               <th className="px-4 py-3 font-medium">状态</th>
               <th className="px-4 py-3 font-medium">兑换时间</th>
@@ -562,64 +621,122 @@ export default function CodesManager() {
             ) : codes.length === 0 ? (
               <tr>
                 <td colSpan={7} className="px-4 py-10 text-center text-muted">
-                  暂无兑换码
+                  暂无匹配的兑换码
                 </td>
               </tr>
             ) : (
-              codes.map((c) => (
-                <tr key={c.id} className="border-b border-line last:border-0">
-                  <td className="px-4 py-3">
-                    <input
-                      type="checkbox"
-                      aria-label={`选择 ${c.code}`}
-                      checked={selectedIds.includes(c.id)}
-                      onChange={() => toggleSelect(c.id)}
-                    />
-                  </td>
-                  <td className="px-4 py-3 font-mono text-xs text-ink">{c.code}</td>
-                  <td className="px-4 py-3 text-ink-soft">{c.project_title || c.project_id}</td>
-                  <td className="px-4 py-3 text-xs text-ink-soft">
-                    <div>{c.note || <span className="text-muted">—</span>}</div>
-                    {c.expires_at && (
-                      <div className="mt-0.5 text-[11px] text-amber-700">
-                        止 {c.expires_at.slice(0, 10)}
+              codes.map((c) => {
+                const expired =
+                  c.status === "unused" && isExpired(c.expires_at);
+                return (
+                  <tr
+                    key={c.id}
+                    className="border-b border-line last:border-0 hover:bg-bg/40"
+                  >
+                    <td className="px-4 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`选择 ${c.code}`}
+                        checked={selectedIds.includes(c.id)}
+                        onChange={() => toggleSelect(c.id)}
+                      />
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-medium text-ink">
+                          {c.code}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => copyCode(c.id, c.code)}
+                          title="复制兑换码"
+                          className={`rounded border px-1.5 py-0.5 text-[11px] transition-colors ${
+                            copiedId === c.id
+                              ? "border-success/40 bg-success/10 text-success"
+                              : "border-line bg-bg text-muted hover:border-primary hover:text-primary"
+                          }`}
+                        >
+                          {copiedId === c.id ? "✓ 已复制" : "复制"}
+                        </button>
                       </div>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${STATUS_META[c.status]?.cls}`}>
-                      {STATUS_META[c.status]?.label || c.status}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-xs text-ink-soft">{c.redeemed_at || "—"}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-2 text-xs">
-                      {c.status === "unused" && (
-                        <button onClick={() => action(c.id, "use")} className="text-success hover:underline">
-                          核销
-                        </button>
+                    </td>
+                    <td className="px-4 py-3 text-ink-soft">
+                      {c.project_title || c.project_id}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-ink-soft">
+                      <div>{c.note || <span className="text-muted">—</span>}</div>
+                      {c.expires_at && (
+                        <div
+                          className={`mt-0.5 text-[11px] ${
+                            expired ? "font-medium text-red-500" : "text-amber-700"
+                          }`}
+                        >
+                          止 {c.expires_at.slice(0, 10)}
+                          {expired ? "（已过期）" : ""}
+                        </div>
                       )}
-                      {c.status === "used" && (
-                        <button onClick={() => action(c.id, "reset")} className="text-primary hover:underline">
-                          重置
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-xs font-medium ${STATUS_META[c.status]?.cls}`}
+                        >
+                          {STATUS_META[c.status]?.label || c.status}
+                        </span>
+                        {expired && (
+                          <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-700">
+                            已过期
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-ink-soft">
+                      {c.redeemed_at || "—"}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap gap-2 text-xs">
+                        {c.status === "unused" && (
+                          <button
+                            onClick={() => action(c.id, "use")}
+                            className="text-success hover:underline"
+                          >
+                            核销
+                          </button>
+                        )}
+                        {c.status === "used" && (
+                          <button
+                            onClick={() => action(c.id, "reset")}
+                            className="text-primary hover:underline"
+                          >
+                            重置
+                          </button>
+                        )}
+                        {c.status !== "disabled" ? (
+                          <button
+                            onClick={() => action(c.id, "disable")}
+                            className="text-muted hover:underline"
+                          >
+                            禁用
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => action(c.id, "enable")}
+                            className="text-success hover:underline"
+                          >
+                            启用
+                          </button>
+                        )}
+                        <button
+                          onClick={() => remove(c.id)}
+                          className="text-red-500 hover:underline"
+                        >
+                          删除
                         </button>
-                      )}
-                      {c.status !== "disabled" ? (
-                        <button onClick={() => action(c.id, "disable")} className="text-muted hover:underline">
-                          禁用
-                        </button>
-                      ) : (
-                        <button onClick={() => action(c.id, "enable")} className="text-success hover:underline">
-                          启用
-                        </button>
-                      )}
-                      <button onClick={() => remove(c.id)} className="text-red-500 hover:underline">
-                        删除
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
@@ -645,6 +762,299 @@ export default function CodesManager() {
           >
             下一页
           </button>
+        </div>
+      )}
+
+      {/* 批量生成 / 批量导入弹窗 */}
+      {modalMode && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setModalMode(null);
+          }}
+        >
+          <div className="w-full max-w-xl rounded-2xl bg-surface p-6 shadow-xl">
+            <div className="flex items-center justify-between gap-3">
+              <div className="inline-flex rounded-lg border border-line bg-bg p-0.5 text-sm">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalMode("generate");
+                    setMsg("");
+                  }}
+                  className={`rounded-md px-3.5 py-1.5 font-medium transition-colors ${
+                    modalMode === "generate"
+                      ? "bg-primary text-white"
+                      : "text-ink-soft hover:text-ink"
+                  }`}
+                >
+                  🎟️ 批量生成
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalMode("import");
+                    setMsg("");
+                  }}
+                  className={`rounded-md px-3.5 py-1.5 font-medium transition-colors ${
+                    modalMode === "import"
+                      ? "bg-primary text-white"
+                      : "text-ink-soft hover:text-ink"
+                  }`}
+                >
+                  📥 批量导入
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalMode(null)}
+                aria-label="关闭弹窗"
+                className="rounded-lg p-1.5 text-muted hover:bg-bg hover:text-ink"
+              >
+                ✕
+              </button>
+            </div>
+
+            {modalMode === "generate" ? (
+              <form onSubmit={handleGenerate} className="mt-4 space-y-3.5">
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-ink">
+                    关联项目 *
+                  </label>
+                  <ProjectPicker
+                    projects={projects}
+                    categories={categories}
+                    value={genProject}
+                    onChange={setGenProject}
+                    placeholder="搜索或按分类/标签选择项目"
+                    ariaLabel="选择生成兑换码的关联项目"
+                  />
+                  {selectedGenProject &&
+                    selectedGenProject.status &&
+                    selectedGenProject.status !== "published" && (
+                      <p className="mt-1.5 text-xs text-amber-700">
+                        ⚠️ 该项目当前为「已下架/草稿」状态，生成的兑换码在项目重新上架前暂不可核销。
+                      </p>
+                    )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="gen-count"
+                      className="mb-1 block text-xs font-medium text-ink-soft"
+                    >
+                      生成数量（1~500）
+                    </label>
+                    <input
+                      id="gen-count"
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={genCount}
+                      onChange={(e) => setGenCount(Number(e.target.value))}
+                      className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="gen-prefix"
+                      className="mb-1 block text-xs font-medium text-ink-soft"
+                    >
+                      前缀
+                    </label>
+                    <input
+                      id="gen-prefix"
+                      value={genPrefix}
+                      onChange={(e) => setGenPrefix(e.target.value)}
+                      className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="gen-note"
+                      className="mb-1 block text-xs font-medium text-ink-soft"
+                    >
+                      批次 / 渠道备注（选填）
+                    </label>
+                    <input
+                      id="gen-note"
+                      value={genNote}
+                      onChange={(e) => setGenNote(e.target.value)}
+                      placeholder="如：闲鱼店 / 活动批A"
+                      className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="gen-expires"
+                      className="mb-1 block text-xs font-medium text-ink-soft"
+                    >
+                      截止日期（选填）
+                    </label>
+                    <input
+                      id="gen-expires"
+                      type="date"
+                      value={genExpires}
+                      onChange={(e) => setGenExpires(e.target.value)}
+                      className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {msg && (
+                  <div className="rounded-lg border border-line bg-bg px-3 py-2 text-xs text-ink">
+                    {msg}
+                  </div>
+                )}
+
+                {generated.length > 0 && (
+                  <div className="rounded-lg border border-primary/30 bg-bg p-3">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-ink">
+                        已生成 {generated.length} 条
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={copyGeneratedCodes}
+                          className="font-medium text-primary hover:underline"
+                        >
+                          {genCopied ? "✓ 已复制" : "一键复制"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={downloadGeneratedTxt}
+                          className="text-ink-soft hover:text-primary hover:underline"
+                        >
+                          下载 TXT
+                        </button>
+                      </div>
+                    </div>
+                    <pre className="mt-2 max-h-32 overflow-auto rounded bg-surface p-2 font-mono text-[11px] text-ink">
+                      {generated.join("\n")}
+                    </pre>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalMode(null)}
+                    className="rounded-lg border border-line px-4 py-2 text-sm text-ink-soft hover:bg-bg"
+                  >
+                    关闭
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting || !genProject}
+                    className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
+                  >
+                    {submitting ? "生成中..." : "生成兑换码"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleImport} className="mt-4 space-y-3.5">
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-ink">
+                    关联项目 *
+                  </label>
+                  <ProjectPicker
+                    projects={projects}
+                    categories={categories}
+                    value={impProject}
+                    onChange={setImpProject}
+                    placeholder="搜索或按分类/标签选择项目"
+                    ariaLabel="选择导入兑换码的关联项目"
+                  />
+                  {selectedImpProject &&
+                    selectedImpProject.status &&
+                    selectedImpProject.status !== "published" && (
+                      <p className="mt-1.5 text-xs text-amber-700">
+                        ⚠️ 该项目当前为「已下架/草稿」状态，导入的兑换码在项目重新上架前暂不可核销。
+                      </p>
+                    )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="imp-text"
+                    className="mb-1 block text-xs font-medium text-ink-soft"
+                  >
+                    兑换码（每行一个，或逗号分隔）
+                  </label>
+                  <textarea
+                    id="imp-text"
+                    rows={5}
+                    value={impText}
+                    onChange={(e) => setImpText(e.target.value)}
+                    placeholder={"CN-XXXX-XXXX-XXXX\nCN-YYYY-YYYY-YYYY"}
+                    className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs focus:border-primary focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="imp-note"
+                      className="mb-1 block text-xs font-medium text-ink-soft"
+                    >
+                      批次 / 渠道备注（选填）
+                    </label>
+                    <input
+                      id="imp-note"
+                      value={impNote}
+                      onChange={(e) => setImpNote(e.target.value)}
+                      placeholder="如：淘宝店铺"
+                      className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="imp-expires"
+                      className="mb-1 block text-xs font-medium text-ink-soft"
+                    >
+                      截止日期（选填）
+                    </label>
+                    <input
+                      id="imp-expires"
+                      type="date"
+                      value={impExpires}
+                      onChange={(e) => setImpExpires(e.target.value)}
+                      className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {msg && (
+                  <div className="rounded-lg border border-line bg-bg px-3 py-2 text-xs text-ink">
+                    {msg}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalMode(null)}
+                    className="rounded-lg border border-line px-4 py-2 text-sm text-ink-soft hover:bg-bg"
+                  >
+                    关闭
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting || !impProject || !impText.trim()}
+                    className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
+                  >
+                    {submitting ? "导入中..." : "导入兑换码"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       )}
     </div>

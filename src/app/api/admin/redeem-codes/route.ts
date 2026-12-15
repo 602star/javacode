@@ -26,19 +26,22 @@ export async function GET(req: NextRequest) {
     MAX_PAGE_SIZE
   );
 
-  let where = "WHERE 1=1";
-  const args: string[] = [];
+  let baseWhere = "WHERE 1=1";
+  const baseArgs: string[] = [];
   if (projectId) {
-    where += " AND c.project_id = ?";
-    args.push(projectId);
+    baseWhere += " AND c.project_id = ?";
+    baseArgs.push(projectId);
   }
+  if (q) {
+    baseWhere += " AND (c.code LIKE ? OR p.title LIKE ? OR c.note LIKE ?)";
+    baseArgs.push(`%${q}%`, `%${q}%`, `%${q}%`);
+  }
+
+  let where = baseWhere;
+  const args = [...baseArgs];
   if (status) {
     where += " AND c.status = ?";
     args.push(status);
-  }
-  if (q) {
-    where += " AND (c.code LIKE ? OR p.title LIKE ? OR c.note LIKE ?)";
-    args.push(`%${q}%`, `%${q}%`, `%${q}%`);
   }
 
   const total = (
@@ -48,6 +51,24 @@ export async function GET(req: NextRequest) {
       )
       .get(...args) as { c: number }
   ).c;
+
+  // 状态汇总（跟随项目与搜索条件，但不受 status 筛选影响，方便顶部统计卡点击切换）
+  const summary = db
+    .prepare(
+      `SELECT COUNT(*) AS total,
+              COALESCE(SUM(CASE WHEN c.status = 'unused' THEN 1 ELSE 0 END), 0) AS unused,
+              COALESCE(SUM(CASE WHEN c.status = 'used' THEN 1 ELSE 0 END), 0) AS used,
+              COALESCE(SUM(CASE WHEN c.status = 'disabled' THEN 1 ELSE 0 END), 0) AS disabled
+         FROM redeem_codes c
+         LEFT JOIN projects p ON p.id = c.project_id
+        ${baseWhere}`
+    )
+    .get(...baseArgs) as {
+    total: number;
+    unused: number;
+    used: number;
+    disabled: number;
+  };
 
   const rows = db
     .prepare(
@@ -60,7 +81,7 @@ export async function GET(req: NextRequest) {
     )
     .all(...args, pageSize, (page - 1) * pageSize);
 
-  return NextResponse.json({ codes: rows, total, page, pageSize });
+  return NextResponse.json({ codes: rows, total, page, pageSize, summary });
 }
 
 // 生成随机兑换码（去掉易混淆字符 0/O/1/I）
