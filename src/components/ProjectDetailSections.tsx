@@ -3,8 +3,11 @@ import type { ProjectDetail } from "@/lib/detail";
 // 前台项目详情页的内容模块（公开可见，与交付内容无关）
 export default function ProjectDetailSections({
   detail,
+  embedded = false,
 }: {
   detail: ProjectDetail;
+  /** 后台编辑器内嵌预览时为 true：取消顶部外边距与 sticky top-[4.25rem] 偏移，避免悬浮遮挡卡片 */
+  embedded?: boolean;
 }) {
   const {
     techStack,
@@ -52,12 +55,16 @@ export default function ProjectDetailSections({
   if (trimmedNotes) toc.push({ id: "sec-notes", label: "补充说明" });
 
   return (
-    <div className="mt-14 space-y-10">
+    <div className={embedded ? "space-y-8" : "mt-14 space-y-10"}>
       {/* 快速锚点目录（超过 2 个模块时显示） */}
       {toc.length >= 2 && (
         <nav
           aria-label="详情内容目录"
-          className="sticky top-[4.25rem] z-20 -mx-1 flex items-center gap-2 overflow-x-auto rounded-xl border border-line bg-bg/90 px-3 py-2 backdrop-blur-md"
+          className={
+            embedded
+              ? "flex items-center gap-2 overflow-x-auto rounded-xl border border-line bg-bg px-3 py-2"
+              : "sticky top-[4.25rem] z-20 -mx-1 flex items-center gap-2 overflow-x-auto rounded-xl border border-line bg-bg/90 px-3 py-2 backdrop-blur-md"
+          }
         >
           <span className="shrink-0 text-xs font-medium text-muted">目录</span>
           {toc.map((item) => (

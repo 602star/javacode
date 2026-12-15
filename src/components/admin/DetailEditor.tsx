@@ -948,9 +948,7 @@ export default function DetailEditor({
               暂未填写任何详情内容，切换回「可视化编辑」或套用模板后即可实时预览效果。
             </div>
           ) : (
-            <div className="-mt-14">
-              <ProjectDetailSections detail={normalizedPreview} />
-            </div>
+            <ProjectDetailSections detail={normalizedPreview} embedded />
           )}
         </div>
       )}
