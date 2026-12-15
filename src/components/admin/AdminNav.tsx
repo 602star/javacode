@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import ThemeToggle from "@/components/ThemeToggle";
 
 const NAV = [
   { href: "/admin", label: "仪表盘", icon: "📊" },
@@ -97,15 +98,18 @@ export default function AdminNav({
       </nav>
 
       <div className="border-t border-line p-3">
-        <Link
-          href="/"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mb-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-ink-soft transition-colors hover:bg-bg hover:text-ink"
-        >
-          <span>🏠</span>
-          查看前台
-        </Link>
+        <div className="mb-1 flex items-center justify-between gap-1">
+          <Link
+            href="/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-ink-soft transition-colors hover:bg-bg hover:text-ink"
+          >
+            <span>🏠</span>
+            查看前台
+          </Link>
+          <ThemeToggle />
+        </div>
         <button
           onClick={logout}
           className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-ink-soft transition-colors hover:bg-bg hover:text-red-600"

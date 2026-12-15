@@ -4,10 +4,13 @@ import { useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ProjectCardData } from "@/lib/projects";
 import { SORT_OPTIONS } from "@/lib/constants";
+import { INFRA_ORDER, scoreProjectSearch } from "@/lib/project-search";
 import ProjectCard from "@/components/ProjectCard";
 
 const PAGE_SIZE = 12;
 const DIFFICULTIES = ["入门", "进阶", "高级"] as const;
+const JDK_ORDER = ["JDK 8", "JDK 11", "JDK 17", "JDK 21"] as const;
+const SB_ORDER = ["Spring Boot 2", "Spring Boot 3", "Spring Boot 4"] as const;
 
 export default function ProjectList({
   projects,
@@ -24,12 +27,21 @@ export default function ProjectList({
   const initialTag = searchParams.get("tag") || "全部";
   const initialCat = searchParams.get("cat") || "";
   const initialDiff = searchParams.get("diff") || "";
+  const initialJdk = searchParams.get("jdk") || "";
+  const initialSb = searchParams.get("sb") || "";
+  const initialInfra = (searchParams.get("infra") || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   const initialQ = searchParams.get("q") || "";
   const initialSort = searchParams.get("sort") || "latest";
 
   const [tag, setTag] = useState(initialTag);
   const [cat, setCat] = useState(initialCat);
   const [diff, setDiff] = useState(initialDiff);
+  const [jdk, setJdk] = useState(initialJdk);
+  const [sb, setSb] = useState(initialSb);
+  const [selectedInfra, setSelectedInfra] = useState<string[]>(initialInfra);
   const [query, setQuery] = useState(initialQ);
   const [sort, setSort] = useState(initialSort);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -51,6 +63,27 @@ export default function ProjectList({
     return DIFFICULTIES.filter((d) => used.has(d));
   }, [projects]);
 
+  // Java / Spring Boot 版本与基础设施（自动从当前已发布项目聚合，无数据则不展示）
+  const availableJdks = useMemo(() => {
+    const used = new Set(projects.flatMap((p) => p.javaVersions ?? []));
+    return JDK_ORDER.filter((v) => used.has(v));
+  }, [projects]);
+
+  const availableSbs = useMemo(() => {
+    const used = new Set(projects.flatMap((p) => p.springBootVersions ?? []));
+    return SB_ORDER.filter((v) => used.has(v));
+  }, [projects]);
+
+  const availableInfra = useMemo(() => {
+    const used = new Set(projects.flatMap((p) => p.infra ?? []));
+    return INFRA_ORDER.filter((v) => used.has(v));
+  }, [projects]);
+
+  const hasTechFacets =
+    availableJdks.length > 0 ||
+    availableSbs.length > 0 ||
+    availableInfra.length > 0;
+
   // 标签顺序由后台维护（knownTags），仅展示当前有项目在用的标签；
   // 未登记在标签库中的（历史数据）排在末尾，不丢失。
   const tags = useMemo(() => {
@@ -61,7 +94,9 @@ export default function ProjectList({
   }, [projects, knownTags]);
 
   // 更新 URL 参数（保持可分享/可刷新）；omitWhen 为默认值时删除该参数
-  const updateParams = (updates: Record<string, { value: string; omitWhen?: string }>) => {
+  const updateParams = (
+    updates: Record<string, { value: string; omitWhen?: string }>
+  ) => {
     const params = new URLSearchParams(searchParams.toString());
     for (const [key, { value, omitWhen }] of Object.entries(updates)) {
       if (value && value !== omitWhen) params.set(key, value);
@@ -81,49 +116,90 @@ export default function ProjectList({
     }, 300);
   };
 
+  const toggleInfra = (name: string) => {
+    const next = selectedInfra.includes(name)
+      ? selectedInfra.filter((x) => x !== name)
+      : [...selectedInfra, name];
+    setSelectedInfra(next);
+    setVisibleCount(PAGE_SIZE);
+    updateParams({ infra: { value: next.join(","), omitWhen: "" } });
+  };
+
   const filtered = useMemo(() => {
-    let list = projects.filter((p) => {
-      const matchCat = !cat || p.category === cat;
-      const matchDiff = !diff || p.difficulty === diff;
-      const matchTag = tag === "全部" || p.tags.includes(tag);
-      const q = query.trim().toLowerCase();
-      const matchQ =
-        !q ||
-        p.title.toLowerCase().includes(q) ||
-        p.summary.toLowerCase().includes(q) ||
-        p.tags.some((t) => t.toLowerCase().includes(q));
-      return matchCat && matchDiff && matchTag && matchQ;
-    });
+    const hasQuery = Boolean(query.trim());
+    const scored: Array<{ project: ProjectCardData; score: number }> = [];
+
+    for (const p of projects) {
+      if (cat && p.category !== cat) continue;
+      if (diff && p.difficulty !== diff) continue;
+      if (tag !== "全部" && !p.tags.includes(tag)) continue;
+      if (jdk && !(p.javaVersions ?? []).includes(jdk)) continue;
+      if (sb && !(p.springBootVersions ?? []).includes(sb)) continue;
+      if (
+        selectedInfra.length > 0 &&
+        !selectedInfra.every((inf) => (p.infra ?? []).includes(inf))
+      ) {
+        continue;
+      }
+
+      const score = hasQuery ? scoreProjectSearch(p, query) : 1;
+      if (score <= 0) continue;
+      scored.push({ project: p, score });
+    }
 
     if (sort === "hot") {
-      list = [...list].sort((a, b) => b.views - a.views);
+      scored.sort((a, b) => b.project.views - a.project.views);
+    } else if (hasQuery) {
+      // 有搜索词时优先按相关性排序，同分再按置顶权重与更新时间
+      scored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        const diffSort =
+          (b.project.sortOrder || 0) - (a.project.sortOrder || 0);
+        if (diffSort !== 0) return diffSort;
+        return b.project.updatedAt.localeCompare(a.project.updatedAt);
+      });
     } else {
       // 默认按置顶权重 DESC -> updatedAt DESC
-      list = [...list].sort((a, b) => {
-        const diffSort = (b.sortOrder || 0) - (a.sortOrder || 0);
+      scored.sort((a, b) => {
+        const diffSort =
+          (b.project.sortOrder || 0) - (a.project.sortOrder || 0);
         if (diffSort !== 0) return diffSort;
-        return b.updatedAt.localeCompare(a.updatedAt);
+        return b.project.updatedAt.localeCompare(a.project.updatedAt);
       });
     }
 
-    return list;
-  }, [cat, diff, tag, query, sort, projects]);
+    return scored.map((s) => s.project);
+  }, [cat, diff, tag, jdk, sb, selectedInfra, query, sort, projects]);
 
   const visibleProjects = filtered.slice(0, visibleCount);
   const hasMore = filtered.length > visibleCount;
 
-  const hasActiveFilters = Boolean(cat || diff || tag !== "全部" || query.trim());
+  const hasActiveFilters = Boolean(
+    cat ||
+      diff ||
+      tag !== "全部" ||
+      jdk ||
+      sb ||
+      selectedInfra.length > 0 ||
+      query.trim()
+  );
 
   const resetFilters = () => {
     setCat("");
     setDiff("");
     setTag("全部");
+    setJdk("");
+    setSb("");
+    setSelectedInfra([]);
     setQuery("");
     setVisibleCount(PAGE_SIZE);
     updateParams({
       cat: { value: "", omitWhen: "" },
       diff: { value: "", omitWhen: "" },
       tag: { value: "全部", omitWhen: "全部" },
+      jdk: { value: "", omitWhen: "" },
+      sb: { value: "", omitWhen: "" },
+      infra: { value: "", omitWhen: "" },
       q: { value: "", omitWhen: "" },
     });
   };
@@ -136,7 +212,9 @@ export default function ProjectList({
           <h2 className="font-display text-3xl font-semibold text-ink sm:text-4xl">
             精选项目
           </h2>
-          <p className="mt-2 text-ink-soft">搜索项目，或按分类、技术栈与难度筛选</p>
+          <p className="mt-2 text-ink-soft">
+            支持多词搜索（如 Java17 SpringBoot3 Redis），或按技术栈、版本与基础设施筛选
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* 搜索框 */}
@@ -158,10 +236,20 @@ export default function ProjectList({
               type="text"
               value={query}
               onChange={(e) => handleQueryChange(e.target.value)}
-              placeholder="搜索项目..."
+              placeholder="搜项目、Java8、SpringBoot3、Redis..."
               aria-label="搜索项目"
-              className="w-44 rounded-lg border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 sm:w-56"
+              className="w-56 rounded-lg border border-line bg-surface py-2 pl-9 pr-8 text-sm text-ink placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 sm:w-72"
             />
+            {query && (
+              <button
+                type="button"
+                onClick={() => handleQueryChange("")}
+                aria-label="清空搜索"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-xs text-muted hover:text-ink"
+              >
+                ✕
+              </button>
+            )}
           </div>
 
           {/* 难度筛选 */}
@@ -247,7 +335,7 @@ export default function ProjectList({
       )}
 
       {/* 标签筛选 chips */}
-      <div className="mb-6 flex flex-wrap gap-2">
+      <div className="mb-4 flex flex-wrap gap-2">
         {tags.map((t) => {
           const active = t === tag;
           return (
@@ -270,6 +358,120 @@ export default function ProjectList({
           );
         })}
       </div>
+
+      {/* 环境版本 & 基础设施筛选（按实际数据自动出现） */}
+      {hasTechFacets && (
+        <div className="mb-6 space-y-2.5 rounded-2xl border border-line bg-surface/60 px-4 py-3 text-xs">
+          {(availableJdks.length > 0 || availableSbs.length > 0) && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              {availableJdks.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium text-muted">Java 版本：</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setJdk("");
+                      setVisibleCount(PAGE_SIZE);
+                      updateParams({ jdk: { value: "", omitWhen: "" } });
+                    }}
+                    className={`rounded-md px-2 py-0.5 transition-colors ${
+                      !jdk
+                        ? "bg-ink text-white"
+                        : "bg-bg text-ink-soft hover:text-primary"
+                    }`}
+                  >
+                    不限
+                  </button>
+                  {availableJdks.map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => {
+                        const next = jdk === v ? "" : v;
+                        setJdk(next);
+                        setVisibleCount(PAGE_SIZE);
+                        updateParams({ jdk: { value: next, omitWhen: "" } });
+                      }}
+                      className={`rounded-md px-2 py-0.5 transition-colors ${
+                        jdk === v
+                          ? "bg-primary text-white"
+                          : "bg-bg text-ink-soft hover:text-primary"
+                      }`}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {availableSbs.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium text-muted">Spring Boot：</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSb("");
+                      setVisibleCount(PAGE_SIZE);
+                      updateParams({ sb: { value: "", omitWhen: "" } });
+                    }}
+                    className={`rounded-md px-2 py-0.5 transition-colors ${
+                      !sb
+                        ? "bg-ink text-white"
+                        : "bg-bg text-ink-soft hover:text-primary"
+                    }`}
+                  >
+                    不限
+                  </button>
+                  {availableSbs.map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => {
+                        const next = sb === v ? "" : v;
+                        setSb(next);
+                        setVisibleCount(PAGE_SIZE);
+                        updateParams({ sb: { value: next, omitWhen: "" } });
+                      }}
+                      className={`rounded-md px-2 py-0.5 transition-colors ${
+                        sb === v
+                          ? "bg-primary text-white"
+                          : "bg-bg text-ink-soft hover:text-primary"
+                      }`}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {availableInfra.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-medium text-muted">
+                基础设施（可多选）：
+              </span>
+              {availableInfra.map((name) => {
+                const active = selectedInfra.includes(name);
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => toggleInfra(name)}
+                    className={`rounded-md border px-2 py-0.5 transition-colors ${
+                      active
+                        ? "border-primary bg-primary-soft font-medium text-primary"
+                        : "border-line bg-bg text-ink-soft hover:border-primary/50 hover:text-primary"
+                    }`}
+                  >
+                    {active ? `✓ ${name}` : name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 结果统计 */}
       <div className="mb-6 flex items-center justify-between text-sm text-muted">

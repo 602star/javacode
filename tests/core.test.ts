@@ -35,6 +35,9 @@ const { normalizeDetail, isEmptyDetail, detailToColumn } = await import(
 const { normalizeVideoInput, parseVideoSource } = await import(
   "../src/lib/video"
 );
+const { extractTechProfile, scoreProjectSearch } = await import(
+  "../src/lib/project-search"
+);
 const {
   createUser,
   verifyUserLogin,
@@ -383,5 +386,47 @@ describe("项目上架/下架数据隔离与已购用户售后保障", () => {
     if (mp4?.kind === "direct") {
       assert.equal(mp4.url, "https://cdn.example.com/demo.mp4");
     }
+  });
+
+  it("自动提取 JDK/SpringBoot 版本与基础设施，并支持多词与同义词相关性检索", () => {
+    const profile = extractTechProfile({
+      title: "校园二手交易平台",
+      summary: "前后端分离实战项目",
+      tags: ["SpringBoot", "Vue3"],
+      techStack: [
+        { label: "后端", value: "Spring Boot 3.2、MyBatis-Plus、JWT" },
+        { label: "中间件", value: "MySQL 8.0、Redis 7、RabbitMQ、Docker" },
+      ],
+      versions: ["JDK 17 / 21", "Node.js 18+"],
+    });
+    assert.deepEqual(profile.javaVersions, ["JDK 17", "JDK 21"]);
+    assert.deepEqual(profile.springBootVersions, ["Spring Boot 3"]);
+    assert.deepEqual(profile.infra, ["MySQL", "Redis", "RabbitMQ", "Docker"]);
+
+    // 兼容 Java 8 / JDK 1.8
+    const p8 = extractTechProfile({
+      versions: ["JDK 1.8", "MySQL 5.7"],
+      techStack: [{ label: "后端", value: "Spring Boot 2.7" }],
+    });
+    assert.deepEqual(p8.javaVersions, ["JDK 8"]);
+    assert.deepEqual(p8.springBootVersions, ["Spring Boot 2"]);
+
+    const searchable = {
+      title: "校园二手交易平台",
+      summary: "前后端分离实战项目",
+      tags: ["SpringBoot", "Vue3"],
+      ...profile,
+    };
+
+    // 多词 AND + 同义词（java17 ↔ jdk17, sb3 ↔ springboot3, mp ↔ mybatis-plus, mq ↔ rabbitmq）
+    assert.ok(scoreProjectSearch(searchable, "java17 sb3 redis") > 0);
+    assert.ok(scoreProjectSearch(searchable, "mp mq docker") > 0);
+    // 任一关键词未命中则不匹配
+    assert.equal(scoreProjectSearch(searchable, "java8 springboot3"), 0);
+
+    // 标题命中得分高于简介命中
+    const titleHit = scoreProjectSearch(searchable, "二手");
+    const summaryHit = scoreProjectSearch(searchable, "前后端分离");
+    assert.ok(titleHit > summaryHit);
   });
 });

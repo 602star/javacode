@@ -4,6 +4,7 @@ import "./globals.css";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import AnnouncementBar from "@/components/AnnouncementBar";
+import SiteChrome from "@/components/SiteChrome";
 import ViewTracker from "@/components/ViewTracker";
 import JsonLd from "@/components/JsonLd";
 import { getSettings } from "@/lib/settings";
@@ -74,14 +75,19 @@ export default function RootLayout({
             ...(siteUrl ? { url: siteUrl } : {}),
           }}
         />
-        <AnnouncementBar
-          enabled={s.announcement_enabled === "true"}
-          text={s.announcement_text || ""}
-          link={s.announcement_link || ""}
-        />
-        <Header />
-        <main className="flex-1">{children}</main>
-        <Footer />
+        <SiteChrome
+          announcement={
+            <AnnouncementBar
+              enabled={s.announcement_enabled === "true"}
+              text={s.announcement_text || ""}
+              link={s.announcement_link || ""}
+            />
+          }
+          header={<Header />}
+          footer={<Footer />}
+        >
+          {children}
+        </SiteChrome>
         <ViewTracker />
       </body>
     </html>

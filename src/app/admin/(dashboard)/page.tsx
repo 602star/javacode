@@ -153,6 +153,12 @@ export default function Dashboard() {
       sub: stats.emailsPending > 0 ? `${stats.emailsPending} 封待处理` : "全部已处理",
       href: "/admin/emails",
     },
+    {
+      label: "收入估算",
+      value: `¥ ${revenue.toLocaleString()}`,
+      sub: "按已核销与手动凭证估算",
+      href: "/admin/records",
+    },
   ];
 
   // 近 14 天访问趋势
@@ -201,22 +207,6 @@ export default function Dashboard() {
         ))}
       </div>
 
-      {/* 收入估算 */}
-      <div className="mt-6 rounded-2xl border border-line bg-surface p-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <div className="text-sm text-muted">收入估算</div>
-            <div className="mt-1 font-display text-3xl font-semibold text-ink">
-              ¥ {revenue.toLocaleString()}
-            </div>
-          </div>
-          <p className="max-w-md text-xs text-muted">
-            按「已核销兑换码数量 × 项目标价」估算。未接入订单模块，
-            实际收入请以第三方平台账单为准。
-          </p>
-        </div>
-      </div>
-
       {stats.noDelivery > 0 && (
         <div className="mt-6 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           ⚠️ 有 <strong>{stats.noDelivery}</strong> 个已发布项目尚未配置交付内容，用户兑换后看不到下载信息。
@@ -243,20 +233,40 @@ export default function Dashboard() {
         </div>
 
         {/* 柱状图 */}
-        <div className="mt-5 flex h-32 items-end gap-1">
-          {trend.map((t) => (
-            <div key={t.day} className="group flex flex-1 flex-col items-center gap-1">
-              <span className="text-[10px] text-muted opacity-0 transition-opacity group-hover:opacity-100">
-                {t.c}
-              </span>
+        <div className="mt-5 flex h-40 items-stretch gap-1.5">
+          {trend.map((t) => {
+            const pct = t.c > 0 ? Math.max(8, Math.round((t.c / maxTrend) * 100)) : 0;
+            return (
               <div
-                className="w-full rounded-t bg-primary/70 transition-colors group-hover:bg-primary"
-                style={{ height: `${Math.max(2, (t.c / maxTrend) * 100)}%` }}
+                key={t.day}
+                className="group flex h-full flex-1 flex-col items-center gap-1"
                 title={`${t.day}: ${t.c} 次`}
-              />
-              <span className="text-[10px] text-muted">{t.day.slice(5)}</span>
-            </div>
-          ))}
+              >
+                <span
+                  className={`text-[10px] leading-none transition-opacity ${
+                    t.c > 0
+                      ? "text-muted opacity-70 group-hover:opacity-100"
+                      : "text-muted opacity-0 group-hover:opacity-100"
+                  }`}
+                >
+                  {t.c}
+                </span>
+                <div className="flex w-full flex-1 items-end">
+                  <div
+                    className={`w-full rounded-t transition-colors ${
+                      t.c > 0
+                        ? "bg-primary/75 group-hover:bg-primary"
+                        : "bg-line/70 group-hover:bg-line-strong"
+                    }`}
+                    style={{ height: t.c > 0 ? `${pct}%` : "2px" }}
+                  />
+                </div>
+                <span className="text-[10px] leading-none text-muted">
+                  {t.day.slice(5)}
+                </span>
+              </div>
+            );
+          })}
         </div>
 
         {/* 热门页面 */}

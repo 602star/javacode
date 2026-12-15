@@ -1,6 +1,7 @@
 import { getDb } from "./db";
 import { TECH_TAGS } from "./constants";
 import { normalizeDetail, type ProjectDetail } from "./detail";
+import { extractTechProfile } from "./project-search";
 
 export type Project = {
   id: string;
@@ -164,34 +165,79 @@ export type ProjectCardData = Pick<
 > & {
   sortOrder?: number;
   difficulty?: "入门" | "进阶" | "高级";
+  javaVersions?: string[];
+  springBootVersions?: string[];
+  infra?: string[];
+  searchText?: string;
 };
 
 const CARD_COLUMNS =
-  "id, title, summary, cover, tags, category, views, price, sort_order, updated_at, json_extract(detail, '$.difficulty') AS difficulty";
+  "id, title, summary, cover, tags, category, views, price, sort_order, updated_at, " +
+  "json_extract(detail, '$.difficulty') AS difficulty, " +
+  "json_extract(detail, '$.techStack') AS detail_tech_stack, " +
+  "json_extract(detail, '$.versions') AS detail_versions, " +
+  "json_extract(detail, '$.topics') AS detail_topics, " +
+  "json_extract(detail, '$.suitableFor') AS detail_suitable_for";
+
+type CardRow = Partial<ProjectRow> & {
+  detail_tech_stack?: string | null;
+  detail_versions?: string | null;
+  detail_topics?: string | null;
+  detail_suitable_for?: string | null;
+};
+
+function parseJsonField<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
 
 function parseDifficulty(v: unknown): "入门" | "进阶" | "高级" | undefined {
   if (v === "入门" || v === "进阶" || v === "高级") return v;
   return undefined;
 }
 
-function rowToCard(row: Partial<ProjectRow>): ProjectCardData {
+function rowToCard(row: CardRow): ProjectCardData {
   let tags: string[] = [];
   try {
     tags = JSON.parse(row.tags || "[]");
   } catch {
     tags = [];
   }
+  const cleanTags = Array.isArray(tags) ? tags : [];
+  const profile = extractTechProfile({
+    title: row.title,
+    summary: row.summary ?? "",
+    tags: cleanTags,
+    techStack: parseJsonField<Array<{ label?: string; value?: string }>>(
+      row.detail_tech_stack,
+      []
+    ),
+    versions: parseJsonField<string[]>(row.detail_versions, []),
+    topics: parseJsonField<string[]>(row.detail_topics, []),
+    suitableFor: parseJsonField<string[]>(row.detail_suitable_for, []),
+  });
+
   return {
     id: row.id as string,
     title: row.title as string,
     summary: row.summary ?? "",
     cover: row.cover ?? undefined,
-    tags: Array.isArray(tags) ? tags : [],
+    tags: cleanTags,
     category: row.category || "featured",
     views: row.views ?? 0,
     price: row.price ?? undefined,
     sortOrder: Number(row.sort_order) || 0,
     difficulty: parseDifficulty(row.difficulty),
+    javaVersions: profile.javaVersions.length ? profile.javaVersions : undefined,
+    springBootVersions: profile.springBootVersions.length
+      ? profile.springBootVersions
+      : undefined,
+    infra: profile.infra.length ? profile.infra : undefined,
+    searchText: profile.searchText || undefined,
     updatedAt: row.updated_at as string,
   };
 }

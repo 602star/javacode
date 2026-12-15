@@ -58,6 +58,26 @@ export default function ProjectCard({
           ))}
         </div>
 
+        {/* 环境版本与基础设施轻量透出 */}
+        {(() => {
+          const envItems = [
+            ...(project.javaVersions ?? []).slice(0, 1),
+            ...(project.springBootVersions ?? []).slice(0, 1),
+            ...(project.infra ?? []).slice(0, 3),
+          ];
+          if (envItems.length === 0) return null;
+          return (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1 text-[11px] text-muted">
+              {envItems.map((item, idx) => (
+                <span key={item}>
+                  {idx > 0 && <span className="mr-1 opacity-50">·</span>}
+                  {item}
+                </span>
+              ))}
+            </div>
+          );
+        })()}
+
         {/* 底部信息 */}
         <div className="mt-auto flex items-center justify-between pt-4 text-xs text-muted">
           <span className="flex items-center gap-1">
