@@ -23,7 +23,7 @@ import type {
  *   再发起**不带 Authorization 头**的第二步流式下载，防止 Token 泄露给第三方对象存储，同时限制文件体积上限。
  */
 
-export function readReleaseToken(): string | null {
+function readTokenFile(): string | null {
   const tokenFile = process.env.RELEASE_TOKEN_FILE?.trim();
   if (tokenFile && fs.existsSync(tokenFile)) {
     try {
@@ -33,7 +33,11 @@ export function readReleaseToken(): string | null {
       // ignore
     }
   }
-  const envToken = process.env.RELEASE_TOKEN?.trim();
+  return null;
+}
+
+export function readReleaseToken(): string | null {
+  const envToken = readTokenFile() || process.env.RELEASE_TOKEN?.trim();
   if (envToken) return envToken;
   return null;
 }
@@ -54,8 +58,7 @@ export function getProviderConfigStatus(): {
   tokenConfigured: boolean;
   tokenSource: "secret_file" | "env" | "none";
 } {
-  const tokenFile = process.env.RELEASE_TOKEN_FILE?.trim();
-  const hasFile = Boolean(tokenFile && fs.existsSync(tokenFile));
+  const hasFile = Boolean(readTokenFile());
   const hasEnv = Boolean(process.env.RELEASE_TOKEN?.trim());
   return {
     provider: "github",
@@ -137,6 +140,8 @@ export class GitHubReleaseProvider implements UpdateProvider {
 
     const res = await fetch(url, {
       headers: this.authHeaders(),
+      redirect: "error",
+      cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     });
 
@@ -165,6 +170,8 @@ export class GitHubReleaseProvider implements UpdateProvider {
 
     const res = await fetch(url, {
       headers: this.authHeaders(),
+      redirect: "error",
+      cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     });
     if (res.status === 404) return null;
@@ -182,8 +189,12 @@ export class GitHubReleaseProvider implements UpdateProvider {
     if (asset.size > maxBytes) {
       throw new Error(`资产 ${asset.name} 体积 (${asset.size}) 超出允许上限 (${maxBytes})`);
     }
-    if (!isAllowedDownloadUrl(asset.apiUrl)) {
-      throw new Error(`拒绝访问不在白名单内的下载地址: ${asset.apiUrl}`);
+    this.assertRepo();
+    const api = new URL(asset.apiUrl);
+    const prefix = `/repos/${this.repo}/releases/assets/`.toLowerCase();
+    if (api.origin !== "https://api.github.com" || api.username || api.password ||
+        !api.pathname.toLowerCase().startsWith(prefix) || !/^\d+$/.test(api.pathname.slice(prefix.length))) {
+      throw new Error("拒绝向非目标仓库的资产接口发送凭据");
     }
 
     // 第一步：向 GitHub API 请求资产，手动处理 302 避免泄露 Authorization
@@ -226,6 +237,7 @@ export class GitHubReleaseProvider implements UpdateProvider {
 
     const writer = fs.createWriteStream(destination);
     await pipeline(nodeReadable, writer);
+    if (downloaded !== asset.size) throw new Error("实际下载长度与发布信息不符");
   }
 }
 

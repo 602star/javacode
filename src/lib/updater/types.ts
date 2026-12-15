@@ -11,6 +11,7 @@ export type ReleaseManifest = {
   version: string;
   channel: ReleaseChannel;
   minUpdaterVersion: string;
+  nodeModulesAbi?: string;
   builtAt?: string;
   commit?: string;
   assets: Record<string, ManifestAssetEntry>;
@@ -49,6 +50,8 @@ export type UpdatePhase =
   | "verifying"
   | "extracting"
   | "switching"
+  | "backing_up"
+  | "probing"
   | "restarting"
   | "completed"
   | "failed";
@@ -57,6 +60,7 @@ export type UpdateTaskState = {
   taskId: string | null;
   action: "apply" | "rollback" | "restart" | null;
   phase: UpdatePhase;
+  keepReleases?: number;
   progress: number;
   fromVersion: string | null;
   targetVersion: string | null;
@@ -72,7 +76,6 @@ export type UpdateTaskState = {
 export type InstalledRelease = {
   version: string;
   dirName: string;
-  path: string;
   isCurrent: boolean;
   isPrevious: boolean;
   installedAt: string | null;

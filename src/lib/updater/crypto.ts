@@ -46,7 +46,7 @@ export function getTrustedPublicKeys(): string[] {
     }
   }
 
-  const envKeys = process.env.UPDATE_SIGNING_PUBLIC_KEYS?.trim();
+  const envKeys = process.env.UPDATE_SIGNING_PUBLIC_KEYS?.trim() || process.env.IMAGE_SIGNING_PUBLIC_KEYS?.trim();
   if (envKeys) {
     for (const part of envKeys.split("||")) {
       const pem = normalizePem(part);
@@ -66,10 +66,6 @@ export function verifyManifestSignature(
 ): { ok: boolean; error?: string } {
   const pubKeys = getTrustedPublicKeys();
   if (pubKeys.length === 0) {
-    // 若显式设置 ALLOW_UNSIGNED_UPDATES=1（仅限内网调试），跳过验签
-    if (process.env.ALLOW_UNSIGNED_UPDATES === "1") {
-      return { ok: true };
-    }
     return {
       ok: false,
       error:
@@ -90,7 +86,7 @@ export function verifyManifestSignature(
   for (const pem of pubKeys) {
     try {
       const keyObj = crypto.createPublicKey(pem);
-      if (crypto.verify(null, manifestBytes, keyObj, sigBuf)) {
+      if (keyObj.asymmetricKeyType === "ed25519" && crypto.verify(null, manifestBytes, keyObj, sigBuf)) {
         return { ok: true };
       }
     } catch {
@@ -123,17 +119,14 @@ const DEFAULT_ALLOWED_HOSTS = [
 export function isAllowedDownloadUrl(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl);
-    if (u.protocol !== "https:") return false;
+    if (u.protocol !== "https:" || u.username || u.password || u.port) return false;
     const extra = (process.env.UPDATE_ALLOWED_HOSTS || "")
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
     const allowed = new Set([...DEFAULT_ALLOWED_HOSTS, ...extra]);
     const host = u.hostname.toLowerCase();
-    if (allowed.has(host)) return true;
-    // 允许 githubusercontent.com 子域
-    if (host.endsWith(".githubusercontent.com")) return true;
-    return false;
+    return allowed.has(host);
   } catch {
     return false;
   }

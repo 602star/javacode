@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getNumberSetting } from "@/lib/settings";
-import { compareSemVer } from "./semver";
+import { compareSemVer, isValidSemVer } from "./semver";
 import type { InstalledRelease, UpdateTaskState } from "./types";
 
 /**
@@ -53,41 +52,19 @@ export function ensureRuntimeLayout(): { writable: boolean; error?: string } {
   }
 }
 
-/** 独占更新锁：wx 原子创建，超时 15 分钟视为孤儿锁自动回收 */
-const LOCK_STALE_MS = 15 * 60 * 1000;
-
+/** 由启动器在重启后恢复中断任务并释放锁，运行中的慢任务不会被超时抢占。 */
 export function acquireUpdateLock(taskId: string): { ok: true } | { ok: false; error: string } {
   const { lockFile } = getRuntimePaths();
-  ensureRuntimeLayout();
-
-  const tryCreate = () => {
-    const payload = JSON.stringify({
-      taskId,
-      pid: process.pid,
-      acquiredAt: new Date().toISOString(),
-    });
-    fs.writeFileSync(lockFile, payload, { encoding: "utf8", flag: "wx" });
-  };
-
   try {
-    tryCreate();
+    fs.writeFileSync(lockFile, JSON.stringify({ taskId, pid: process.pid }), { flag: "wx" });
     return { ok: true };
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
-      return { ok: false, error: `无法创建更新锁: ${err instanceof Error ? err.message : String(err)}` };
-    }
-    // 检查锁是否过期
-    try {
-      const st = fs.statSync(/*turbopackIgnore: true*/ lockFile);
-      if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
-        fs.unlinkSync(lockFile);
-        tryCreate();
-        return { ok: true };
-      }
-    } catch {
-      // ignore
-    }
-    return { ok: false, error: "当前已有更新或回滚任务正在执行，请等待完成后再试" };
+    return {
+      ok: false,
+      error: (err as NodeJS.ErrnoException).code === "EEXIST"
+        ? "已有更新、回滚或重启任务正在执行，请等待完成"
+        : "无法创建更新锁，请检查磁盘空间和权限",
+    };
   }
 }
 
@@ -130,14 +107,9 @@ export function readUpdateState(): UpdateTaskState {
 /** 原子写入状态文件（tmp + rename），避免重启瞬间写半截 */
 export function writeUpdateState(state: UpdateTaskState): void {
   const { stateFile, tmpDir } = getRuntimePaths();
-  try {
-    fs.mkdirSync(tmpDir, { recursive: true });
-    const tmp = path.join(tmpDir, `state-${Date.now()}.json`);
-    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
-    fs.renameSync(tmp, stateFile);
-  } catch {
-    // ignore
-  }
+  const tmp = path.join(tmpDir, "update-state.next");
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { flush: true });
+  fs.renameSync(tmp, stateFile);
 }
 
 function readSymlinkTargetName(linkPath: string): string | null {
@@ -166,11 +138,11 @@ export function listInstalledReleases(): InstalledRelease[] {
 
   const out: InstalledRelease[] = [];
   for (const e of entries) {
-    if (!e.isDirectory()) continue;
+    if (!e.isDirectory() || !e.name.startsWith("v") || !isValidSemVer(e.name)) continue;
     const full = path.join(releasesDir, e.name);
     let installedAt: string | null = null;
     let commit: string | null = null;
-    let version = e.name.replace(/^v/i, "");
+    const version = e.name.replace(/^v/i, "");
 
     try {
       const metaPath = path.join(full, "release-meta.json");
@@ -180,20 +152,19 @@ export function listInstalledReleases(): InstalledRelease[] {
           commit?: string;
           installedAt?: string;
         };
-        if (meta.version) version = meta.version.replace(/^v/i, "");
+        if (meta.version !== version) continue;
         if (meta.commit) commit = meta.commit;
         if (meta.installedAt) installedAt = meta.installedAt;
       } else {
-        installedAt = new Date(fs.statSync(full).mtimeMs).toISOString();
+        continue;
       }
     } catch {
-      // ignore
+      continue;
     }
 
     out.push({
       version,
       dirName: e.name,
-      path: full,
       isCurrent: currentDir === e.name,
       isPrevious: previousDir === e.name,
       installedAt,
@@ -203,60 +174,4 @@ export function listInstalledReleases(): InstalledRelease[] {
   }
 
   return out.sort((a, b) => compareSemVer(b.version, a.version));
-}
-
-/** 同文件系统内临时软链接 + rename 原子切换软链接（设计基线 6.3） */
-function atomicSymlinkSwitch(linkPath: string, relativeTarget: string): void {
-  const tmpLink = `${linkPath}.next.${Date.now()}`;
-  try {
-    if (fs.existsSync(tmpLink)) fs.unlinkSync(tmpLink);
-  } catch {
-    // ignore
-  }
-  fs.symlinkSync(relativeTarget, tmpLink);
-  fs.renameSync(tmpLink, linkPath);
-}
-
-/** 原子切换 current -> releases/<targetDirName>，并将原 current 记为 previous */
-export function switchCurrentRelease(targetDirName: string): {
-  previousDirName: string | null;
-} {
-  const { releasesDir, currentLink, previousLink } = getRuntimePaths();
-  const targetAbs = path.join(releasesDir, targetDirName);
-  if (!fs.existsSync(path.join(targetAbs, "server.js"))) {
-    throw new Error(`目标版本目录 ${targetDirName} 缺少 server.js，拒绝切换`);
-  }
-
-  const prevDir = readSymlinkTargetName(currentLink);
-  if (prevDir && prevDir !== targetDirName) {
-    atomicSymlinkSwitch(previousLink, path.join("releases", prevDir));
-  }
-  atomicSymlinkSwitch(currentLink, path.join("releases", targetDirName));
-
-  return { previousDirName: prevDir };
-}
-
-/** 清理旧版本目录：默认保留最近 N 个（不删除 current 和 previous） */
-export function pruneOldReleases(): number {
-  const keep = Math.max(getNumberSetting("update_keep_releases", 3), 2);
-  const installed = listInstalledReleases();
-  let removed = 0;
-
-  // 保护 current、previous 以及最新的 keep 个版本
-  const protectedDirs = new Set<string>();
-  for (const r of installed.slice(0, keep)) protectedDirs.add(r.dirName);
-  for (const r of installed) {
-    if (r.isCurrent || r.isPrevious) protectedDirs.add(r.dirName);
-  }
-
-  for (const r of installed) {
-    if (protectedDirs.has(r.dirName)) continue;
-    try {
-      fs.rmSync(r.path, { recursive: true, force: true });
-      removed += 1;
-    } catch {
-      // ignore
-    }
-  }
-  return removed;
 }

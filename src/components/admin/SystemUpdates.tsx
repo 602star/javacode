@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { formatBytes } from "@/lib/format";
 
@@ -13,9 +13,8 @@ type Overview = {
     nodeVersion: string;
     updaterVersion: string;
   };
-  runtimeDir: string;
+  managed: boolean;
   runtimeWritable: boolean;
-  runtimeError: string | null;
   publicKeyCount: number;
   provider: {
     provider: string;
@@ -66,7 +65,7 @@ type CheckResult = {
   checkedAt: string;
 };
 
-const ACTIVE_PHASES = new Set(["checking", "downloading", "verifying", "extracting", "switching", "restarting"]);
+const ACTIVE_PHASES = new Set(["checking", "downloading", "verifying", "extracting", "backing_up", "switching", "restarting", "probing"]);
 
 function fmtTime(raw: string | null): string {
   if (!raw) return "-";
@@ -82,85 +81,60 @@ export default function SystemUpdates() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const [waitingRestartTarget, setWaitingRestartTarget] = useState<string | null>(null);
-  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const active = ACTIVE_PHASES.has(overview?.state.phase ?? "");
 
-  const loadOverview = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/updates/versions");
-      if (res.ok) {
-        const data = (await res.json()) as Overview;
-        setOverview(data);
-        return data;
-      }
-    } finally {
-      setLoading(false);
+  const loadOverview = useCallback(async (signal: AbortSignal) => {
+    const res = await fetch("/api/admin/updates/versions", { cache: "no-store", signal });
+    if (!res.ok) throw new Error();
+    const data = (await res.json()) as Overview;
+    if (signal.aborted) return;
+    setOverview(data);
+    if (pendingId && data.state.taskId !== pendingId) {
+      setPendingId(null);
+      setMsg("");
+      setErr("服务器已有其他任务，请查看最近任务记录。");
+    } else if (pendingId && !ACTIVE_PHASES.has(data.state.phase)) {
+      setPendingId(null);
+      setMsg(data.state.phase === "completed" ? data.state.message : "");
+      setCheck(null);
     }
-    return null;
-  }, []);
+    return data;
+  }, [pendingId]);
 
+  // 只以启动器持久化的任务结果为准。同版本重启、下载失败和自动回退也能结束轮询。
   useEffect(() => {
-    let active = true;
-    (async () => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let disconnectedAt = 0;
+    const poll = async () => {
       try {
-        const res = await fetch("/api/admin/updates/versions");
-        if (active && res.ok) {
-          setOverview((await res.json()) as Overview);
+        const data = await loadOverview(AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]));
+        disconnectedAt = 0;
+        if (!data || (!ACTIVE_PHASES.has(data.state.phase) && (!pendingId || data.state.taskId === pendingId))) return;
+      } catch {
+        if (controller.signal.aborted) return;
+        disconnectedAt ||= Date.now();
+        if ((!pendingId && !active) || Date.now() - disconnectedAt > 120000) {
+          setErr("无法获取更新状态，请检查服务或重新登录后刷新页面。");
+          setMsg("");
+          return;
         }
       } finally {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
-    })();
-    return () => {
-      active = false;
-      if (pollTimer.current) clearInterval(pollTimer.current);
+      if (!controller.signal.aborted) timer = setTimeout(poll, 2000);
     };
-  }, []);
-
-  // 任务执行中或等待重启时轮询状态与 /api/version
-  useEffect(() => {
-    const isTaskRunning = overview?.state && ACTIVE_PHASES.has(overview.state.phase);
-    if (!isTaskRunning && !waitingRestartTarget) {
-      if (pollTimer.current) {
-        clearInterval(pollTimer.current);
-        pollTimer.current = null;
-      }
-      return;
-    }
-
-    if (pollTimer.current) return;
-    pollTimer.current = setInterval(async () => {
-      try {
-        if (waitingRestartTarget || overview?.state.phase === "restarting") {
-          const vRes = await fetch("/api/version", { cache: "no-store" });
-          if (vRes.ok) {
-            const vData = (await vRes.json()) as { version: string };
-            const target = waitingRestartTarget || overview?.state.targetVersion;
-            if (!target || vData.version === target) {
-              setWaitingRestartTarget(null);
-              setMsg(`服务已重启并正常运行（当前版本 v${vData.version}）`);
-              await loadOverview();
-              return;
-            }
-          }
-        } else {
-          await loadOverview();
-        }
-      } catch {
-        // 容器重启短暂断连属于正常现象，继续轮询
-      }
-    }, 2000);
-
+    void poll();
     return () => {
-      if (pollTimer.current) {
-        clearInterval(pollTimer.current);
-        pollTimer.current = null;
-      }
+      controller.abort();
+      clearTimeout(timer);
     };
-  }, [overview?.state, waitingRestartTarget, loadOverview]);
+  }, [loadOverview, pendingId, active]);
 
   async function handleCheck() {
     setChecking(true);
+    setCheck(null);
     setMsg("");
     setErr("");
     try {
@@ -171,7 +145,7 @@ export default function SystemUpdates() {
       } else {
         setCheck(json as CheckResult);
         setMsg(
-          json.hasUpdate
+          !json.latestVersion ? "未找到可用的发布版本" : json.hasUpdate
             ? `发现新版本 v${json.latestVersion}`
             : `当前 v${json.currentVersion} 已是最新版本`
         );
@@ -187,7 +161,7 @@ export default function SystemUpdates() {
     if (!check?.latestVersion) return;
     if (
       !confirm(
-        `确认从 v${check.currentVersion} 更新至 v${check.latestVersion}？\n\n系统将在校验签名与 SHA256 后自动切换版本并重启容器（约中断数秒）。`
+        `确认从 v${check.currentVersion} 更新至 v${check.latestVersion}？\n\n系统将验证签名与 SHA256，备份 SQLite 后重启。启动验证失败将回退程序，数据库不会自动还原。`
       )
     ) {
       return;
@@ -206,8 +180,7 @@ export default function SystemUpdates() {
         setErr(json.error || "启动更新失败");
       } else {
         setMsg(`更新任务已启动 (${json.taskId})，正在后台执行...`);
-        setWaitingRestartTarget(check.latestVersion);
-        await loadOverview();
+        setPendingId(json.taskId);
       }
     } catch {
       setErr("请求失败");
@@ -237,10 +210,11 @@ export default function SystemUpdates() {
       if (!res.ok) {
         setErr(json.error || "回滚失败");
       } else {
-        setMsg(`已切换至 v${json.targetVersion}，等待服务重启...`);
-        setWaitingRestartTarget(json.targetVersion);
-        await loadOverview();
+        setMsg(`准备切换至 v${json.targetVersion}，等待服务重启...`);
+        setPendingId(json.taskId);
       }
+    } catch {
+      setErr("请求中断，请刷新查看任务状态");
     } finally {
       setBusy(false);
     }
@@ -262,10 +236,12 @@ export default function SystemUpdates() {
       const json = await res.json();
       if (res.ok) {
         setMsg("服务正在重启，页面将自动检测恢复...");
-        setWaitingRestartTarget(overview?.current.version || "restart");
+        setPendingId(json.taskId);
       } else {
         setErr(json.error || "重启失败");
       }
+    } catch {
+      setErr("请求中断，请刷新查看任务状态");
     } finally {
       setBusy(false);
     }
@@ -279,7 +255,7 @@ export default function SystemUpdates() {
   }
 
   const st = overview.state;
-  const isRunning = ACTIVE_PHASES.has(st.phase);
+  const isRunning = active || Boolean(pendingId);
 
   return (
     <div>
@@ -300,7 +276,7 @@ export default function SystemUpdates() {
           </button>
           <button
             onClick={handleRestart}
-            disabled={busy || isRunning}
+            disabled={!overview.managed || busy || isRunning}
             className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50"
           >
             🔄 重启服务
@@ -353,10 +329,10 @@ export default function SystemUpdates() {
         <div className="rounded-2xl border border-line bg-surface p-5">
           <div className="text-sm text-muted">持久化运行目录</div>
           <div className="mt-2 text-lg font-semibold text-ink">
-            {overview.runtimeWritable ? "可写 (就绪)" : "不可写"}
+            {!overview.managed ? "仅检查" : overview.runtimeWritable ? "可写 (就绪)" : "不可写"}
           </div>
-          <div className="mt-1 truncate font-mono text-xs text-muted" title={overview.runtimeDir}>
-            {overview.runtimeDir}
+          <div className="mt-1 truncate font-mono text-xs text-muted">
+            {overview.managed ? "由镜像启动器管理" : "未启用 Docker 更新启动器"}
           </div>
         </div>
       </div>
@@ -378,7 +354,7 @@ export default function SystemUpdates() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-base font-semibold text-ink">
-                {check.hasUpdate
+                {!check.latestVersion ? "未找到可用的发布版本" : check.hasUpdate
                   ? `发现新版本：v${check.latestVersion}`
                   : `当前 v${check.currentVersion} 已是最新`}
               </h2>
@@ -394,7 +370,7 @@ export default function SystemUpdates() {
             {check.hasUpdate && (
               <button
                 onClick={handleApply}
-                disabled={!check.canAutoUpdate || busy || isRunning}
+                disabled={!overview.managed || !check.canAutoUpdate || busy || isRunning}
                 className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
               >
                 ⬇️ 立即下载并更新至 v{check.latestVersion}
@@ -467,7 +443,7 @@ export default function SystemUpdates() {
       <div className="mt-6 rounded-2xl border border-line bg-surface p-5">
         <h2 className="font-display text-base font-semibold text-ink">本地已安装版本与回滚</h2>
         <p className="mt-0.5 text-xs text-muted">
-          持久化于 <code className="font-mono">{overview.runtimeDir}/releases</code>，默认保留最近 3 个版本；容器重建时保留 Volume 即保留已安装版本。
+          默认保留 3 个版本。容器重建时请保留运行卷、数据卷和文件卷。
         </p>
 
         {overview.installed.length === 0 ? (
@@ -482,7 +458,7 @@ export default function SystemUpdates() {
                   <th className="px-3 py-2">版本</th>
                   <th className="px-3 py-2">状态</th>
                   <th className="px-3 py-2">安装时间</th>
-                  <th className="px-3 py-2">完整性</th>
+                  <th className="px-3 py-2">启动入口</th>
                   <th className="px-3 py-2 text-right">操作</th>
                 </tr>
               </thead>
@@ -507,7 +483,7 @@ export default function SystemUpdates() {
                     <td className="px-3 py-2.5 text-xs text-muted">{fmtTime(rel.installedAt)}</td>
                     <td className="px-3 py-2.5 text-xs">
                       {rel.hasServerEntry ? (
-                        <span className="text-emerald-700">✓ server.js 完整</span>
+                        <span className="text-emerald-700">✓ 入口存在</span>
                       ) : (
                         <span className="text-red-600">✗ 缺少入口</span>
                       )}
@@ -516,7 +492,7 @@ export default function SystemUpdates() {
                       {!rel.isCurrent && rel.hasServerEntry && (
                         <button
                           onClick={() => void handleRollback(rel.version)}
-                          disabled={busy || isRunning}
+                          disabled={!overview.managed || busy || isRunning}
                           className="rounded-lg border border-line px-3 py-1 text-xs text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50"
                         >
                           回滚到此版本

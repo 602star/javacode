@@ -1,8 +1,24 @@
 # 启动脚本说明
 
-本文件夹提供 Windows（`.bat`）与 Linux / macOS（`.sh`）两套启动脚本。
+本文件夹提供 macOS（`.command`）、Linux / macOS（`.sh`）与 Windows（`.bat`）启动脚本。
 
 ## 使用方式
+
+### macOS（Finder 双击 / 终端）
+
+| 脚本 | 说明 |
+|------|------|
+| `start-dev.command` | 开发模式：热更新，适合本地调试 |
+| `start-prod.command` | 生产模式：构建 + 正式服务，适合部署/预览 |
+| `backup-db.command` | 数据库单次备份 |
+
+- 可直接在 Finder 中**双击** `.command` 文件运行（已配置可执行权限，自动识别 Homebrew / nvm / fnm / volta 的 Node.js，自动检测并清理跨平台依赖残留与端口占用）。
+- 如提示"无法打开，因为来自身份不明的开发者"，可在右键菜单选择 **打开**，或在终端执行：
+
+```bash
+chmod +x scripts/*.command scripts/_common.sh
+./scripts/start-dev.command
+```
 
 ### Windows（CMD / 双击）
 

@@ -1,17 +1,17 @@
 # syntax=docker/dockerfile:1
 
 # ---------- 依赖层 ----------
-FROM node:20-bookworm-slim AS deps
+FROM node:24-bookworm-slim AS deps
 WORKDIR /app
 # better-sqlite3 是原生模块，需要编译工具链
 RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 make g++ ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --no-audit --no-fund
 
 # ---------- 构建层 ----------
-FROM node:20-bookworm-slim AS builder
+FROM node:24-bookworm-slim AS builder
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 make g++ ca-certificates \
@@ -22,7 +22,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
 # ---------- 运行层 ----------
-FROM node:20-bookworm-slim AS runner
+FROM node:24-bookworm-slim AS runner
 WORKDIR /app
 
 ARG APP_VERSION=0.1.0
@@ -38,7 +38,7 @@ ENV NODE_ENV=production \
     APP_RUNTIME_DIR=/app/runtime \
     APP_DATA_DIR=/app/data \
     APP_STORAGE_DIR=/app/storage \
-    UPDATE_SIGNING_PUBLIC_KEYS=${UPDATE_SIGNING_PUBLIC_KEYS}
+    IMAGE_SIGNING_PUBLIC_KEYS=${UPDATE_SIGNING_PUBLIC_KEYS}
 
 # 仅安装最小运行工具（tar 用于安全解压自更新包，ca-certificates 用于 HTTPS）
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -52,7 +52,8 @@ RUN groupadd --system --gid 1001 nodejs \
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone /app/bootstrap/
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static /app/bootstrap/.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/public /app/bootstrap/public
-COPY --chown=nextjs:nodejs deploy/bootstrap-entrypoint.sh /app/bootstrap-entrypoint.sh
+COPY deploy/launcher.mjs /app/launcher.mjs
+COPY deploy/bootstrap-entrypoint.sh /app/bootstrap-entrypoint.sh
 RUN chmod +x /app/bootstrap-entrypoint.sh \
     && printf '{"version":"%s","commit":"%s","builtAt":"%s"}\n' \
        "${APP_VERSION}" "${APP_BUILD_COMMIT}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \

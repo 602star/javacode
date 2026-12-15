@@ -1,3 +1,4 @@
+import { COVERS_DIR } from "@/lib/covers";
 import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
 import path from "node:path";
@@ -46,7 +47,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const dir = path.join(process.cwd(), "public", "covers");
+  const dir = COVERS_DIR;
   fs.mkdirSync(dir, { recursive: true });
 
   const name = `${Date.now()}-${randomBytes(4).toString("hex")}.${ext}`;

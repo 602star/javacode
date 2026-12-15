@@ -6,7 +6,8 @@ import { requireSuper } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
-const COVERS_DIR = path.join(process.cwd(), "public", "covers");
+import { COVERS_DIR } from "@/lib/covers";
+
 const STORAGE_DIR = process.env.APP_STORAGE_DIR
   ? path.resolve(process.env.APP_STORAGE_DIR)
   : path.join(process.cwd(), "storage");
@@ -82,7 +83,7 @@ function collectReferencedSet(): { covers: Set<string>; deliveries: Set<string> 
   return { covers, deliveries };
 }
 
-/** 扫描 public/covers/（排除 demo/）与 storage/delivery/ 中未被数据库引用的孤儿文件 */
+/** 扫描封面目录（排除 demo/）与 storage/delivery/ 中未被数据库引用的孤儿文件 */
 export async function GET() {
   const auth = await requireSuper();
   if ("error" in auth) return auth.error;

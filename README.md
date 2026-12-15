@@ -264,18 +264,20 @@ src/
 
 ### 方式一：Docker（推荐）
 
+**生产环境使用后台自更新**，请先阅读[私有发布、首次安装和回滚说明](deploy/自更新.md)。超级管理员可在 `/admin/updates` 操作。以下命令供本地构建试运行，未配置私有更新源和签名公钥。
+
 ```bash
 docker build -t codenice .
-docker run -d --name codenice \
+docker run -d --init --restart unless-stopped --name codenice \
   -p 3789:3789 \
-  -e ADMIN_SESSION_SECRET=<32字节随机串> \
+  -v codenice_runtime:/app/runtime \
   -v $PWD/data:/app/data \
   -v $PWD/storage:/app/storage \
   codenice
 ```
 
 镜像基于 `output: "standalone"` 独立产物，已在构建阶段剔除本地数据库，容器从空库启动。
-内置 `HEALTHCHECK` 探测 `/api/health`。
+内置 `HEALTHCHECK` 探测 `/api/livez`。请确保宿主机的 `data` 和 `storage` 目录可由容器 UID 1001 写入。重建时保留运行卷和两处业务目录。
 
 > 站点地址、SMTP 等业务配置不再走环境变量，启动后到 `/admin/settings` 填写即可。
 
@@ -308,7 +310,7 @@ npm run build
 ADMIN_SESSION_SECRET=<你的密钥> npm start
 ```
 
-需要 Node.js 20 以上（`better-sqlite3` 已锁定 11.x 以兼容 Node 20）。
+推荐 Node.js 24（CI 与 Docker 镜像已统一使用 Node.js 24，本地需 Node.js 20 及以上）。
 
 ### 健康检查
 

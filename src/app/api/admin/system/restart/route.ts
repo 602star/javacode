@@ -2,13 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSuper } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
-import { scheduleProcessExit } from "@/lib/updater/engine";
+import { startRestart } from "@/lib/updater/engine";
 import { logger } from "@/lib/observability/logger";
 
 export const dynamic = "force-dynamic";
 
 /**
- * 优雅退出当前 Node 进程，交由 Docker restart: unless-stopped（或 PM2/systemd）重启服务。
+ * 优雅退出当前 Node 进程，交由 Docker restart: unless-stopped 重启服务。
  */
 export async function POST(req: NextRequest) {
   const guard = await requireSuper();
@@ -23,6 +23,9 @@ export async function POST(req: NextRequest) {
   if (body.confirm !== true) {
     return NextResponse.json({ error: "请确认重启服务" }, { status: 400 });
   }
+
+  const result = startRestart(guard.session.username);
+  if (!result.ok) return NextResponse.json({ error: result.error }, { status: 409 });
 
   logAdmin(
     guard.session,
@@ -39,10 +42,8 @@ export async function POST(req: NextRequest) {
     extra: { actor: guard.session.username },
   });
 
-  scheduleProcessExit(1200);
-
   return NextResponse.json({
-    ok: true,
+    ...result,
     message: "服务正在重启，预计数秒后恢复",
   });
 }

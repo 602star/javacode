@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 # ==============================================================================
 # 新 Linux 服务器首次一键安装脚本（设计基线 4.1 / 4.2）
@@ -26,13 +27,21 @@ if ! docker compose version >/dev/null 2>&1; then
   exit 1
 fi
 
+if [[ -f "${INSTALL_DIR}/.env" || -e "${INSTALL_DIR}/secrets/release_read_token" ]]; then
+  echo "✗ 已有部署配置，首次安装脚本不会覆盖已有凭据。请在原目录中维护配置。"
+  exit 1
+fi
 mkdir -p "${INSTALL_DIR}/secrets"
 chmod 700 "${INSTALL_DIR}/secrets"
 
 read -rp "请输入 GitHub 私有仓库（格式 owner/repo）: " UPDATE_REPO
 read -rp "请输入 GHCR 镜像标签（默认 latest）: " IMAGE_TAG
 IMAGE_TAG="${IMAGE_TAG:-latest}"
-APP_IMAGE="ghcr.io/${UPDATE_REPO}:${IMAGE_TAG}"
+if [[ ! "$UPDATE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ || ! "$IMAGE_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]; then
+  echo "✗ 仓库名称或镜像标签无效"
+  exit 1
+fi
+APP_IMAGE="ghcr.io/${UPDATE_REPO,,}:${IMAGE_TAG}"
 
 read -rp "请输入 GitHub 用户名（用于宿主机登录 GHCR）: " GHCR_USER
 read -rsp "请输入 GHCR 拉取 Token（需 read:packages 权限，输入不回显）: " GHCR_TOKEN
@@ -43,13 +52,14 @@ unset GHCR_TOKEN
 
 read -rsp "请输入独立只读 Release Token（供容器内 Web 更新器读取私有 Release，输入不回显）: " RELEASE_TOKEN
 echo
+[[ -n "$RELEASE_TOKEN" ]] || { echo "✗ Release Token 不能为空"; exit 1; }
 printf '%s' "${RELEASE_TOKEN}" > "${INSTALL_DIR}/secrets/release_read_token"
 unset RELEASE_TOKEN
 # 容器内运行用户为 uid 1001 (nextjs)，确保可读且最小权限
-chown 1001:1001 "${INSTALL_DIR}/secrets/release_read_token" 2>/dev/null || chmod 644 "${INSTALL_DIR}/secrets/release_read_token"
-chmod 400 "${INSTALL_DIR}/secrets/release_read_token" 2>/dev/null || true
+chmod 400 "${INSTALL_DIR}/secrets/release_read_token"
+chown 1001:1001 "${INSTALL_DIR}/secrets/release_read_token"
 
-read -rp "请输入更新签名公钥 UPDATE_SIGNING_PUBLIC_KEYS (Base64 PEM，可留空稍后在 .env 填写): " PUB_KEY
+read -rp "请输入更新签名公钥 UPDATE_SIGNING_PUBLIC_KEYS (Base64 PEM，留空使用镜像公钥): " PUB_KEY
 SESSION_SECRET="$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 
 cat > "${INSTALL_DIR}/.env" <<EOF

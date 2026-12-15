@@ -10,17 +10,31 @@ permissions:
   packages: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+      - run: npm ci
+      - run: npm test
+
   release-package:
+    needs: test
     name: Build Signed Release Package (linux-amd64)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: "npm"
 
       - name: Install dependencies
@@ -32,15 +46,21 @@ jobs:
       - name: Build Next.js standalone
         run: npm run build
 
+      - name: Exercise signed upgrade and recovery
+        timeout-minutes: 4
+        run: node tests/update-smoke.mjs
+
       - name: Package & Sign Release
         env:
           APP_VERSION: ${{ github.ref_name }}
+          UPDATE_SIGNING_PUBLIC_KEYS: ${{ secrets.UPDATE_SIGNING_PUBLIC_KEYS }}
           UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
         run: node scripts/build-release.mjs
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
@@ -65,7 +85,11 @@ jobs:
 
       - name: Extract version
         id: meta
-        run: echo "ver=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_NAME" != *-* ]]; then echo "latest=$image:latest" >> "$GITHUB_OUTPUT"; fi
+          echo "ver=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
@@ -77,5 +101,5 @@ jobs:
             APP_BUILD_COMMIT=${{ github.sha }}
             UPDATE_SIGNING_PUBLIC_KEYS=${{ secrets.UPDATE_SIGNING_PUBLIC_KEYS }}
           tags: |
-            ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.ver }}
-            ghcr.io/${{ github.repository }}:latest
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.ver }}
+            ${{ steps.meta.outputs.latest }}
