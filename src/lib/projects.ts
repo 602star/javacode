@@ -126,6 +126,24 @@ export function getProjectForDelivery(id: string): Project | undefined {
 }
 
 /**
+ * 取「含交付字段」的项目（不限上下架状态）。
+ *
+ * 仅供以下已授权/内部场景使用：
+ * - 兑换前判定项目是否存在及是否已下架；
+ * - 已购用户通过兑换码找回历史交付内容（项目下架后仍保障售后）；
+ * - 管理员手动发放凭证时发送含提取码/说明的邮件。
+ */
+export function getProjectForDeliveryAnyStatus(
+  id: string
+): (Project & { status: string }) | undefined {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM projects WHERE id = ?")
+    .get(id) as ProjectRow | undefined;
+  return row ? { ...withDelivery(row), status: row.status } : undefined;
+}
+
+/**
  * 列表用的轻量投影：只取卡片真正渲染的列。
  *
  * 卡片只用到 id/title/summary/cover/tags/category/price/views/updatedAt，
@@ -228,6 +246,17 @@ export function getProjectById(id: string): Project | undefined {
     .prepare("SELECT * FROM projects WHERE id = ? AND status = 'published'")
     .get(id) as ProjectRow | undefined;
   return row ? rowToProject(row) : undefined;
+}
+
+// 按 id 查找项目（不限上下架状态，公开投影，仅供管理员预览草稿/下架页）
+export function getProjectByIdAnyStatus(
+  id: string
+): (Project & { status: string }) | undefined {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM projects WHERE id = ?")
+    .get(id) as ProjectRow | undefined;
+  return row ? { ...rowToProject(row), status: row.status } : undefined;
 }
 
 // 浏览量真实累加（详情页服务端调用）

@@ -44,7 +44,9 @@ export default function GrantsManager() {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
-  const [projects, setProjects] = useState<{ id: string; title: string }[]>([]);
+  const [projects, setProjects] = useState<
+    { id: string; title: string; status?: string }[]
+  >([]);
   const [issueOpen, setIssueOpen] = useState(false);
   const [issueProject, setIssueProject] = useState("");
   const [issueEmail, setIssueEmail] = useState("");
@@ -66,7 +68,9 @@ export default function GrantsManager() {
     },
     [],
     (data: { projects?: unknown[] }) =>
-      setProjects((data.projects as { id: string; title: string }[]) || [])
+      setProjects(
+        (data.projects as { id: string; title: string; status?: string }[]) || []
+      )
   );
   const { loading, refresh: load } = useFetchOnMount(
     async () => {
@@ -212,6 +216,7 @@ export default function GrantsManager() {
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.title}
+                  {p.status && p.status !== "published" ? "（已下架/草稿）" : ""}
                 </option>
               ))}
             </select>

@@ -32,8 +32,8 @@ export async function PUT(
 
   const db = getDb();
   const existing = db
-    .prepare("SELECT id FROM projects WHERE id = ?")
-    .get(id) as { id: string } | undefined;
+    .prepare("SELECT id, status FROM projects WHERE id = ?")
+    .get(id) as { id: string; status: string } | undefined;
   if (!existing) {
     return NextResponse.json({ error: "项目不存在" }, { status: 404 });
   }
@@ -75,9 +75,62 @@ export async function PUT(
     id
   );
 
-  logAdmin(session, "project.update", id, d.title, getClientIp(req));
+  const statusNote =
+    existing.status !== d.status
+      ? d.status === "published"
+        ? "（上架）"
+        : "（下架）"
+      : "";
+  logAdmin(session, "project.update", id, `${d.title}${statusNote}`, getClientIp(req));
   revalidateProject(id);
   return NextResponse.json({ ok: true });
+}
+
+/** 快捷上架 / 下架：仅改 status，不刷新 updated_at，避免误改首页排序 */
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const session = await requireAdmin();
+  if (!session) return unauthorized();
+
+  const { id } = await params;
+  let body: { status?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
+  }
+
+  const nextStatus = body.status;
+  if (nextStatus !== "published" && nextStatus !== "draft") {
+    return NextResponse.json({ error: "无效的项目状态" }, { status: 400 });
+  }
+
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT id, title, status FROM projects WHERE id = ?")
+    .get(id) as { id: string; title: string; status: string } | undefined;
+  if (!existing) {
+    return NextResponse.json({ error: "项目不存在" }, { status: 404 });
+  }
+
+  if (existing.status !== nextStatus) {
+    db.prepare("UPDATE projects SET status = ? WHERE id = ?").run(
+      nextStatus,
+      id
+    );
+    logAdmin(
+      session,
+      nextStatus === "published" ? "project.publish" : "project.unpublish",
+      id,
+      existing.title,
+      getClientIp(req)
+    );
+    revalidateProject(id);
+  }
+
+  return NextResponse.json({ ok: true, status: nextStatus });
 }
 
 export async function DELETE(

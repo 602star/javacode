@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getDb } from "@/lib/db";
 import {
-  getProjectForDelivery,
+  getProjectForDeliveryAnyStatus,
   hasDelivery,
   resolveExpireDays,
   resolveMaxDownloads,
+  type Project,
 } from "@/lib/projects";
 import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { grantCookieName } from "@/lib/crypto";
@@ -39,7 +40,7 @@ function siteBase(req: NextRequest): string {
 
 // 交付内容的对外呈现：不再直接回显裸网盘地址，而是签发限时下载凭证
 function deliveryPayload(
-  project: ReturnType<typeof getProjectForDelivery>,
+  project: Project | undefined,
   grant: GrantRow | null,
   base: string
 ) {
@@ -121,8 +122,8 @@ export async function POST(req: NextRequest) {
     if (user) {
       const existing = findUserGrantForProject(user.id, row.project_id);
       if (existing) {
-        // 已持有凭证 → 需回显交付信息，故取含交付字段的投影
-        const project = getProjectForDelivery(row.project_id);
+        // 已持有凭证 → 即使项目已下架，仍保障已购老用户找回交付内容（含提取码/说明）
+        const project = getProjectForDeliveryAnyStatus(row.project_id);
         const state = checkGrantState(existing);
         return NextResponse.json({
           ok: true,
@@ -132,7 +133,10 @@ export async function POST(req: NextRequest) {
             : `你此前已兑换过，但当前凭证${state.message}`,
           projectId: row.project_id,
           projectTitle: project?.title ?? "未知项目",
-          projectUrl: `/project/${row.project_id}`,
+          projectUrl:
+            project?.status === "published"
+              ? `/project/${row.project_id}`
+              : null,
           delivery: state.ok
             ? deliveryPayload(project, existing, base)
             : null,
@@ -168,6 +172,23 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // —— 项目状态校验：下架 / 不存在的项目禁止核销，绝不扣码 ——
+  const project = getProjectForDeliveryAnyStatus(row.project_id);
+  if (!project) {
+    logRedeem(row.project_id, "fail");
+    return NextResponse.json(
+      { ok: false, message: "对应项目不存在，无法兑换" },
+      { status: 404 }
+    );
+  }
+  if (project.status !== "published") {
+    logRedeem(row.project_id, "fail");
+    return NextResponse.json(
+      { ok: false, message: "该项目已下架，暂不可兑换" },
+      { status: 409 }
+    );
+  }
+
   // —— 核销 + 建凭证 + 写日志：三步要么全成，要么全不成 ——
   //
   // 中途失败（磁盘满、进程被杀）若不回滚，会出现「码已标记已用、
@@ -175,7 +196,6 @@ export async function POST(req: NextRequest) {
   //
   // UPDATE 带 status='unused' 条件并检查 changes：即使将来改成多进程，
   // 也只有一个请求能拿到 changes=1，其余视为已被抢先核销。
-  const project = getProjectForDelivery(row.project_id);
   const settings = getSettings();
 
   const commit = db.transaction((): GrantRow | null => {

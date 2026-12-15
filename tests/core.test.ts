@@ -21,7 +21,14 @@ const {
   claimGrantsFromCookies,
   claimGrantByCode,
   findGrantById,
+  listGrantsByUser,
 } = await import("../src/lib/grants");
+const {
+  getProjectById,
+  getProjectByIdAnyStatus,
+  getProjectForDelivery,
+  getProjectForDeliveryAnyStatus,
+} = await import("../src/lib/projects");
 const {
   createUser,
   verifyUserLogin,
@@ -271,5 +278,57 @@ describe("项目收藏、CSV 安全转义与异常下载风控告警", () => {
     assert.ok(evt, "应生成 grant_multi_ip_download 告警事件");
     assert.equal(evt.status, "firing");
     assert.ok(evt.last_value >= 3);
+  });
+});
+
+describe("项目上架/下架数据隔离与已购用户售后保障", () => {
+  it("下架项目前台不可见，但已购用户凭证仍保留提取码与交付说明，且管理员可预览", () => {
+    const db = getDb();
+    const id = "shelf-test-project";
+    db.prepare(
+      `INSERT INTO projects
+        (id, title, summary, tags, category, views, status, updated_at,
+         delivery_url, delivery_code, delivery_note)
+       VALUES (?, '上下架测试项目', '简介', '[]', 'featured', 0, 'published', '2026-01-01',
+               'https://pan.example.com/s/test', 'ab12', '解压密码 8888')`
+    ).run(id);
+
+    const u = createUser("buyer@example.com", "secret123", "Buyer");
+    assert.equal(u.ok, true);
+    if (!u.ok) return;
+
+    const grant = createGrant({
+      projectId: id,
+      userId: u.user.id,
+      code: "CN-SHELF-0001",
+    });
+    assert.ok(grant);
+
+    // 上架状态：前台可见
+    assert.ok(getProjectById(id));
+    assert.ok(getProjectForDelivery(id));
+
+    // 下架：仅改 status 为 draft
+    db.prepare("UPDATE projects SET status = 'draft' WHERE id = ?").run(id);
+
+    // 前台公开投影与仅已发布交付投影不可见
+    assert.equal(getProjectById(id), undefined);
+    assert.equal(getProjectForDelivery(id), undefined);
+
+    // 管理员预览与内部交付投影可读取，且 status 为 draft
+    const preview = getProjectByIdAnyStatus(id);
+    assert.equal(preview?.status, "draft");
+    const deliv = getProjectForDeliveryAnyStatus(id);
+    assert.equal(deliv?.status, "draft");
+    assert.equal(deliv?.deliveryCode, "ab12");
+    assert.equal(deliv?.deliveryNote, "解压密码 8888");
+
+    // 已购用户在「我的兑换」列表仍能看到项目状态、提取码与交付说明
+    const grants = listGrantsByUser(u.user.id);
+    const mine = grants.find((g) => g.project_id === id);
+    assert.ok(mine);
+    assert.equal(mine.project_status, "draft");
+    assert.equal(mine.project_delivery_code, "ab12");
+    assert.equal(mine.project_delivery_note, "解压密码 8888");
   });
 });

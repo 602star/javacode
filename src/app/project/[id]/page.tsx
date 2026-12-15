@@ -4,10 +4,12 @@ import { cookies, headers } from "next/headers";
 import { notFound } from "next/navigation";
 import {
   getProjectById,
+  getProjectByIdAnyStatus,
   getRelatedProjects,
   incrementViews,
   getProjectForDelivery,
 } from "@/lib/projects";
+import { requireAdmin } from "@/lib/auth";
 import { grantCookieName } from "@/lib/crypto";
 import {
   checkGrantState,
@@ -37,11 +39,23 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params;
   const project = getProjectById(id);
-  if (!project) return { title: "项目不存在" };
-  return {
-    title: `${project.title} - 青戈技术小栈`,
-    description: project.summary,
-  };
+  if (project) {
+    return {
+      title: `${project.title} - 青戈技术小栈`,
+      description: project.summary,
+    };
+  }
+  const admin = await requireAdmin();
+  if (admin) {
+    const draft = getProjectByIdAnyStatus(id);
+    if (draft) {
+      return {
+        title: `[草稿预览] ${draft.title} - 青戈技术小栈`,
+        description: draft.summary,
+      };
+    }
+  }
+  return { title: "项目不存在" };
 }
 
 // 交付区块：已解锁显示限时下载入口，未解锁提示兑换 / 登录找回
@@ -166,17 +180,28 @@ export default async function ProjectPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const project = getProjectById(id);
+  let project = getProjectById(id);
+  let isDraftPreview = false;
+  if (!project) {
+    const admin = await requireAdmin();
+    if (admin) {
+      const anyProj = getProjectByIdAnyStatus(id);
+      if (anyProj) {
+        project = anyProj;
+        isDraftPreview = anyProj.status !== "published";
+      }
+    }
+  }
   if (!project) notFound();
 
-  // 浏览量真实累加（服务端 +1），但要排除 Next 的预取请求：
+  // 浏览量真实累加（服务端 +1），但要排除 Next 的预取请求与管理员草稿预览：
   // <Link> 进入视口时会发 prefetch（带 next-router-prefetch 头），
   // 那只是预热，不是真实访问；不排除会让列表页一屏把多个项目各 +1。
   const hdrs = await headers();
   const isPrefetch =
     hdrs.get("next-router-prefetch") === "1" ||
     hdrs.get("x-middleware-prefetch") === "1";
-  if (!isPrefetch) {
+  if (!isPrefetch && !isDraftPreview) {
     incrementViews(project.id);
     project.views += 1;
   }
@@ -240,6 +265,21 @@ export default async function ProjectPage({
             : {}),
         }}
       />
+
+      {/* 管理员草稿/下架预览提示 */}
+      {isDraftPreview && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <span>
+            ⚠️ 当前为「草稿 / 已下架」预览模式，仅管理员可见，前台访客无法访问。
+          </span>
+          <Link
+            href="/admin/projects"
+            className="font-medium underline hover:text-amber-950"
+          >
+            返回项目管理 →
+          </Link>
+        </div>
+      )}
 
       {/* 面包屑 */}
       <nav className="mb-6 text-sm text-muted">

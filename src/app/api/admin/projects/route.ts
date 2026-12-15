@@ -22,7 +22,18 @@ export async function GET() {
 
   const db = getDb();
   const rows = db
-    .prepare("SELECT * FROM projects ORDER BY sort_order DESC, updated_at DESC")
+    .prepare(
+      `SELECT p.*,
+              (SELECT COUNT(*) FROM redeem_codes rc
+                WHERE rc.project_id = p.id AND rc.status = 'unused') AS unused_codes_count,
+              (SELECT COUNT(*) FROM access_grants g
+                WHERE g.project_id = p.id
+                  AND g.revoked = 0
+                  AND (g.expires_at IS NULL OR g.expires_at > datetime('now','localtime'))
+                  AND (g.max_downloads = 0 OR g.download_count < g.max_downloads)) AS active_grants_count
+         FROM projects p
+        ORDER BY p.sort_order DESC, p.updated_at DESC`
+    )
     .all() as Array<Record<string, unknown>>;
 
   const projects = rows.map((r) => ({

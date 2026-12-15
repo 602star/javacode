@@ -5,6 +5,7 @@ import { listGrantsByUser, checkGrantState } from "@/lib/grants";
 import { listFavoriteProjects } from "@/lib/favorites";
 import LogoutButton from "@/components/LogoutButton";
 import AccountSettings from "@/components/AccountSettings";
+import CopyButton from "@/components/CopyButton";
 
 export const metadata: Metadata = {
   title: "我的兑换 - 青戈技术小栈",
@@ -89,6 +90,10 @@ export default async function AccountPage() {
         <div className="mt-8 space-y-4">
           {grants.map((g) => {
             const state = checkGrantState(g);
+            const isPublished = g.project_status === "published";
+            const hasDeliveryDetail = Boolean(
+              state.ok && (g.project_delivery_code || g.project_delivery_note)
+            );
             return (
               <div
                 key={g.id}
@@ -112,13 +117,19 @@ export default async function AccountPage() {
 
                 {/* 信息 */}
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <Link
-                      href={`/project/${g.project_id}`}
-                      className="truncate font-semibold text-ink hover:text-primary"
-                    >
-                      {g.project_title ?? g.project_id}
-                    </Link>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isPublished ? (
+                      <Link
+                        href={`/project/${g.project_id}`}
+                        className="truncate font-semibold text-ink hover:text-primary"
+                      >
+                        {g.project_title ?? g.project_id}
+                      </Link>
+                    ) : (
+                      <span className="truncate font-semibold text-ink">
+                        {g.project_title ?? g.project_id}
+                      </span>
+                    )}
                     {state.ok ? (
                       <span className="shrink-0 rounded-md bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
                         有效
@@ -126,6 +137,16 @@ export default async function AccountPage() {
                     ) : (
                       <span className="shrink-0 rounded-md bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">
                         已失效
+                      </span>
+                    )}
+                    {g.project_status === "draft" && (
+                      <span className="shrink-0 rounded-md bg-line px-2 py-0.5 text-xs font-medium text-muted">
+                        已下架（仍可下载）
+                      </span>
+                    )}
+                    {!g.project_status && (
+                      <span className="shrink-0 rounded-md bg-line px-2 py-0.5 text-xs font-medium text-muted">
+                        项目已删除
                       </span>
                     )}
                   </div>
@@ -141,6 +162,25 @@ export default async function AccountPage() {
                     )}
                   </div>
 
+                  {hasDeliveryDetail && (
+                    <div className="mt-2.5 space-y-1.5 rounded-lg bg-bg px-3 py-2 text-xs text-ink-soft">
+                      {g.project_delivery_code && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-muted">提取码：</span>
+                          <span className="font-mono font-semibold text-ink">
+                            {g.project_delivery_code}
+                          </span>
+                          <CopyButton text={g.project_delivery_code} />
+                        </div>
+                      )}
+                      {g.project_delivery_note && (
+                        <p className="whitespace-pre-line leading-relaxed">
+                          {g.project_delivery_note}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {!state.ok && (
                     <p className="mt-2 text-xs text-amber-700">{state.message}</p>
                   )}
@@ -148,7 +188,7 @@ export default async function AccountPage() {
 
                 {/* 操作 */}
                 <div className="flex shrink-0 flex-wrap gap-2">
-                  {state.ok ? (
+                  {state.ok && g.project_status ? (
                     <a
                       href={`/api/download/${g.token}`}
                       className="rounded-lg bg-success px-4 py-2 text-sm font-semibold text-white transition-colors hover:opacity-90"
@@ -160,12 +200,14 @@ export default async function AccountPage() {
                       不可下载
                     </span>
                   )}
-                  <Link
-                    href={`/project/${g.project_id}`}
-                    className="rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink transition-colors hover:border-primary hover:text-primary"
-                  >
-                    项目页
-                  </Link>
+                  {isPublished && (
+                    <Link
+                      href={`/project/${g.project_id}`}
+                      className="rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink transition-colors hover:border-primary hover:text-primary"
+                    >
+                      项目页
+                    </Link>
+                  )}
                 </div>
               </div>
             );

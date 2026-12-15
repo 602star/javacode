@@ -26,7 +26,9 @@ const PAGE_SIZE = 20;
 
 export default function CodesManager() {
   const [codes, setCodes] = useState<CodeRow[]>([]);
-  const [projects, setProjects] = useState<{ id: string; title: string }[]>([]);
+  const [projects, setProjects] = useState<
+    { id: string; title: string; status?: string }[]
+  >([]);
   const [statusFilter, setStatusFilter] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
   const [q, setQ] = useState("");
@@ -75,7 +77,9 @@ export default function CodesManager() {
     },
     [],
     (data: { projects?: unknown[] }) =>
-      setProjects((data.projects as { id: string; title: string }[]) || [])
+      setProjects(
+        (data.projects as { id: string; title: string; status?: string }[]) || []
+      )
   );
 
   async function handleGenerate(e: React.FormEvent) {
@@ -261,6 +265,7 @@ export default function CodesManager() {
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.title}
+                    {p.status && p.status !== "published" ? "（已下架/草稿）" : ""}
                   </option>
                 ))}
               </select>
@@ -361,6 +366,7 @@ export default function CodesManager() {
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.title}
+                    {p.status && p.status !== "published" ? "（已下架/草稿）" : ""}
                   </option>
                 ))}
               </select>

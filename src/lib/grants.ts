@@ -20,6 +20,11 @@ export type GrantRow = {
 export type GrantWithProject = GrantRow & {
   project_title: string | null;
   project_cover: string | null;
+  project_status: string | null;
+  project_delivery_code: string | null;
+  project_delivery_note: string | null;
+  project_delivery_file: string | null;
+  project_delivery_url: string | null;
 };
 
 // 不透明随机凭证，猜不到即拿不到资源
@@ -147,7 +152,12 @@ export function resolveGrant(
 export function listGrantsByUser(userId: number): GrantWithProject[] {
   return getDb()
     .prepare(
-      `SELECT g.*, p.title AS project_title, p.cover AS project_cover
+      `SELECT g.*, p.title AS project_title, p.cover AS project_cover,
+              p.status AS project_status,
+              p.delivery_code AS project_delivery_code,
+              p.delivery_note AS project_delivery_note,
+              p.delivery_file AS project_delivery_file,
+              p.delivery_url AS project_delivery_url
          FROM access_grants g
          LEFT JOIN projects p ON p.id = g.project_id
         WHERE g.user_id = ?

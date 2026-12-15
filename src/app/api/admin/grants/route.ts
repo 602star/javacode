@@ -4,7 +4,7 @@ import { requireAdmin, unauthorized } from "@/lib/auth";
 import { createGrant } from "@/lib/grants";
 import { findUserByEmail, isValidEmail, normalizeEmail } from "@/lib/users";
 import {
-  getProjectForDelivery,
+  getProjectForDeliveryAnyStatus,
   resolveExpireDays,
   resolveMaxDownloads,
 } from "@/lib/projects";
@@ -158,7 +158,8 @@ export async function POST(req: NextRequest) {
 
   let mailStatus: "sent" | "failed" | "skipped" | "none" = "none";
   if (body.sendEmail && emailRaw) {
-    const fullProj = getProjectForDelivery(projectRow.id);
+    // 后台手动发放（如内测赠送 / 售后补发）可能针对草稿或已下架项目，不限制 published
+    const fullProj = getProjectForDeliveryAnyStatus(projectRow.id);
     const lines = [`管理员已为你发放「${projectRow.title}」的交付下载凭证。`, ""];
     lines.push(`下载地址：${downloadUrlAbsolute}`);
     if (fullProj?.deliveryCode) lines.push(`提取码：${fullProj.deliveryCode}`);

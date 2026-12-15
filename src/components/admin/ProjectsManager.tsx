@@ -28,6 +28,8 @@ type ProjectRow = {
   demo_url: string | null;
   gallery: string[];
   detail: ProjectDetail;
+  unused_codes_count?: number;
+  active_grants_count?: number;
 };
 
 type CategoryOption = { slug: string; label: string };
@@ -42,7 +44,7 @@ const EMPTY_FORM = {
   tagsText: "",
   videoId: "",
   demoUrl: "",
-  status: "published",
+  status: "draft",
   cover: "",
   gallery: [] as string[],
   deliveryUrl: "",
@@ -69,6 +71,7 @@ export default function ProjectsManager() {
   const [searchQ, setSearchQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [catFilter, setCatFilter] = useState("");
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   // 拉数据到状态（供事件处理器 / 导入后刷新复用）
   const { refresh: load } = useFetchOnMount(
@@ -243,6 +246,59 @@ export default function ProjectsManager() {
       setError("网络错误");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function toggleStatus(p: ProjectRow) {
+    const nextStatus = p.status === "published" ? "draft" : "published";
+    if (nextStatus === "draft") {
+      const notes: string[] = [];
+      if ((p.unused_codes_count ?? 0) > 0) {
+        notes.push(
+          `• 还有 ${p.unused_codes_count} 个未使用兑换码，下架后将暂停核销（不扣码）`
+        );
+      }
+      if ((p.active_grants_count ?? 0) > 0) {
+        notes.push(
+          `• 已有 ${p.active_grants_count} 个有效凭证，已购用户仍可正常下载与查看提取码`
+        );
+      }
+      const msg =
+        notes.length > 0
+          ? `确定下架项目「${p.title}」？\n\n${notes.join("\n")}`
+          : `确定下架项目「${p.title}」？下架后前台与 sitemap 将隐藏该项目。`;
+      if (!confirm(msg)) return;
+    } else {
+      const hasDeliv = Boolean(
+        p.delivery_file || p.delivery_url || p.delivery_code || p.delivery_note
+      );
+      if (
+        !hasDeliv &&
+        !confirm(
+          `项目「${p.title}」尚未配置任何交付内容，用户兑换后将看不到下载信息。\n\n确定直接上架吗？`
+        )
+      ) {
+        return;
+      }
+    }
+
+    setTogglingId(p.id);
+    try {
+      const res = await fetch(`/api/admin/projects/${p.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || "切换状态失败，请重试");
+        return;
+      }
+      load();
+    } catch {
+      alert("网络错误，请重试");
+    } finally {
+      setTogglingId(null);
     }
   }
 
@@ -430,7 +486,30 @@ export default function ProjectsManager() {
                   </td>
                   <td className="px-4 py-3 text-ink-soft">{p.updated_at}</td>
                   <td className="px-4 py-3">
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => toggleStatus(p)}
+                        disabled={togglingId === p.id}
+                        className={`text-sm hover:underline disabled:opacity-50 ${
+                          p.status === "published"
+                            ? "text-amber-600"
+                            : "text-success"
+                        }`}
+                      >
+                        {togglingId === p.id
+                          ? "处理中..."
+                          : p.status === "published"
+                            ? "下架"
+                            : "上架"}
+                      </button>
+                      <a
+                        href={`/project/${p.id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-sm text-ink-soft hover:text-primary hover:underline"
+                      >
+                        预览
+                      </a>
                       <button
                         onClick={() => openEdit(p)}
                         className="text-sm text-primary hover:underline"
