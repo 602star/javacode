@@ -29,6 +29,12 @@ const {
   getProjectForDelivery,
   getProjectForDeliveryAnyStatus,
 } = await import("../src/lib/projects");
+const { normalizeDetail, isEmptyDetail, detailToColumn } = await import(
+  "../src/lib/detail"
+);
+const { normalizeVideoInput, parseVideoSource } = await import(
+  "../src/lib/video"
+);
 const {
   createUser,
   verifyUserLogin,
@@ -330,5 +336,52 @@ describe("项目上架/下架数据隔离与已购用户售后保障", () => {
     assert.equal(mine.project_status, "draft");
     assert.equal(mine.project_delivery_code, "ab12");
     assert.equal(mine.project_delivery_note, "解压密码 8888");
+  });
+
+  it("项目详情支持补充说明 notes，并正确判空与序列化", () => {
+    const empty = normalizeDetail({ notes: "   " });
+    assert.equal(empty.notes, undefined);
+    assert.equal(isEmptyDetail(empty), true);
+    assert.equal(detailToColumn({ notes: "  " }), null);
+
+    const withNotes = normalizeDetail({
+      notes: "  测试账号：admin / 123456\n启动前请导入 init.sql  ",
+    });
+    assert.equal(
+      withNotes.notes,
+      "测试账号：admin / 123456\n启动前请导入 init.sql"
+    );
+    assert.equal(isEmptyDetail(withNotes), false);
+    const col = detailToColumn(withNotes);
+    assert.ok(col && col.includes("admin / 123456"));
+  });
+
+  it("视频地址解析兼容 B 站完整链接、BV/av 号与直链 MP4，并拦截危险协议", () => {
+    assert.equal(
+      normalizeVideoInput(
+        "https://www.bilibili.com/video/BV1xx411c7mD/?p=2&spm_id_from=333.999"
+      ),
+      "BV1xx411c7mD"
+    );
+    assert.equal(normalizeVideoInput("av170001"), "av170001");
+    assert.equal(
+      normalizeVideoInput("https://cdn.example.com/demos/pet.mp4"),
+      "https://cdn.example.com/demos/pet.mp4"
+    );
+    assert.equal(normalizeVideoInput("javascript:alert(1)"), null);
+    assert.equal(normalizeVideoInput("随便写的无效文本"), null);
+
+    const bili = parseVideoSource("https://www.bilibili.com/video/BV1xx411c7mD");
+    assert.equal(bili?.kind, "bilibili");
+    if (bili?.kind === "bilibili") {
+      assert.equal(bili.id, "BV1xx411c7mD");
+      assert.ok(bili.embedUrl.includes("bvid=BV1xx411c7mD"));
+    }
+
+    const mp4 = parseVideoSource("https://cdn.example.com/demo.mp4");
+    assert.equal(mp4?.kind, "direct");
+    if (mp4?.kind === "direct") {
+      assert.equal(mp4.url, "https://cdn.example.com/demo.mp4");
+    }
   });
 });

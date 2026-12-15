@@ -159,16 +159,25 @@ export async function DELETE(
   })();
 
   // 再删磁盘文件（失败只记日志，不回滚数据库）
+  // 既清理 delivery/<id> 目录，也精准清理 delivery_file 实际文件（如新建时落在 delivery/unassigned/ 下的文件）
+  const storageRoot = process.env.APP_STORAGE_DIR
+    ? path.resolve(process.env.APP_STORAGE_DIR)
+    : path.join(process.cwd(), "storage");
+  const deliveryRoot = path.join(storageRoot, "delivery");
+
   if (row.delivery_file) {
-    const dir = path.join(
-      process.env.APP_STORAGE_DIR
-        ? path.resolve(process.env.APP_STORAGE_DIR)
-        : path.join(process.cwd(), "storage"),
-      "delivery",
-      id
-    );
+    const fileAbs = path.resolve(storageRoot, row.delivery_file);
+    const rel = path.relative(deliveryRoot, fileAbs);
+    if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+      try {
+        fs.rmSync(/*turbopackIgnore: true*/ fileAbs, { force: true });
+      } catch (e) {
+        console.error("[cleanup] 交付文件删除失败", fileAbs, e);
+      }
+    }
+    const dir = path.join(deliveryRoot, id);
     try {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(/*turbopackIgnore: true*/ dir, { recursive: true, force: true });
     } catch (e) {
       console.error("[cleanup] 交付目录删除失败", dir, e);
     }

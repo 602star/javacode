@@ -17,19 +17,23 @@ export default function ProjectDetailSections({
     targetAudience = [],
     suitableFor = [],
     deliverablesFormat = [],
+    notes,
   } = detail;
+
+  const trimmedNotes = notes?.trim() || "";
+  const hasBottomCards =
+    included.length > 0 || topics.length > 0 || deliverablesFormat.length > 0;
 
   const nothing =
     techStack.length === 0 &&
     versions.length === 0 &&
     features.length === 0 &&
     highlights.length === 0 &&
-    included.length === 0 &&
-    topics.length === 0 &&
+    !hasBottomCards &&
     !difficulty &&
     targetAudience.length === 0 &&
     suitableFor.length === 0 &&
-    deliverablesFormat.length === 0;
+    !trimmedNotes;
   if (nothing) return null;
 
   const hasOverview = Boolean(
@@ -45,6 +49,7 @@ export default function ProjectDetailSections({
   if (topics.length > 0) toc.push({ id: "sec-topics", label: "适用选题" });
   if (deliverablesFormat.length > 0)
     toc.push({ id: "sec-deliverables", label: "交付物形态" });
+  if (trimmedNotes) toc.push({ id: "sec-notes", label: "补充说明" });
 
   return (
     <div className="mt-14 space-y-10">
@@ -199,66 +204,80 @@ export default function ProjectDetailSections({
       )}
 
       {/* 资料包含 / 适用选题方向 / 交付物形态 */}
-      <div className="grid gap-6 sm:grid-cols-2">
-        {included.length > 0 && (
-          <section
-            id="sec-included"
-            className="scroll-mt-28 rounded-2xl border border-line bg-surface p-5"
-          >
-            <h2 className="font-display text-lg font-semibold text-ink">
-              资料包含
-            </h2>
-            <ul className="mt-3 space-y-2">
-              {included.map((it, i) => (
-                <li key={i} className="flex gap-2 text-sm leading-relaxed">
-                  <span className="text-success">✓</span>
-                  <span className="text-ink-soft">{it}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+      {hasBottomCards && (
+        <div className="grid gap-6 sm:grid-cols-2">
+          {included.length > 0 && (
+            <section
+              id="sec-included"
+              className="scroll-mt-28 rounded-2xl border border-line bg-surface p-5"
+            >
+              <h2 className="font-display text-lg font-semibold text-ink">
+                资料包含
+              </h2>
+              <ul className="mt-3 space-y-2">
+                {included.map((it, i) => (
+                  <li key={i} className="flex gap-2 text-sm leading-relaxed">
+                    <span className="text-success">✓</span>
+                    <span className="text-ink-soft">{it}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
-        {topics.length > 0 && (
-          <section
-            id="sec-topics"
-            className="scroll-mt-28 rounded-2xl border border-line bg-surface p-5"
-          >
-            <h2 className="font-display text-lg font-semibold text-ink">
-              适用选题方向
-            </h2>
-            <ul className="mt-3 space-y-2">
-              {topics.map((it, i) => (
-                <li key={i} className="flex gap-2 text-sm leading-relaxed">
-                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-ink-soft/50" />
-                  <span className="text-ink-soft">{it}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+          {topics.length > 0 && (
+            <section
+              id="sec-topics"
+              className="scroll-mt-28 rounded-2xl border border-line bg-surface p-5"
+            >
+              <h2 className="font-display text-lg font-semibold text-ink">
+                适用选题方向
+              </h2>
+              <ul className="mt-3 space-y-2">
+                {topics.map((it, i) => (
+                  <li key={i} className="flex gap-2 text-sm leading-relaxed">
+                    <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-ink-soft/50" />
+                    <span className="text-ink-soft">{it}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
-        {deliverablesFormat.length > 0 && (
-          <section
-            id="sec-deliverables"
-            className="scroll-mt-28 rounded-2xl border border-line bg-surface p-5"
-          >
-            <h2 className="font-display text-lg font-semibold text-ink">
-              交付物形态
-            </h2>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {deliverablesFormat.map((it, i) => (
-                <span
-                  key={i}
-                  className="rounded-lg border border-line bg-bg px-3 py-1.5 text-sm text-ink-soft"
-                >
-                  {it}
-                </span>
-              ))}
-            </div>
-          </section>
-        )}
-      </div>
+          {deliverablesFormat.length > 0 && (
+            <section
+              id="sec-deliverables"
+              className="scroll-mt-28 rounded-2xl border border-line bg-surface p-5"
+            >
+              <h2 className="font-display text-lg font-semibold text-ink">
+                交付物形态
+              </h2>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {deliverablesFormat.map((it, i) => (
+                  <span
+                    key={i}
+                    className="rounded-lg border border-line bg-bg px-3 py-1.5 text-sm text-ink-soft"
+                  >
+                    {it}
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* 补充说明（演示账号 / 部署提示 / 特别说明） */}
+      {trimmedNotes && (
+        <section id="sec-notes" className="scroll-mt-28">
+          <SectionTitle>补充说明</SectionTitle>
+          <div className="mt-4 rounded-2xl border border-line bg-surface p-5">
+            <p className="whitespace-pre-line text-sm leading-relaxed text-ink-soft">
+              {trimmedNotes}
+            </p>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

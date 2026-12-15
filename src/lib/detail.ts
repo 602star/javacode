@@ -26,6 +26,7 @@ export type ProjectDetail = {
   targetAudience?: string[]; // 适用人群，如「计算机专业毕设」
   suitableFor?: string[]; // 适用专业，如「软件工程」
   deliverablesFormat?: string[]; // 交付物形态，如「完整源码」「答辩 PPT」
+  notes?: string; // 补充说明（如测试账号、部署提示、特别说明）
 };
 
 export const emptyDetail = (): ProjectDetail => ({
@@ -48,6 +49,7 @@ export const DETAIL_SECTIONS = [
   { key: "targetAudience", title: "适用人群", hint: "每行一条，如「计算机专业毕设」" },
   { key: "suitableFor", title: "适用专业", hint: "每行一条，如「软件工程」" },
   { key: "deliverablesFormat", title: "交付物形态", hint: "每行一条，如「答辩 PPT」" },
+  { key: "notes", title: "补充说明", hint: "自由多行文本，如测试账号、部署提示" },
 ] as const;
 
 export type DetailSectionKey = (typeof DETAIL_SECTIONS)[number]["key"];
@@ -113,6 +115,8 @@ export function normalizeDetail(raw: unknown): ProjectDetail {
   const targetAudience = strArray(o.targetAudience);
   const suitableFor = strArray(o.suitableFor);
   const deliverablesFormat = strArray(o.deliverablesFormat);
+  const notesRaw =
+    typeof o.notes === "string" ? o.notes.trim().slice(0, 5000) : "";
 
   return {
     techStack: toTechStack(o.techStack),
@@ -126,6 +130,7 @@ export function normalizeDetail(raw: unknown): ProjectDetail {
     targetAudience: targetAudience.length ? targetAudience : undefined,
     suitableFor: suitableFor.length ? suitableFor : undefined,
     deliverablesFormat: deliverablesFormat.length ? deliverablesFormat : undefined,
+    notes: notesRaw || undefined,
   };
 }
 
@@ -148,7 +153,8 @@ export function isEmptyDetail(d: ProjectDetail): boolean {
     !d.difficulty &&
     (d.targetAudience?.length ?? 0) === 0 &&
     (d.suitableFor?.length ?? 0) === 0 &&
-    (d.deliverablesFormat?.length ?? 0) === 0
+    (d.deliverablesFormat?.length ?? 0) === 0 &&
+    !(d.notes && d.notes.trim())
   );
 }
 

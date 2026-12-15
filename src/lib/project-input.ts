@@ -1,4 +1,5 @@
 import { detailToColumn } from "./detail";
+import { normalizeVideoInput } from "./video";
 
 // 后台项目表单 -> 数据库字段的统一解析（POST / PUT 共用，避免两处漂移）
 
@@ -114,7 +115,7 @@ export function parseProjectInput(
       category,
       price: trimOrNull(body.price),
       sortOrder: nonNegativeInt(body.sortOrder, 0),
-      videoId: trimOrNull(body.videoId),
+      videoId: normalizeVideoInput(body.videoId),
       status: status === "draft" ? "draft" : "published",
       updatedAt:
         isoDateOrNull(body.updatedAt) ?? new Date().toISOString().slice(0, 10),

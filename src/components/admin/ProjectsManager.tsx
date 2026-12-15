@@ -1,10 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DetailEditor from "@/components/admin/DetailEditor";
 import ImportExportPanel from "@/components/admin/ImportExportPanel";
-import { emptyDetail, normalizeDetail, type ProjectDetail } from "@/lib/detail";
+import BilibiliPlayerModal from "@/components/BilibiliPlayerModal";
+import { parseVideoSource } from "@/lib/video";
+import {
+  emptyDetail,
+  isEmptyDetail,
+  normalizeDetail,
+  type ProjectDetail,
+} from "@/lib/detail";
+
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_DELIVERY_BYTES = 200 * 1024 * 1024;
+const MAX_GALLERY_COUNT = 20;
+
+function formatMb(bytes: number): string {
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
 
 type ProjectRow = {
   id: string;
@@ -62,11 +77,26 @@ export default function ProjectsManager() {
   const [tagOptions, setTagOptions] = useState<TagOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
+  const [formTab, setFormTab] = useState<"basic" | "detail" | "delivery">("basic");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [initialSnapshot, setInitialSnapshot] = useState("");
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [galleryProgress, setGalleryProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
   const [deliveryUploading, setDeliveryUploading] = useState(false);
+  const [deliveryProgress, setDeliveryProgress] = useState<{
+    percent: number;
+    loaded: number;
+    total: number;
+  } | null>(null);
+  const deliveryXhrRef = useRef<XMLHttpRequest | null>(null);
+  const [dragZone, setDragZone] = useState<"cover" | "gallery" | "delivery" | null>(
+    null
+  );
   const [error, setError] = useState("");
   const [searchQ, setSearchQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -95,16 +125,60 @@ export default function ProjectsManager() {
     }
   );
 
+  const isDirty = formOpen && JSON.stringify(form) !== initialSnapshot;
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
+
+  function closeModal() {
+    if (deliveryUploading && !confirm("交付文件仍在上传中，确定中止上传并关闭吗？")) {
+      return;
+    }
+    if (isDirty && !confirm("有尚未保存的修改，确定放弃并关闭吗？")) {
+      return;
+    }
+    if (deliveryXhrRef.current) {
+      deliveryXhrRef.current.abort();
+      deliveryXhrRef.current = null;
+    }
+    setDeliveryUploading(false);
+    setDeliveryProgress(null);
+    setFormOpen(false);
+  }
+
+  function moveGallery(from: number, to: number) {
+    setForm((f) => {
+      if (to < 0 || to >= f.gallery.length || from === to) return f;
+      const next = [...f.gallery];
+      const [item] = next.splice(from, 1);
+      next.splice(to, 0, item);
+      return { ...f, gallery: next };
+    });
+  }
+
   function openCreate() {
+    const init = {
+      ...EMPTY_FORM,
+      category: categories[0]?.slug ?? "featured",
+      detail: emptyDetail(),
+    };
     setEditingId(null);
-    setForm({ ...EMPTY_FORM, category: categories[0]?.slug ?? "featured" });
+    setForm(init);
+    setInitialSnapshot(JSON.stringify(init));
+    setFormTab("basic");
     setError("");
     setFormOpen(true);
   }
 
   function openEdit(p: ProjectRow) {
-    setEditingId(p.id);
-    setForm({
+    const init = {
       title: p.title,
       summary: p.summary,
       category: p.category,
@@ -123,14 +197,24 @@ export default function ProjectsManager() {
       deliveryExpireDays: p.delivery_expire_days ?? 0,
       deliveryMaxDownloads: p.delivery_max_downloads ?? 0,
       detail: normalizeDetail(p.detail),
-    });
+    };
+    setEditingId(p.id);
+    setForm(init);
+    setInitialSnapshot(JSON.stringify(init));
+    setFormTab("basic");
     setError("");
     setFormOpen(true);
   }
 
-  async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function uploadCoverFile(file: File) {
+    if (!file.type.startsWith("image/")) {
+      setError("请选择 PNG / JPG / WEBP / GIF / AVIF 图片");
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setError(`图片「${file.name || "剪贴板图片"}」超过 5MB 限制`);
+      return;
+    }
     setUploading(true);
     setError("");
     try {
@@ -144,59 +228,177 @@ export default function ProjectsManager() {
       setError("上传失败，请重试");
     } finally {
       setUploading(false);
-      e.target.value = "";
     }
   }
 
-  // 相册：支持一次多选，逐个上传后追加
-  async function handleGalleryUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    if (files.length === 0) return;
+  async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await uploadCoverFile(file);
+    e.target.value = "";
+  }
+
+  // 相册：支持多选 / 拖拽 / 粘贴，前端预校验大小与上限，并显示逐张进度
+  async function uploadGalleryFiles(rawFiles: File[]) {
+    const remaining = MAX_GALLERY_COUNT - form.gallery.length;
+    if (remaining <= 0) {
+      setError(`项目相册最多 ${MAX_GALLERY_COUNT} 张，请先移除部分图片`);
+      return;
+    }
+    const valid: File[] = [];
+    const skipped: string[] = [];
+    for (const file of rawFiles) {
+      if (!file.type.startsWith("image/")) {
+        skipped.push(`${file.name || "文件"}（非图片）`);
+        continue;
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        skipped.push(`${file.name || "图片"}（超过 5MB）`);
+        continue;
+      }
+      valid.push(file);
+    }
+    const batch = valid.slice(0, remaining);
+    if (valid.length > remaining) {
+      skipped.push(`超出 ${MAX_GALLERY_COUNT} 张上限，已忽略 ${valid.length - remaining} 张`);
+    }
+    if (batch.length === 0) {
+      if (skipped.length > 0) setError(`未上传：${skipped.join("；")}`);
+      return;
+    }
+
     setUploading(true);
-    setError("");
+    setGalleryProgress({ done: 0, total: batch.length });
+    setError(skipped.length > 0 ? `已跳过：${skipped.join("；")}` : "");
     const added: string[] = [];
     try {
-      for (const file of files) {
+      for (let i = 0; i < batch.length; i++) {
         const fd = new FormData();
-        fd.append("file", file);
+        fd.append("file", batch[i]);
         const res = await fetch("/api/admin/upload", { method: "POST", body: fd });
         const data = await res.json();
         if (res.ok) added.push(data.url);
         else setError(data.error || "部分图片上传失败");
+        setGalleryProgress({ done: i + 1, total: batch.length });
       }
       if (added.length > 0) {
-        setForm((f) => ({ ...f, gallery: [...f.gallery, ...added].slice(0, 20) }));
+        setForm((f) => ({
+          ...f,
+          gallery: [...f.gallery, ...added].slice(0, MAX_GALLERY_COUNT),
+        }));
       }
     } catch {
       setError("上传失败，请重试");
     } finally {
       setUploading(false);
-      e.target.value = "";
+      setGalleryProgress(null);
     }
   }
 
-  async function handleDeliveryUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleGalleryUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    await uploadGalleryFiles(files);
+    e.target.value = "";
+  }
+
+  // 支持在「基本信息」页直接 Ctrl+V / Cmd+V 粘贴截图
+  function handleBasicPaste(e: React.ClipboardEvent) {
+    if (uploading) return;
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imgFiles = items
+      .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+      .map((it) => it.getAsFile())
+      .filter((f): f is File => Boolean(f));
+    if (imgFiles.length === 0) return;
+    e.preventDefault();
+    if (!form.cover && imgFiles.length === 1) {
+      void uploadCoverFile(imgFiles[0]);
+    } else {
+      void uploadGalleryFiles(imgFiles);
+    }
+  }
+
+  // 交付文件：使用 XHR 支持实时进度条与取消上传
+  function uploadDeliveryFile(file: File) {
+    if (file.size === 0) {
+      setError("交付文件内容为空");
+      return;
+    }
+    if (file.size > MAX_DELIVERY_BYTES) {
+      setError("交付文件不能超过 200MB");
+      return;
+    }
+
+    if (deliveryXhrRef.current) {
+      deliveryXhrRef.current.abort();
+    }
+
+    setDeliveryUploading(true);
+    setDeliveryProgress({ percent: 0, loaded: 0, total: file.size });
+    setError("");
+
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("projectId", editingId ?? "");
+
+    const xhr = new XMLHttpRequest();
+    deliveryXhrRef.current = xhr;
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        setDeliveryProgress({
+          percent: Math.min(100, Math.round((ev.loaded / ev.total) * 100)),
+          loaded: ev.loaded,
+          total: ev.total,
+        });
+      }
+    };
+
+    xhr.onload = () => {
+      deliveryXhrRef.current = null;
+      setDeliveryUploading(false);
+      setDeliveryProgress(null);
+      try {
+        const data = JSON.parse(xhr.responseText || "{}");
+        if (xhr.status >= 200 && xhr.status < 300 && data.path) {
+          setForm((f) => ({ ...f, deliveryFile: data.path }));
+        } else {
+          setError(data.error || `上传失败（HTTP ${xhr.status}）`);
+        }
+      } catch {
+        setError("上传失败，服务端响应异常");
+      }
+    };
+
+    xhr.onerror = () => {
+      deliveryXhrRef.current = null;
+      setDeliveryUploading(false);
+      setDeliveryProgress(null);
+      setError("网络错误，交付文件上传失败");
+    };
+
+    xhr.onabort = () => {
+      deliveryXhrRef.current = null;
+      setDeliveryUploading(false);
+      setDeliveryProgress(null);
+    };
+
+    xhr.open("POST", "/api/admin/delivery-upload");
+    xhr.send(fd);
+  }
+
+  function cancelDeliveryUpload() {
+    if (deliveryXhrRef.current) {
+      deliveryXhrRef.current.abort();
+    }
+  }
+
+  function handleDeliveryUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setDeliveryUploading(true);
-    setError("");
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("projectId", editingId ?? "");
-      const res = await fetch("/api/admin/delivery-upload", {
-        method: "POST",
-        body: fd,
-      });
-      const data = await res.json();
-      if (res.ok) setForm((f) => ({ ...f, deliveryFile: data.path }));
-      else setError(data.error || "上传失败");
-    } catch {
-      setError("上传失败，请重试");
-    } finally {
-      setDeliveryUploading(false);
-      e.target.value = "";
-    }
+    uploadDeliveryFile(file);
+    e.target.value = "";
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -532,12 +734,99 @@ export default function ProjectsManager() {
       </div>
 
       {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4">
-          <div className="my-8 w-full max-w-3xl rounded-2xl bg-surface p-6 shadow-xl">
-            <h2 className="font-display text-lg font-semibold text-ink">
-              {editingId ? "编辑项目" : "新增项目"}
-            </h2>
-            <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") closeModal();
+          }}
+        >
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-surface shadow-xl">
+            {/* 固定顶部：标题 + 分组 Tab + 关闭 */}
+            <div className="shrink-0 border-b border-line px-6 pt-5 pb-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <h2 className="font-display text-lg font-semibold text-ink">
+                    {editingId ? "编辑项目" : "新增项目"}
+                  </h2>
+                  {isDirty && (
+                    <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">
+                      未保存
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={closeModal}
+                  aria-label="关闭弹窗"
+                  className="rounded-lg p-1.5 text-muted transition-colors hover:bg-bg hover:text-ink"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="mt-3 flex flex-wrap gap-2">
+                {(
+                  [
+                    { id: "basic", label: "基本信息" },
+                    {
+                      id: "detail",
+                      label: "详情内容",
+                      badge: !isEmptyDetail(normalizeDetail(form.detail))
+                        ? "已填"
+                        : undefined,
+                    },
+                    {
+                      id: "delivery",
+                      label: "交付配置",
+                      badge:
+                        form.deliveryFile ||
+                        form.deliveryUrl ||
+                        form.deliveryCode ||
+                        form.deliveryNote
+                          ? "已配"
+                          : "未配",
+                    },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setFormTab(t.id)}
+                    className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                      formTab === t.id
+                        ? "bg-primary text-white"
+                        : "bg-bg text-ink-soft hover:text-ink"
+                    }`}
+                  >
+                    <span>{t.label}</span>
+                    {"badge" in t && t.badge && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] ${
+                          formTab === t.id
+                            ? "bg-white/20 text-white"
+                            : t.badge === "未配"
+                              ? "bg-amber-100 text-amber-700"
+                              : "bg-success/15 text-success"
+                        }`}
+                      >
+                        {t.badge}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleSubmit}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+                {/* Tab 1: 基本信息 */}
+                <div
+                  className={formTab === "basic" ? "space-y-4" : "hidden"}
+                  onPaste={handleBasicPaste}
+                >
               <div>
                 <label htmlFor="pm-title" className="mb-1 block text-sm font-medium text-ink">
                   标题 *
@@ -564,8 +853,30 @@ export default function ProjectsManager() {
               </div>
 
               {/* 封面 */}
-              <div>
-                <span className="mb-1 block text-sm font-medium text-ink">封面图</span>
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragZone("cover");
+                }}
+                onDragLeave={() => setDragZone((z) => (z === "cover" ? null : z))}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragZone(null);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) void uploadCoverFile(f);
+                }}
+                className={`rounded-xl border p-3 transition-colors ${
+                  dragZone === "cover"
+                    ? "border-primary bg-primary-soft/30"
+                    : "border-transparent bg-transparent p-0"
+                }`}
+              >
+                <span className="mb-1 block text-sm font-medium text-ink">
+                  封面图{" "}
+                  <span className="font-normal text-muted">
+                    （支持拖拽上传或 Ctrl+V 直接粘贴截图，≤ 5MB）
+                  </span>
+                </span>
                 <div className="flex items-center gap-3">
                   {form.cover ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -600,20 +911,77 @@ export default function ProjectsManager() {
               </div>
 
               {/* 相册 */}
-              <div>
-                <span className="mb-1 block text-sm font-medium text-ink">
-                  项目相册 <span className="font-normal text-muted">（多图，最多 20 张）</span>
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragZone("gallery");
+                }}
+                onDragLeave={() => setDragZone((z) => (z === "gallery" ? null : z))}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragZone(null);
+                  const files = Array.from(e.dataTransfer.files ?? []);
+                  if (files.length > 0) void uploadGalleryFiles(files);
+                }}
+                className={`rounded-xl border border-dashed p-3 transition-colors ${
+                  dragZone === "gallery"
+                    ? "border-primary bg-primary-soft/30"
+                    : "border-line bg-bg/50"
+                }`}
+              >
+                <span className="mb-1.5 block text-sm font-medium text-ink">
+                  项目相册{" "}
+                  <span className="font-normal text-muted">
+                    （{form.gallery.length}/{MAX_GALLERY_COUNT} 张，支持多选、拖拽或 Ctrl+V 粘贴）
+                  </span>
                 </span>
                 {form.gallery.length > 0 && (
-                  <div className="mb-2 flex flex-wrap gap-2">
+                  <div className="mb-2.5 flex flex-wrap gap-2.5">
                     {form.gallery.map((src, i) => (
-                      <div key={`${src}-${i}`} className="relative">
+                      <div
+                        key={`${src}-${i}`}
+                        className="relative flex flex-col items-center rounded-lg border border-line bg-surface p-1"
+                      >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={src}
                           alt=""
-                          className="h-16 w-24 rounded border border-line object-cover"
+                          className="h-16 w-24 rounded object-cover"
                         />
+                        <div className="mt-1 flex w-full items-center justify-between gap-1 px-0.5 text-[11px] text-muted">
+                          <button
+                            type="button"
+                            disabled={i === 0}
+                            onClick={() => moveGallery(i, i - 1)}
+                            title="前移"
+                            aria-label={`前移第 ${i + 1} 张相册图`}
+                            className="rounded px-1 hover:bg-bg hover:text-primary disabled:opacity-30"
+                          >
+                            ←
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setForm((f) => ({ ...f, cover: src }))}
+                            title="设为封面图"
+                            className={`rounded px-1 transition-colors ${
+                              form.cover === src
+                                ? "font-medium text-primary"
+                                : "hover:bg-bg hover:text-primary"
+                            }`}
+                          >
+                            {form.cover === src ? "★ 封面" : "设封面"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={i === form.gallery.length - 1}
+                            onClick={() => moveGallery(i, i + 1)}
+                            title="后移"
+                            aria-label={`后移第 ${i + 1} 张相册图`}
+                            className="rounded px-1 hover:bg-bg hover:text-primary disabled:opacity-30"
+                          >
+                            →
+                          </button>
+                        </div>
                         <button
                           type="button"
                           onClick={() =>
@@ -641,6 +1009,11 @@ export default function ProjectsManager() {
                   aria-label="上传项目相册图片"
                   className="block w-full text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
                 />
+                {galleryProgress && (
+                  <p className="mt-1.5 text-xs text-primary">
+                    正在上传第 {galleryProgress.done} / {galleryProgress.total} 张…
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -710,18 +1083,43 @@ export default function ProjectsManager() {
                 </datalist>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="pm-video" className="mb-1 block text-sm font-medium text-ink">
-                    B 站视频 ID
+                    演示视频（B 站链接 / BV 号 或 直链 MP4）
                   </label>
                   <input
                     id="pm-video"
                     value={form.videoId}
                     onChange={(e) => setForm({ ...form, videoId: e.target.value })}
-                    placeholder="BVxxxx"
+                    placeholder="BVxxxx / B站链接 / https://.../demo.mp4"
                     className={inputCls}
                   />
+                  {form.videoId.trim() && (() => {
+                    const parsedVideo = parseVideoSource(form.videoId);
+                    if (!parsedVideo) {
+                      return (
+                        <p className="mt-1 text-xs text-amber-700">
+                          无法识别该地址，请填 B 站 BV 号/链接或 http(s):// 直链 MP4
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="text-success">
+                          {parsedVideo.kind === "bilibili"
+                            ? `✓ 已识别 B 站视频：${parsedVideo.id}`
+                            : "✓ 已识别直链 MP4 视频"}
+                        </span>
+                        <BilibiliPlayerModal
+                          videoId={form.videoId}
+                          title={form.title || "视频预览"}
+                          buttonLabel="▶ 预览视频"
+                          buttonClassName="rounded border border-primary/40 px-2 py-0.5 text-xs font-medium text-primary hover:bg-primary-soft"
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div>
                   <label htmlFor="pm-status" className="mb-1 block text-sm font-medium text-ink">
@@ -754,7 +1152,10 @@ export default function ProjectsManager() {
                   填写后项目页会显示「查看在线演示」按钮（仅支持 http/https）。
                 </p>
               </div>
+                </div>
 
+                {/* Tab 3: 交付配置 */}
+                <div className={formTab === "delivery" ? "space-y-4" : "hidden"}>
               {/* 交付内容 */}
               <div className="rounded-xl border border-line bg-bg p-4">
                 <h3 className="text-sm font-semibold text-ink">📦 交付内容</h3>
@@ -764,9 +1165,28 @@ export default function ProjectsManager() {
 
                 <div className="mt-3 space-y-3">
                   {/* 站内托管 */}
-                  <div className="rounded-lg border border-line bg-surface p-3">
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragZone("delivery");
+                    }}
+                    onDragLeave={() =>
+                      setDragZone((z) => (z === "delivery" ? null : z))
+                    }
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragZone(null);
+                      const f = e.dataTransfer.files?.[0];
+                      if (f && !deliveryUploading) uploadDeliveryFile(f);
+                    }}
+                    className={`rounded-lg border p-3 transition-colors ${
+                      dragZone === "delivery"
+                        ? "border-primary bg-primary-soft/30"
+                        : "border-line bg-surface"
+                    }`}
+                  >
                     <div className="text-xs font-medium text-ink">
-                      站内托管交付文件（推荐）
+                      站内托管交付文件（推荐，支持拖拽上传，≤ 200MB）
                     </div>
                     {form.deliveryFile ? (
                       <div className="mt-2 flex items-center justify-between gap-2 rounded-md bg-bg px-3 py-2">
@@ -794,8 +1214,29 @@ export default function ProjectsManager() {
                       aria-label="上传站内托管交付文件"
                       className="mt-2 block w-full text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
                     />
-                    {deliveryUploading && (
-                      <p className="mt-1 text-xs text-muted">上传中，请勿关闭…</p>
+                    {deliveryUploading && deliveryProgress && (
+                      <div className="mt-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-xs text-ink-soft">
+                          <span>
+                            上传中 {deliveryProgress.percent}%（
+                            {formatMb(deliveryProgress.loaded)} /{" "}
+                            {formatMb(deliveryProgress.total)}）
+                          </span>
+                          <button
+                            type="button"
+                            onClick={cancelDeliveryUpload}
+                            className="text-red-500 hover:underline"
+                          >
+                            取消上传
+                          </button>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-line">
+                          <div
+                            className="h-full bg-primary transition-all duration-150"
+                            style={{ width: `${deliveryProgress.percent}%` }}
+                          />
+                        </div>
+                      </div>
                     )}
                   </div>
 
@@ -916,33 +1357,58 @@ export default function ProjectsManager() {
                   </div>
                 </div>
               </div>
-
-              {/* 详情内容模块 */}
-              <DetailEditor
-                value={form.detail}
-                onChange={(detail) => setForm({ ...form, detail })}
-              />
-              {error && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
-                  {error}
                 </div>
-              )}
 
-              <div className="flex justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setFormOpen(false)}
-                  className="rounded-lg border border-line px-4 py-2 text-sm text-ink-soft transition-colors hover:bg-bg"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving || !form.title.trim()}
-                  className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
-                >
-                  {saving ? "保存中..." : "保存"}
-                </button>
+                {/* Tab 2: 详情内容模块 */}
+                <div className={formTab === "detail" ? "space-y-4" : "hidden"}>
+                  <DetailEditor
+                    value={form.detail}
+                    onChange={(detail) => setForm({ ...form, detail })}
+                    projectTitle={form.title}
+                    projectSummary={form.summary}
+                    existingProjects={projects
+                      .filter((p) => p.id !== editingId)
+                      .map((p) => ({
+                        id: p.id,
+                        title: p.title,
+                        detail: p.detail,
+                      }))}
+                  />
+                </div>
+              </div>
+
+              {/* 固定吸底操作栏 */}
+              <div className="shrink-0 border-t border-line bg-surface px-6 py-3.5">
+                {error && (
+                  <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
+                    {error}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs text-muted">
+                    {!form.title.trim()
+                      ? "请先在「基本信息」填写项目标题"
+                      : form.status === "published"
+                        ? "当前状态：已发布（保存后前台可见）"
+                        : "当前状态：草稿（保存后仅管理员可预览）"}
+                  </span>
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={closeModal}
+                      className="rounded-lg border border-line px-4 py-2 text-sm text-ink-soft transition-colors hover:bg-bg"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving || !form.title.trim()}
+                      className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
+                    >
+                      {saving ? "保存中..." : "保存"}
+                    </button>
+                  </div>
+                </div>
               </div>
             </form>
           </div>

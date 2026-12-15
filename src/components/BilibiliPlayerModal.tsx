@@ -1,13 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { parseVideoSource } from "@/lib/video";
 
 export default function BilibiliPlayerModal({
   videoId,
   title,
+  buttonLabel = "▶ 观看配套视频",
+  buttonClassName,
 }: {
   videoId: string;
   title: string;
+  buttonLabel?: string;
+  buttonClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -20,20 +25,20 @@ export default function BilibiliPlayerModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  const cleanId = videoId.trim();
-  const isBv = /^BV/i.test(cleanId);
-  const embedSrc = isBv
-    ? `https://player.bilibili.com/player.html?bvid=${encodeURIComponent(cleanId)}&high_quality=1&autoplay=0`
-    : `https://player.bilibili.com/player.html?aid=${encodeURIComponent(cleanId.replace(/^av/i, ""))}&high_quality=1&autoplay=0`;
+  const source = parseVideoSource(videoId);
+  if (!source) return null;
 
   return (
     <>
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="block w-full rounded-xl border border-line px-6 py-3 text-center font-semibold text-ink transition-colors hover:border-primary hover:text-primary"
+        className={
+          buttonClassName ??
+          "block w-full rounded-xl border border-line px-6 py-3 text-center font-semibold text-ink transition-colors hover:border-primary hover:text-primary"
+        }
       >
-        ▶ 观看配套视频
+        {buttonLabel}
       </button>
 
       {open && (
@@ -50,17 +55,28 @@ export default function BilibiliPlayerModal({
           >
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
               <div className="truncate text-sm font-semibold text-ink">
-                {title} · 配套视频
+                {title || "项目"} · 配套视频
               </div>
               <div className="flex shrink-0 items-center gap-3">
-                <a
-                  href={`https://www.bilibili.com/video/${encodeURIComponent(cleanId)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs font-medium text-primary hover:underline"
-                >
-                  去 B 站观看 ↗
-                </a>
+                {source.kind === "bilibili" ? (
+                  <a
+                    href={source.externalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    去 B 站观看 ↗
+                  </a>
+                ) : (
+                  <a
+                    href={source.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    新窗口打开 ↗
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
@@ -72,13 +88,23 @@ export default function BilibiliPlayerModal({
               </div>
             </div>
             <div className="aspect-video w-full bg-black">
-              <iframe
-                src={embedSrc}
-                title={`${title} 配套视频`}
-                className="h-full w-full border-0"
-                allowFullScreen
-                sandbox="allow-top-navigation-by-user-activation allow-same-origin allow-forms allow-scripts allow-popups"
-              />
+              {source.kind === "bilibili" ? (
+                <iframe
+                  src={source.embedUrl}
+                  title={`${title} 配套视频`}
+                  className="h-full w-full border-0"
+                  allowFullScreen
+                  sandbox="allow-top-navigation-by-user-activation allow-same-origin allow-forms allow-scripts allow-popups"
+                />
+              ) : (
+                <video
+                  src={source.url}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="h-full w-full"
+                />
+              )}
             </div>
           </div>
         </div>
