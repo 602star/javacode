@@ -5,6 +5,7 @@ import path from "node:path";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { parseProjectInput } from "@/lib/project-input";
+import { normalizeDeliveryFiles } from "@/lib/delivery";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
@@ -49,6 +50,7 @@ export async function PUT(
       title = ?, summary = ?, cover = ?, tags = ?, category = ?,
       price = ?, sort_order = ?, video_id = ?, status = ?, updated_at = ?,
       delivery_url = ?, delivery_code = ?, delivery_note = ?, delivery_file = ?,
+      delivery_files = ?, delivery_links = ?,
       delivery_expire_days = ?, delivery_max_downloads = ?,
       demo_url = ?, gallery = ?, detail = ?
      WHERE id = ?`
@@ -67,6 +69,8 @@ export async function PUT(
     d.deliveryCode,
     d.deliveryNote,
     d.deliveryFile,
+    d.deliveryFiles,
+    d.deliveryLinks,
     d.deliveryExpireDays,
     d.deliveryMaxDownloads,
     d.demoUrl,
@@ -143,11 +147,18 @@ export async function DELETE(
   const { id } = await params;
   const db = getDb();
   const row = db
-    .prepare("SELECT title, delivery_file FROM projects WHERE id = ?")
-    .get(id) as { title: string; delivery_file: string | null } | undefined;
+    .prepare("SELECT title, delivery_file, delivery_files FROM projects WHERE id = ?")
+    .get(id) as
+    | { title: string; delivery_file: string | null; delivery_files: string | null }
+    | undefined;
   if (!row) {
     return NextResponse.json({ error: "项目不存在" }, { status: 404 });
   }
+
+  const candidateFiles = normalizeDeliveryFiles(
+    row.delivery_files,
+    row.delivery_file
+  ).map((f) => f.path);
 
   // 先落库（一个事务）：撤销凭证 + 清兑换码 + 删项目，避免半成品。
   // 只删 redeem_codes 而不管 access_grants 会留下「孤儿凭证」：
@@ -159,27 +170,52 @@ export async function DELETE(
   })();
 
   // 再删磁盘文件（失败只记日志，不回滚数据库）
-  // 既清理 delivery/<id> 目录，也精准清理 delivery_file 实际文件（如新建时落在 delivery/unassigned/ 下的文件）
+  // 支持跨项目复用共享文件：删除前必须检查是否仍有其他项目引用同一路径，绝不误删共享资源！
   const storageRoot = process.env.APP_STORAGE_DIR
     ? path.resolve(process.env.APP_STORAGE_DIR)
     : path.join(process.cwd(), "storage");
   const deliveryRoot = path.join(storageRoot, "delivery");
 
-  if (row.delivery_file) {
-    const fileAbs = path.resolve(storageRoot, row.delivery_file);
-    const rel = path.relative(deliveryRoot, fileAbs);
-    if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
-      try {
-        fs.rmSync(/*turbopackIgnore: true*/ fileAbs, { force: true });
-      } catch (e) {
-        console.error("[cleanup] 交付文件删除失败", fileAbs, e);
+  if (candidateFiles.length > 0) {
+    const otherRows = db
+      .prepare("SELECT delivery_file, delivery_files FROM projects")
+      .all() as Array<{
+      delivery_file: string | null;
+      delivery_files: string | null;
+    }>;
+    const stillUsed = new Set<string>();
+    for (const o of otherRows) {
+      for (const f of normalizeDeliveryFiles(o.delivery_files, o.delivery_file)) {
+        stillUsed.add(f.path);
       }
     }
-    const dir = path.join(deliveryRoot, id);
+
+    for (const relPath of candidateFiles) {
+      if (stillUsed.has(relPath)) continue;
+      // 通用共享目录 delivery/shared/ 的文件保留给后续项目复用，需清理时走系统维护孤儿清理
+      if (relPath.startsWith("delivery/shared/")) continue;
+      const fileAbs = path.resolve(storageRoot, relPath);
+      const rel = path.relative(deliveryRoot, fileAbs);
+      if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+        try {
+          fs.rmSync(/*turbopackIgnore: true*/ fileAbs, { force: true });
+        } catch (e) {
+          console.error("[cleanup] 交付文件删除失败", fileAbs, e);
+        }
+      }
+    }
+
+    // 若专属目录 delivery/<id> 已空，顺手清理空目录
+    const projDir = path.join(deliveryRoot, id);
     try {
-      fs.rmSync(/*turbopackIgnore: true*/ dir, { recursive: true, force: true });
-    } catch (e) {
-      console.error("[cleanup] 交付目录删除失败", dir, e);
+      if (
+        fs.existsSync(/*turbopackIgnore: true*/ projDir) &&
+        fs.readdirSync(/*turbopackIgnore: true*/ projDir).length === 0
+      ) {
+        fs.rmdirSync(/*turbopackIgnore: true*/ projDir);
+      }
+    } catch {
+      // ignore
     }
   }
 

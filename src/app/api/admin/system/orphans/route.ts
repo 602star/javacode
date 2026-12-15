@@ -7,6 +7,7 @@ import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
 import { COVERS_DIR } from "@/lib/covers";
+import { normalizeDeliveryFiles } from "@/lib/delivery";
 
 const STORAGE_DIR = process.env.APP_STORAGE_DIR
   ? path.resolve(process.env.APP_STORAGE_DIR)
@@ -50,11 +51,12 @@ function collectReferencedSet(): { covers: Set<string>; deliveries: Set<string> 
   };
 
   const projects = db
-    .prepare("SELECT cover, gallery, delivery_file FROM projects")
+    .prepare("SELECT cover, gallery, delivery_file, delivery_files FROM projects")
     .all() as Array<{
     cover: string | null;
     gallery: string | null;
     delivery_file: string | null;
+    delivery_files: string | null;
   }>;
 
   for (const p of projects) {
@@ -69,9 +71,8 @@ function collectReferencedSet(): { covers: Set<string>; deliveries: Set<string> 
         // ignore
       }
     }
-    if (p.delivery_file) {
-      const norm = p.delivery_file.replace(/\\/g, "/").replace(/^\/+/, "");
-      deliveries.add(norm);
+    for (const f of normalizeDeliveryFiles(p.delivery_files, p.delivery_file)) {
+      deliveries.add(f.path);
     }
   }
 

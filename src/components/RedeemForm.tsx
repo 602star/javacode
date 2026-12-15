@@ -3,10 +3,18 @@
 import { useState } from "react";
 import Link from "next/link";
 import CopyButton from "@/components/CopyButton";
+import { formatFileSize } from "@/lib/delivery";
 
 type RedeemDelivery = {
   configured: boolean;
   hosted: boolean;
+  files?: Array<{ label: string; size?: number; downloadUrl: string | null }>;
+  links?: Array<{
+    label: string;
+    code: string | null;
+    note: string | null;
+    downloadUrl: string | null;
+  }>;
   code: string | null;
   note: string | null;
   downloadUrl: string | null;
@@ -122,42 +130,111 @@ export default function RedeemForm({
               </div>
 
               {result.delivery?.configured ? (
-                <div className="rounded-md bg-surface px-3 py-2 text-ink-soft">
-                  {result.delivery.downloadUrl && (
-                    <a
-                      href={result.delivery.downloadUrl}
-                      className="inline-block rounded-md bg-success px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:opacity-90"
-                    >
-                      ⬇ 下载交付内容
-                      {result.delivery.hosted ? "" : " / 打开网盘地址"}
-                    </a>
+                <div className="space-y-2 rounded-md bg-surface px-3 py-2.5 text-ink-soft">
+                  {/* 多站内托管文件 */}
+                  {(result.delivery.files ?? []).length > 0 && (
+                    <div className="space-y-1.5">
+                      {(result.delivery.files ?? []).map((f, i) =>
+                        f.downloadUrl ? (
+                          <a
+                            key={`${f.label}-${i}`}
+                            href={f.downloadUrl}
+                            className="flex items-center justify-between gap-2 rounded-md bg-success px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:opacity-90"
+                          >
+                            <span className="truncate">⬇ 站内下载 · {f.label}</span>
+                            {f.size ? (
+                              <span className="shrink-0 font-normal text-white/85">
+                                {formatFileSize(f.size)}
+                              </span>
+                            ) : null}
+                          </a>
+                        ) : null
+                      )}
+                    </div>
                   )}
+
+                  {/* 多外链网盘渠道 */}
+                  {(result.delivery.links ?? []).length > 0 && (
+                    <div className="space-y-1.5">
+                      {(result.delivery.links ?? []).map((l, i) => (
+                        <div
+                          key={`${l.label}-${i}`}
+                          className="rounded-md border border-line bg-bg px-2.5 py-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            {l.downloadUrl && (
+                              <a
+                                href={l.downloadUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded bg-primary px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-primary-hover"
+                              >
+                                🔗 {l.label}
+                              </a>
+                            )}
+                            {l.code && (
+                              <div className="flex items-center gap-1.5 text-xs">
+                                <span>
+                                  提取码：
+                                  <span className="font-mono font-semibold text-ink">
+                                    {l.code}
+                                  </span>
+                                </span>
+                                <CopyButton text={l.code} />
+                              </div>
+                            )}
+                          </div>
+                          {l.note && (
+                            <div className="mt-1 whitespace-pre-line text-xs">
+                              {l.note}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 兼容无 files/links 的旧载荷 */}
+                  {(result.delivery.files ?? []).length === 0 &&
+                    (result.delivery.links ?? []).length === 0 &&
+                    result.delivery.downloadUrl && (
+                      <a
+                        href={result.delivery.downloadUrl}
+                        className="inline-block rounded-md bg-success px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:opacity-90"
+                      >
+                        ⬇ 下载交付内容
+                        {result.delivery.hosted ? "" : " / 打开网盘地址"}
+                      </a>
+                    )}
 
                   {(result.delivery.expiresAt ||
                     result.delivery.maxDownloads > 0) && (
-                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
                       {result.delivery.expiresAt && (
                         <span>有效期至 {result.delivery.expiresAt}</span>
                       )}
                       {result.delivery.maxDownloads > 0 && (
-                        <span>限下载 {result.delivery.maxDownloads} 次</span>
+                        <span>
+                          限下载 {result.delivery.maxDownloads} 次（所有渠道共用）
+                        </span>
                       )}
                     </div>
                   )}
 
-                  {result.delivery.code && (
-                    <div className="mt-2 flex items-center gap-2 text-xs">
-                      <span>
-                        提取码：
-                        <span className="font-mono font-semibold text-ink">
-                          {result.delivery.code}
+                  {(result.delivery.links ?? []).length === 0 &&
+                    result.delivery.code && (
+                      <div className="flex items-center gap-2 text-xs">
+                        <span>
+                          提取码：
+                          <span className="font-mono font-semibold text-ink">
+                            {result.delivery.code}
+                          </span>
                         </span>
-                      </span>
-                      <CopyButton text={result.delivery.code} />
-                    </div>
-                  )}
+                        <CopyButton text={result.delivery.code} />
+                      </div>
+                    )}
                   {result.delivery.note && (
-                    <div className="mt-1 whitespace-pre-line text-xs">
+                    <div className="whitespace-pre-line text-xs">
                       {result.delivery.note}
                     </div>
                   )}

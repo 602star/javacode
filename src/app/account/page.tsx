@@ -3,6 +3,11 @@ import Link from "next/link";
 import { getUserSession } from "@/lib/user-auth";
 import { listGrantsByUser, checkGrantState } from "@/lib/grants";
 import { listFavoriteProjects } from "@/lib/favorites";
+import {
+  formatFileSize,
+  normalizeDeliveryFiles,
+  normalizeDeliveryLinks,
+} from "@/lib/delivery";
 import LogoutButton from "@/components/LogoutButton";
 import AccountSettings from "@/components/AccountSettings";
 import CopyButton from "@/components/CopyButton";
@@ -91,13 +96,25 @@ export default async function AccountPage() {
           {grants.map((g) => {
             const state = checkGrantState(g);
             const isPublished = g.project_status === "published";
+            const files = normalizeDeliveryFiles(
+              g.project_delivery_files,
+              g.project_delivery_file
+            );
+            const links = normalizeDeliveryLinks(
+              g.project_delivery_links,
+              g.project_delivery_url,
+              g.project_delivery_code
+            );
+            const hasChannels = files.length > 0 || links.length > 0;
             const hasDeliveryDetail = Boolean(
-              state.ok && (g.project_delivery_code || g.project_delivery_note)
+              state.ok &&
+                g.project_status &&
+                (hasChannels || g.project_delivery_code || g.project_delivery_note)
             );
             return (
               <div
                 key={g.id}
-                className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-4 sm:flex-row sm:items-center"
+                className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-4 sm:flex-row sm:items-start"
               >
                 {/* 封面 */}
                 <div className="h-20 w-32 shrink-0 overflow-hidden rounded-xl bg-bg">
@@ -163,8 +180,61 @@ export default async function AccountPage() {
                   </div>
 
                   {hasDeliveryDetail && (
-                    <div className="mt-2.5 space-y-1.5 rounded-lg bg-bg px-3 py-2 text-xs text-ink-soft">
-                      {g.project_delivery_code && (
+                    <div className="mt-3 space-y-2 rounded-xl bg-bg p-3 text-xs text-ink-soft">
+                      {/* 站内托管文件按钮 */}
+                      {files.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {files.map((f, i) => (
+                            <a
+                              key={`${f.path}-${i}`}
+                              href={`/api/download/${g.token}?channel=file&index=${i}`}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3 py-1.5 font-semibold text-white transition-colors hover:opacity-90"
+                            >
+                              <span>⬇ {f.label}</span>
+                              {f.size ? (
+                                <span className="font-normal text-white/80">
+                                  ({formatFileSize(f.size)})
+                                </span>
+                              ) : null}
+                            </a>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* 外链渠道按钮与各自提取码 */}
+                      {links.length > 0 && (
+                        <div className="space-y-1.5">
+                          {links.map((l, i) => (
+                            <div
+                              key={`${l.url}-${i}`}
+                              className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5"
+                            >
+                              <a
+                                href={`/api/download/${g.token}?channel=link&index=${i}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded bg-primary px-2.5 py-1 font-semibold text-white transition-colors hover:bg-primary-hover"
+                              >
+                                🔗 {l.label}
+                              </a>
+                              {l.code && (
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="text-muted">提取码：</span>
+                                  <span className="font-mono font-semibold text-ink">
+                                    {l.code}
+                                  </span>
+                                  <CopyButton text={l.code} />
+                                </span>
+                              )}
+                              {l.note && (
+                                <span className="text-muted">{l.note}</span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {links.length === 0 && g.project_delivery_code && (
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-muted">提取码：</span>
                           <span className="font-mono font-semibold text-ink">
@@ -188,17 +258,18 @@ export default async function AccountPage() {
 
                 {/* 操作 */}
                 <div className="flex shrink-0 flex-wrap gap-2">
-                  {state.ok && g.project_status ? (
+                  {(!state.ok || !g.project_status) && (
+                    <span className="rounded-lg bg-line px-4 py-2 text-sm text-muted">
+                      不可下载
+                    </span>
+                  )}
+                  {state.ok && g.project_status && !hasChannels && (
                     <a
                       href={`/api/download/${g.token}`}
                       className="rounded-lg bg-success px-4 py-2 text-sm font-semibold text-white transition-colors hover:opacity-90"
                     >
                       ⬇ 下载
                     </a>
-                  ) : (
-                    <span className="rounded-lg bg-line px-4 py-2 text-sm text-muted">
-                      不可下载
-                    </span>
                   )}
                   {isPublished && (
                     <Link

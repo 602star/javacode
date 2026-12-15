@@ -63,8 +63,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 项目目录（新建项目时可能还没 id，先放到 unassigned）
-  const projectId = String(form.get("projectId") ?? "").trim() || "unassigned";
+  // 项目目录：勾选「通用共享资源」时存入 delivery/shared；新建项目尚未有 id 时先放到 unassigned
+  const isShared =
+    form.get("shared") === "1" || form.get("shared") === "true";
+  const projectId = isShared
+    ? "shared"
+    : String(form.get("projectId") ?? "").trim() || "unassigned";
   const safeId = projectId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const dir = path.join(STORAGE_DIR, safeId);
   fs.mkdirSync(dir, { recursive: true });

@@ -25,6 +25,8 @@ export type GrantWithProject = GrantRow & {
   project_delivery_note: string | null;
   project_delivery_file: string | null;
   project_delivery_url: string | null;
+  project_delivery_files: string | null;
+  project_delivery_links: string | null;
 };
 
 // 不透明随机凭证，猜不到即拿不到资源
@@ -157,7 +159,9 @@ export function listGrantsByUser(userId: number): GrantWithProject[] {
               p.delivery_code AS project_delivery_code,
               p.delivery_note AS project_delivery_note,
               p.delivery_file AS project_delivery_file,
-              p.delivery_url AS project_delivery_url
+              p.delivery_url AS project_delivery_url,
+              p.delivery_files AS project_delivery_files,
+              p.delivery_links AS project_delivery_links
          FROM access_grants g
          LEFT JOIN projects p ON p.id = g.project_id
         WHERE g.user_id = ?

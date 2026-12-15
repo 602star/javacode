@@ -10,6 +10,7 @@ import {
   getProjectForDelivery,
 } from "@/lib/projects";
 import { requireAdmin } from "@/lib/auth";
+import { formatFileSize, type DeliveryFileItem, type DeliveryLinkItem } from "@/lib/delivery";
 import { grantCookieName } from "@/lib/crypto";
 import {
   checkGrantState,
@@ -58,7 +59,7 @@ export async function generateMetadata({
   return { title: "项目不存在" };
 }
 
-// 交付区块：已解锁显示限时下载入口，未解锁提示兑换 / 登录找回
+// 交付区块：已解锁显示多渠道限时下载入口（站内托管 + 多外链网盘），未解锁提示兑换 / 登录找回
 function DeliveryBlock({
   delivery,
   unlocked,
@@ -73,13 +74,24 @@ function DeliveryBlock({
     code?: string;
     note?: string;
     file?: string;
+    files?: DeliveryFileItem[];
+    links?: DeliveryLinkItem[];
   };
   unlocked: boolean;
   grant: GrantRow | null;
   notice: string | null;
   loggedIn: boolean;
 }) {
-  const configured = Boolean(delivery.url || delivery.code || delivery.note || delivery.file);
+  const files = delivery.files ?? [];
+  const links = delivery.links ?? [];
+  const configured = Boolean(
+    files.length > 0 ||
+      links.length > 0 ||
+      delivery.url ||
+      delivery.code ||
+      delivery.note ||
+      delivery.file
+  );
 
   if (!unlocked) {
     return (
@@ -129,27 +141,65 @@ function DeliveryBlock({
         <span>✅</span> 交付内容已解锁
       </div>
 
-      {grant && (
-        <a
-          href={`/api/download/${grant.token}`}
-          className="mt-3 block rounded-lg bg-success px-4 py-2.5 text-center text-sm font-semibold text-white transition-colors hover:opacity-90"
-        >
-          ⬇ 下载交付内容{delivery.file ? "" : " / 打开网盘地址"}
-        </a>
-      )}
-
-      {grant && (grant.expires_at || grant.max_downloads > 0) && (
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-soft">
-          {grant.expires_at && <span>链接有效期至 {grant.expires_at}</span>}
-          {grant.max_downloads > 0 && (
-            <span>
-              下载次数 {grant.download_count}/{grant.max_downloads}
-            </span>
-          )}
+      {/* 站内托管文件（支持多个） */}
+      {grant && files.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {files.map((f, i) => (
+            <a
+              key={`${f.path}-${i}`}
+              href={`/api/download/${grant.token}?channel=file&index=${i}`}
+              className="flex items-center justify-between gap-2 rounded-lg bg-success px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:opacity-90"
+            >
+              <span className="truncate">⬇ 站内下载 · {f.label}</span>
+              {f.size ? (
+                <span className="shrink-0 text-xs font-normal text-white/85">
+                  {formatFileSize(f.size)}
+                </span>
+              ) : null}
+            </a>
+          ))}
         </div>
       )}
 
-      {delivery.code && (
+      {/* 外链网盘渠道（支持多个，各自独立提取码与说明） */}
+      {grant && links.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {links.map((l, i) => (
+            <div
+              key={`${l.url}-${i}`}
+              className="rounded-lg border border-line bg-surface p-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <a
+                  href={`/api/download/${grant.token}?channel=link&index=${i}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-primary-hover"
+                >
+                  🔗 {l.label}
+                </a>
+                {l.code && (
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="text-muted">提取码</span>
+                    <span className="font-mono font-semibold text-ink">
+                      {l.code}
+                    </span>
+                    <CopyButton text={l.code} />
+                  </div>
+                )}
+              </div>
+              {l.note && (
+                <p className="mt-2 whitespace-pre-line text-xs text-ink-soft">
+                  {l.note}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 仅配置了旧版提取码而无链接时的兜底 */}
+      {links.length === 0 && delivery.code && (
         <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 text-sm">
           <span className="text-muted">提取码</span>
           <div className="flex items-center gap-2">
@@ -158,6 +208,17 @@ function DeliveryBlock({
             </span>
             <CopyButton text={delivery.code} />
           </div>
+        </div>
+      )}
+
+      {grant && (grant.expires_at || grant.max_downloads > 0) && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-soft">
+          {grant.expires_at && <span>链接有效期至 {grant.expires_at}</span>}
+          {grant.max_downloads > 0 && (
+            <span>
+              下载次数 {grant.download_count}/{grant.max_downloads}（所有渠道共用）
+            </span>
+          )}
         </div>
       )}
 
@@ -381,6 +442,8 @@ export default async function ProjectPage({
                 code: deliveryInfo?.deliveryCode,
                 note: deliveryInfo?.deliveryNote,
                 file: deliveryInfo?.deliveryFile,
+                files: deliveryInfo?.deliveryFiles,
+                links: deliveryInfo?.deliveryLinks,
               }}
               unlocked={unlocked}
               grant={grant}

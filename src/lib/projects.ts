@@ -2,6 +2,12 @@ import { getDb } from "./db";
 import { TECH_TAGS } from "./constants";
 import { normalizeDetail, type ProjectDetail } from "./detail";
 import { extractTechProfile } from "./project-search";
+import {
+  normalizeDeliveryFiles,
+  normalizeDeliveryLinks,
+  type DeliveryFileItem,
+  type DeliveryLinkItem,
+} from "./delivery";
 
 export type Project = {
   id: string;
@@ -22,7 +28,9 @@ export type Project = {
   deliveryCode?: string; // 网盘提取码
   deliveryNote?: string; // 交付说明（如"解压密码 xxxx"）
   // —— 交付防护 ——
-  deliveryFile?: string; // 站内托管交付文件（storage 下相对路径）
+  deliveryFile?: string; // 站内托管主文件（兼容旧字段）
+  deliveryFiles?: DeliveryFileItem[]; // 多站内托管文件（含通用共享资源）
+  deliveryLinks?: DeliveryLinkItem[]; // 多外链渠道（各自带独立提取码与说明）
   deliveryExpireDays?: number; // 下载凭证有效期（天），0 = 不过期
   deliveryMaxDownloads?: number; // 下载次数上限，0 = 不限
   // —— 详情内容模块（公开可见）——
@@ -49,6 +57,8 @@ type ProjectRow = {
   demo_url: string | null;
   gallery: string | null;
   delivery_file: string | null;
+  delivery_files?: string | null;
+  delivery_links?: string | null;
   delivery_expire_days: number | null;
   delivery_max_downloads: number | null;
   detail: string | null;
@@ -103,12 +113,23 @@ function rowToProject(row: ProjectRow): Project {
  * 与 rowToProject 分开，避免"不小心把敏感字段发给所有人"。
  */
 export function withDelivery(row: ProjectRow): Project {
+  const deliveryFiles = normalizeDeliveryFiles(
+    row.delivery_files,
+    row.delivery_file
+  );
+  const deliveryLinks = normalizeDeliveryLinks(
+    row.delivery_links,
+    row.delivery_url,
+    row.delivery_code
+  );
   return {
     ...rowToProject(row),
-    deliveryUrl: row.delivery_url ?? undefined,
-    deliveryCode: row.delivery_code ?? undefined,
+    deliveryUrl: deliveryLinks[0]?.url ?? row.delivery_url ?? undefined,
+    deliveryCode: deliveryLinks[0]?.code ?? row.delivery_code ?? undefined,
     deliveryNote: row.delivery_note ?? undefined,
-    deliveryFile: row.delivery_file ?? undefined,
+    deliveryFile: deliveryFiles[0]?.path ?? row.delivery_file ?? undefined,
+    deliveryFiles,
+    deliveryLinks,
   };
 }
 
@@ -340,7 +361,9 @@ export function resolveMaxDownloads(
 
 export function hasDelivery(project: Project): boolean {
   return Boolean(
-    project.deliveryUrl ||
+    (project.deliveryFiles && project.deliveryFiles.length > 0) ||
+      (project.deliveryLinks && project.deliveryLinks.length > 0) ||
+      project.deliveryUrl ||
       project.deliveryCode ||
       project.deliveryNote ||
       project.deliveryFile

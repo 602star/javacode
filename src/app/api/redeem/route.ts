@@ -38,16 +38,33 @@ function siteBase(req: NextRequest): string {
   return getSiteUrl(req.nextUrl.origin);
 }
 
-// 交付内容的对外呈现：不再直接回显裸网盘地址，而是签发限时下载凭证
+// 交付内容的对外呈现：不再直接回显裸网盘地址，而是签发限时下载凭证（支持多站内文件 + 多外链渠道）
 function deliveryPayload(
   project: Project | undefined,
   grant: GrantRow | null,
   base: string
 ) {
   if (!project) return null;
+  const files = (project.deliveryFiles ?? []).map((f, i) => ({
+    label: f.label,
+    size: f.size,
+    downloadUrl: grant
+      ? `/api/download/${grant.token}?channel=file&index=${i}`
+      : null,
+  }));
+  const links = (project.deliveryLinks ?? []).map((l, i) => ({
+    label: l.label,
+    code: l.code ?? null,
+    note: l.note ?? null,
+    downloadUrl: grant
+      ? `/api/download/${grant.token}?channel=link&index=${i}`
+      : null,
+  }));
   return {
     configured: hasDelivery(project),
-    hosted: Boolean(project.deliveryFile),
+    hosted: files.length > 0,
+    files,
+    links,
     code: project.deliveryCode ?? null,
     note: project.deliveryNote ?? null,
     downloadUrl: grant ? `/api/download/${grant.token}` : null,
@@ -260,19 +277,37 @@ export async function POST(req: NextRequest) {
   const downloadUrl = grant ? `/api/download/${grant.token}` : null;
   const downloadUrlAbsolute = grant ? `${base}/api/download/${grant.token}` : null;
 
-  // —— 邮件副本 ——
+  // —— 邮件副本（支持多站内文件与多外链渠道）——
   const deliveryLines: string[] = [];
   if (project) {
-    if (downloadUrlAbsolute) {
-      deliveryLines.push(`下载地址（限时有效）：${downloadUrlAbsolute}`);
-    } else if (project.deliveryUrl) {
-      deliveryLines.push(`下载 / 网盘地址：${project.deliveryUrl}`);
+    const files = project.deliveryFiles ?? [];
+    const links = project.deliveryLinks ?? [];
+    if (grant && files.length > 0) {
+      for (let i = 0; i < files.length; i++) {
+        deliveryLines.push(
+          `站内下载（${files[i].label}）：${base}/api/download/${grant.token}?channel=file&index=${i}`
+        );
+      }
     }
-    if (project.deliveryCode) deliveryLines.push(`提取码：${project.deliveryCode}`);
-    if (project.deliveryNote) deliveryLines.push(`说明：${project.deliveryNote}`);
+    if (grant && links.length > 0) {
+      for (let i = 0; i < links.length; i++) {
+        const l = links[i];
+        const parts = [
+          `${l.label}：${base}/api/download/${grant.token}?channel=link&index=${i}`,
+        ];
+        if (l.code) parts.push(`提取码：${l.code}`);
+        if (l.note) parts.push(`说明：${l.note}`);
+        deliveryLines.push(parts.join("  "));
+      }
+    }
+    if (deliveryLines.length === 0 && downloadUrlAbsolute) {
+      deliveryLines.push(`下载地址（限时有效）：${downloadUrlAbsolute}`);
+      if (project.deliveryCode) deliveryLines.push(`提取码：${project.deliveryCode}`);
+    }
+    if (project.deliveryNote) deliveryLines.push(`通用说明：${project.deliveryNote}`);
     if (grant?.expires_at) deliveryLines.push(`链接有效期至：${grant.expires_at}`);
     if (grant && grant.max_downloads > 0)
-      deliveryLines.push(`下载次数上限：${grant.max_downloads} 次`);
+      deliveryLines.push(`下载次数上限：${grant.max_downloads} 次（所有渠道共用）`);
   }
 
   let mailStatus: "sent" | "failed" | "skipped" | "none" = "none";

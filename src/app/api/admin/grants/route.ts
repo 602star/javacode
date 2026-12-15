@@ -161,11 +161,34 @@ export async function POST(req: NextRequest) {
     // 后台手动发放（如内测赠送 / 售后补发）可能针对草稿或已下架项目，不限制 published
     const fullProj = getProjectForDeliveryAnyStatus(projectRow.id);
     const lines = [`管理员已为你发放「${projectRow.title}」的交付下载凭证。`, ""];
-    lines.push(`下载地址：${downloadUrlAbsolute}`);
-    if (fullProj?.deliveryCode) lines.push(`提取码：${fullProj.deliveryCode}`);
-    if (fullProj?.deliveryNote) lines.push(`说明：${fullProj.deliveryNote}`);
+    const files = fullProj?.deliveryFiles ?? [];
+    const links = fullProj?.deliveryLinks ?? [];
+    if (files.length > 0) {
+      for (let i = 0; i < files.length; i++) {
+        lines.push(
+          `站内下载（${files[i].label}）：${base}/api/download/${grant.token}?channel=file&index=${i}`
+        );
+      }
+    }
+    if (links.length > 0) {
+      for (let i = 0; i < links.length; i++) {
+        const l = links[i];
+        const parts = [
+          `${l.label}：${base}/api/download/${grant.token}?channel=link&index=${i}`,
+        ];
+        if (l.code) parts.push(`提取码：${l.code}`);
+        if (l.note) parts.push(`说明：${l.note}`);
+        lines.push(parts.join("  "));
+      }
+    }
+    if (files.length === 0 && links.length === 0) {
+      lines.push(`下载地址：${downloadUrlAbsolute}`);
+      if (fullProj?.deliveryCode) lines.push(`提取码：${fullProj.deliveryCode}`);
+    }
+    if (fullProj?.deliveryNote) lines.push(`通用说明：${fullProj.deliveryNote}`);
     if (grant.expires_at) lines.push(`链接有效期至：${grant.expires_at}`);
-    if (grant.max_downloads > 0) lines.push(`下载次数上限：${grant.max_downloads} 次`);
+    if (grant.max_downloads > 0)
+      lines.push(`下载次数上限：${grant.max_downloads} 次（所有渠道共用）`);
     if (user) {
       lines.push("", `你也可以登录账号在「我的兑换」中查看：${base}/account`);
     }

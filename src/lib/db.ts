@@ -434,6 +434,8 @@ function migrate(db: Database.Database) {
   ensureColumn(db, "redeem_logs", "email", "email TEXT");
   // 交付防护 / 运营字段
   ensureColumn(db, "projects", "delivery_file", "delivery_file TEXT");
+  ensureColumn(db, "projects", "delivery_files", "delivery_files TEXT");
+  ensureColumn(db, "projects", "delivery_links", "delivery_links TEXT");
   ensureColumn(
     db,
     "projects",

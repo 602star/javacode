@@ -38,6 +38,9 @@ const { normalizeVideoInput, parseVideoSource } = await import(
 const { extractTechProfile, scoreProjectSearch } = await import(
   "../src/lib/project-search"
 );
+const { normalizeDeliveryFiles, normalizeDeliveryLinks } = await import(
+  "../src/lib/delivery"
+);
 const {
   createUser,
   verifyUserLogin,
@@ -428,5 +431,53 @@ describe("项目上架/下架数据隔离与已购用户售后保障", () => {
     const titleHit = scoreProjectSearch(searchable, "二手");
     const summaryHit = scoreProjectSearch(searchable, "前后端分离");
     assert.ok(titleHit > summaryHit);
+  });
+
+  it("多渠道交付支持多站内文件与多外链共存，过滤非法路径/协议并兼容旧字段", () => {
+    const files = normalizeDeliveryFiles(
+      [
+        { label: "源码包", path: "delivery/p1/code.zip", size: 1024 },
+        { label: "通用文档", path: "delivery/shared/guide.pdf", size: 2048 },
+        { label: "越权路径", path: "delivery/../secret.txt" },
+        { label: "重复项", path: "delivery/p1/code.zip" },
+      ],
+      null
+    );
+    assert.equal(files.length, 2);
+    assert.equal(files[0].path, "delivery/p1/code.zip");
+    assert.equal(files[1].path, "delivery/shared/guide.pdf");
+
+    // 兼容旧单文件字段
+    const legacyFiles = normalizeDeliveryFiles(null, "delivery/old/pkg.zip");
+    assert.equal(legacyFiles.length, 1);
+    assert.equal(legacyFiles[0].label, "pkg.zip");
+
+    const links = normalizeDeliveryLinks(
+      [
+        { label: "", url: "https://pan.baidu.com/s/aaa", code: "ab12" },
+        { label: "夸克备用", url: "https://pan.quark.cn/s/bbb", code: "cd34" },
+        { label: "危险链接", url: "javascript:alert(1)" },
+      ],
+      null,
+      null
+    );
+    assert.equal(links.length, 2);
+    assert.equal(links[0].label, "百度网盘");
+    assert.equal(links[1].code, "cd34");
+
+    // parseProjectInput 镜像写回旧列以保持兼容
+    const parsed = parseProjectInput({
+      title: "多渠道测试",
+      deliveryFiles: files,
+      deliveryLinks: links,
+    });
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.data.deliveryFile, "delivery/p1/code.zip");
+      assert.equal(parsed.data.deliveryUrl, "https://pan.baidu.com/s/aaa");
+      assert.equal(parsed.data.deliveryCode, "ab12");
+      assert.ok(parsed.data.deliveryFiles?.includes("delivery/shared/guide.pdf"));
+      assert.ok(parsed.data.deliveryLinks?.includes("pan.quark.cn"));
+    }
   });
 });

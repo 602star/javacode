@@ -4,6 +4,10 @@ import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { normalizeDetail } from "@/lib/detail";
 import { parseProjectInput } from "@/lib/project-input";
+import {
+  normalizeDeliveryFiles,
+  normalizeDeliveryLinks,
+} from "@/lib/delivery";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
@@ -41,6 +45,15 @@ export async function GET() {
     tags: parseJsonArray(r.tags),
     gallery: parseJsonArray(r.gallery),
     detail: normalizeDetail(r.detail),
+    delivery_files: normalizeDeliveryFiles(
+      r.delivery_files,
+      typeof r.delivery_file === "string" ? r.delivery_file : null
+    ),
+    delivery_links: normalizeDeliveryLinks(
+      r.delivery_links,
+      typeof r.delivery_url === "string" ? r.delivery_url : null,
+      typeof r.delivery_code === "string" ? r.delivery_code : null
+    ),
   }));
 
   return NextResponse.json({ projects });
@@ -70,9 +83,9 @@ export async function POST(req: NextRequest) {
     db.prepare(
       `INSERT INTO projects
         (id, title, summary, cover, tags, category, views, price, sort_order, video_id, status, updated_at,
-         delivery_url, delivery_code, delivery_note, delivery_file,
+         delivery_url, delivery_code, delivery_note, delivery_file, delivery_files, delivery_links,
          delivery_expire_days, delivery_max_downloads, demo_url, gallery, detail)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       d.title,
@@ -89,6 +102,8 @@ export async function POST(req: NextRequest) {
       d.deliveryCode,
       d.deliveryNote,
       d.deliveryFile,
+      d.deliveryFiles,
+      d.deliveryLinks,
       d.deliveryExpireDays,
       d.deliveryMaxDownloads,
       d.demoUrl,

@@ -4,6 +4,10 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { getDb } from "@/lib/db";
 import {
+  normalizeDeliveryFiles,
+  normalizeDeliveryLinks,
+} from "@/lib/delivery";
+import {
   checkGrantState,
   findGrantByToken,
   recordDownload,
@@ -122,7 +126,7 @@ function resolveHostedFile(deliveryFile: string): string | null {
 
 /** 供下载器探测文件大小与断点续传能力，不扣减下载次数 */
 export async function HEAD(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ token: string }> }
 ) {
   const { token } = await params;
@@ -137,11 +141,19 @@ export async function HEAD(
   }
 
   const project = getDb()
-    .prepare("SELECT delivery_file FROM projects WHERE id = ?")
-    .get(grant.project_id) as { delivery_file: string | null } | undefined;
-  if (!project?.delivery_file) return new NextResponse(null, { status: 404 });
+    .prepare("SELECT delivery_file, delivery_files FROM projects WHERE id = ?")
+    .get(grant.project_id) as
+    | { delivery_file: string | null; delivery_files: string | null }
+    | undefined;
+  const files = normalizeDeliveryFiles(
+    project?.delivery_files,
+    project?.delivery_file
+  );
+  const idx = Math.max(0, Math.floor(Number(req.nextUrl.searchParams.get("index") ?? 0) || 0));
+  const targetFile = files[idx];
+  if (!targetFile) return new NextResponse(null, { status: 404 });
 
-  const abs = resolveHostedFile(project.delivery_file);
+  const abs = resolveHostedFile(targetFile.path);
   if (!abs || !fs.existsSync(/*turbopackIgnore: true*/ abs))
     return new NextResponse(null, { status: 404 });
 
@@ -179,18 +191,69 @@ export async function GET(
 
   const db = getDb();
   const project = db
-    .prepare("SELECT title, delivery_url, delivery_file FROM projects WHERE id = ?")
+    .prepare(
+      "SELECT title, delivery_url, delivery_code, delivery_file, delivery_files, delivery_links FROM projects WHERE id = ?"
+    )
     .get(grant.project_id) as
-    | { title: string; delivery_url: string | null; delivery_file: string | null }
+    | {
+        title: string;
+        delivery_url: string | null;
+        delivery_code: string | null;
+        delivery_file: string | null;
+        delivery_files: string | null;
+        delivery_links: string | null;
+      }
     | undefined;
 
   if (!project) {
     return errorPage("项目不存在", "该项目已被删除。", 404);
   }
 
+  const files = normalizeDeliveryFiles(
+    project.delivery_files,
+    project.delivery_file
+  );
+  const links = normalizeDeliveryLinks(
+    project.delivery_links,
+    project.delivery_url,
+    project.delivery_code
+  );
+
+  // 多渠道路由：
+  //   ?channel=file&index=N -> 指定站内托管文件
+  //   ?channel=link&index=N -> 指定外链网盘渠道
+  //   省略 channel -> 兼容历史链接（优先站内首文件，其次首条外链）
+  const channel = req.nextUrl.searchParams.get("channel") || "";
+  const idx = Math.max(
+    0,
+    Math.floor(Number(req.nextUrl.searchParams.get("index") ?? 0) || 0)
+  );
+
+  const selectedFile =
+    channel === "link"
+      ? undefined
+      : channel === "file"
+        ? files[idx]
+        : files[0];
+  const selectedLink =
+    channel === "file"
+      ? undefined
+      : channel === "link"
+        ? links[idx]
+        : selectedFile
+          ? undefined
+          : links[0];
+
+  if (channel === "file" && !selectedFile) {
+    return errorPage("文件不存在", "请求的交付文件不存在或已被移除。", 404);
+  }
+  if (channel === "link" && !selectedLink) {
+    return errorPage("外链渠道不存在", "请求的网盘渠道不存在或已被移除。", 404);
+  }
+
   // —— 方式一：站内托管文件（支持 HTTP Range 断点续传，文件路径不外泄）——
-  if (project.delivery_file) {
-    const abs = resolveHostedFile(project.delivery_file);
+  if (selectedFile) {
+    const abs = resolveHostedFile(selectedFile.path);
     if (!abs) {
       return errorPage("文件路径非法", "请联系管理员检查交付配置。", 400);
     }
@@ -313,7 +376,7 @@ export async function GET(
     );
   }
 
-  if (project.delivery_url) {
+  if (selectedLink) {
     // 同样先占名额：否则「限次 1 次」的外链可被并发点开多次
     if (!tryConsumeDownload(grant)) {
       const fresh = findGrantByToken(token) ?? grant;
@@ -326,7 +389,7 @@ export async function GET(
       );
     }
     recordDownload(grant, ip, ua, "success");
-    return NextResponse.redirect(project.delivery_url, {
+    return NextResponse.redirect(selectedLink.url, {
       status: 302,
       headers: { "Cache-Control": "private, no-store" },
     });

@@ -1,11 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DetailEditor from "@/components/admin/DetailEditor";
+import DeliveryEditor from "@/components/admin/DeliveryEditor";
 import ImportExportPanel from "@/components/admin/ImportExportPanel";
 import BilibiliPlayerModal from "@/components/BilibiliPlayerModal";
 import { parseVideoSource } from "@/lib/video";
+import {
+  normalizeDeliveryFiles,
+  normalizeDeliveryLinks,
+  type DeliveryFileItem,
+  type DeliveryLinkItem,
+} from "@/lib/delivery";
 import {
   emptyDetail,
   isEmptyDetail,
@@ -14,12 +21,7 @@ import {
 } from "@/lib/detail";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_DELIVERY_BYTES = 200 * 1024 * 1024;
 const MAX_GALLERY_COUNT = 20;
-
-function formatMb(bytes: number): string {
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
 
 type ProjectRow = {
   id: string;
@@ -38,6 +40,8 @@ type ProjectRow = {
   delivery_code: string | null;
   delivery_note: string | null;
   delivery_file: string | null;
+  delivery_files?: DeliveryFileItem[];
+  delivery_links?: DeliveryLinkItem[];
   delivery_expire_days: number | null;
   delivery_max_downloads: number | null;
   demo_url: string | null;
@@ -62,10 +66,9 @@ const EMPTY_FORM = {
   status: "draft",
   cover: "",
   gallery: [] as string[],
-  deliveryUrl: "",
-  deliveryCode: "",
   deliveryNote: "",
-  deliveryFile: "",
+  deliveryFiles: [] as DeliveryFileItem[],
+  deliveryLinks: [] as DeliveryLinkItem[],
   deliveryExpireDays: 0,
   deliveryMaxDownloads: 0,
   detail: emptyDetail(),
@@ -88,15 +91,7 @@ export default function ProjectsManager() {
     total: number;
   } | null>(null);
   const [deliveryUploading, setDeliveryUploading] = useState(false);
-  const [deliveryProgress, setDeliveryProgress] = useState<{
-    percent: number;
-    loaded: number;
-    total: number;
-  } | null>(null);
-  const deliveryXhrRef = useRef<XMLHttpRequest | null>(null);
-  const [dragZone, setDragZone] = useState<"cover" | "gallery" | "delivery" | null>(
-    null
-  );
+  const [dragZone, setDragZone] = useState<"cover" | "gallery" | null>(null);
   const [error, setError] = useState("");
   const [searchQ, setSearchQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -144,12 +139,7 @@ export default function ProjectsManager() {
     if (isDirty && !confirm("有尚未保存的修改，确定放弃并关闭吗？")) {
       return;
     }
-    if (deliveryXhrRef.current) {
-      deliveryXhrRef.current.abort();
-      deliveryXhrRef.current = null;
-    }
     setDeliveryUploading(false);
-    setDeliveryProgress(null);
     setFormOpen(false);
   }
 
@@ -190,10 +180,13 @@ export default function ProjectsManager() {
       status: p.status,
       cover: p.cover ?? "",
       gallery: p.gallery ?? [],
-      deliveryUrl: p.delivery_url ?? "",
-      deliveryCode: p.delivery_code ?? "",
       deliveryNote: p.delivery_note ?? "",
-      deliveryFile: p.delivery_file ?? "",
+      deliveryFiles: normalizeDeliveryFiles(p.delivery_files, p.delivery_file),
+      deliveryLinks: normalizeDeliveryLinks(
+        p.delivery_links,
+        p.delivery_url,
+        p.delivery_code
+      ),
       deliveryExpireDays: p.delivery_expire_days ?? 0,
       deliveryMaxDownloads: p.delivery_max_downloads ?? 0,
       detail: normalizeDetail(p.detail),
@@ -319,88 +312,6 @@ export default function ProjectsManager() {
     }
   }
 
-  // 交付文件：使用 XHR 支持实时进度条与取消上传
-  function uploadDeliveryFile(file: File) {
-    if (file.size === 0) {
-      setError("交付文件内容为空");
-      return;
-    }
-    if (file.size > MAX_DELIVERY_BYTES) {
-      setError("交付文件不能超过 200MB");
-      return;
-    }
-
-    if (deliveryXhrRef.current) {
-      deliveryXhrRef.current.abort();
-    }
-
-    setDeliveryUploading(true);
-    setDeliveryProgress({ percent: 0, loaded: 0, total: file.size });
-    setError("");
-
-    const fd = new FormData();
-    fd.append("file", file);
-    fd.append("projectId", editingId ?? "");
-
-    const xhr = new XMLHttpRequest();
-    deliveryXhrRef.current = xhr;
-
-    xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable) {
-        setDeliveryProgress({
-          percent: Math.min(100, Math.round((ev.loaded / ev.total) * 100)),
-          loaded: ev.loaded,
-          total: ev.total,
-        });
-      }
-    };
-
-    xhr.onload = () => {
-      deliveryXhrRef.current = null;
-      setDeliveryUploading(false);
-      setDeliveryProgress(null);
-      try {
-        const data = JSON.parse(xhr.responseText || "{}");
-        if (xhr.status >= 200 && xhr.status < 300 && data.path) {
-          setForm((f) => ({ ...f, deliveryFile: data.path }));
-        } else {
-          setError(data.error || `上传失败（HTTP ${xhr.status}）`);
-        }
-      } catch {
-        setError("上传失败，服务端响应异常");
-      }
-    };
-
-    xhr.onerror = () => {
-      deliveryXhrRef.current = null;
-      setDeliveryUploading(false);
-      setDeliveryProgress(null);
-      setError("网络错误，交付文件上传失败");
-    };
-
-    xhr.onabort = () => {
-      deliveryXhrRef.current = null;
-      setDeliveryUploading(false);
-      setDeliveryProgress(null);
-    };
-
-    xhr.open("POST", "/api/admin/delivery-upload");
-    xhr.send(fd);
-  }
-
-  function cancelDeliveryUpload() {
-    if (deliveryXhrRef.current) {
-      deliveryXhrRef.current.abort();
-    }
-  }
-
-  function handleDeliveryUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    uploadDeliveryFile(file);
-    e.target.value = "";
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -420,10 +331,9 @@ export default function ProjectsManager() {
       videoId: form.videoId || null,
       demoUrl: form.demoUrl || null,
       status: form.status,
-      deliveryUrl: form.deliveryUrl || null,
-      deliveryCode: form.deliveryCode || null,
       deliveryNote: form.deliveryNote || null,
-      deliveryFile: form.deliveryFile || null,
+      deliveryFiles: form.deliveryFiles,
+      deliveryLinks: form.deliveryLinks,
       deliveryExpireDays: form.deliveryExpireDays,
       deliveryMaxDownloads: form.deliveryMaxDownloads,
       detail: form.detail,
@@ -658,19 +568,43 @@ export default function ProjectsManager() {
                   </td>
                   <td className="px-4 py-3 text-ink-soft">{p.price || "—"}</td>
                   <td className="px-4 py-3">
-                    {p.delivery_file ? (
-                      <span className="rounded-md bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
-                        站内托管
-                      </span>
-                    ) : p.delivery_url || p.delivery_note || p.delivery_code ? (
-                      <span className="rounded-md bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">
-                        外链
-                      </span>
-                    ) : (
-                      <span className="rounded-md bg-line px-2 py-0.5 text-xs font-medium text-muted">
-                        未配置
-                      </span>
-                    )}
+                    {(() => {
+                      const fCount = normalizeDeliveryFiles(
+                        p.delivery_files,
+                        p.delivery_file
+                      ).length;
+                      const lCount = normalizeDeliveryLinks(
+                        p.delivery_links,
+                        p.delivery_url,
+                        p.delivery_code
+                      ).length;
+                      if (fCount > 0 && lCount > 0) {
+                        return (
+                          <span className="rounded-md bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
+                            站内({fCount}) + 外链({lCount})
+                          </span>
+                        );
+                      }
+                      if (fCount > 0) {
+                        return (
+                          <span className="rounded-md bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
+                            站内托管{fCount > 1 ? `(${fCount})` : ""}
+                          </span>
+                        );
+                      }
+                      if (lCount > 0 || p.delivery_note || p.delivery_code) {
+                        return (
+                          <span className="rounded-md bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">
+                            外链{lCount > 1 ? `(${lCount})` : ""}
+                          </span>
+                        );
+                      }
+                      return (
+                        <span className="rounded-md bg-line px-2 py-0.5 text-xs font-medium text-muted">
+                          未配置
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td className="px-4 py-3 text-ink-soft">
                     {p.views.toLocaleString()}
@@ -779,9 +713,8 @@ export default function ProjectsManager() {
                       id: "delivery",
                       label: "交付配置",
                       badge:
-                        form.deliveryFile ||
-                        form.deliveryUrl ||
-                        form.deliveryCode ||
+                        form.deliveryFiles.length > 0 ||
+                        form.deliveryLinks.length > 0 ||
                         form.deliveryNote
                           ? "已配"
                           : "未配",
@@ -1156,207 +1089,17 @@ export default function ProjectsManager() {
 
                 {/* Tab 3: 交付配置 */}
                 <div className={formTab === "delivery" ? "space-y-4" : "hidden"}>
-              {/* 交付内容 */}
-              <div className="rounded-xl border border-line bg-bg p-4">
-                <h3 className="text-sm font-semibold text-ink">📦 交付内容</h3>
-                <p className="mt-1 text-xs text-muted">
-                  兑换成功后通过限时下载链接发放。优先使用「站内托管文件」，防护更强。
-                </p>
-
-                <div className="mt-3 space-y-3">
-                  {/* 站内托管 */}
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setDragZone("delivery");
-                    }}
-                    onDragLeave={() =>
-                      setDragZone((z) => (z === "delivery" ? null : z))
-                    }
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      setDragZone(null);
-                      const f = e.dataTransfer.files?.[0];
-                      if (f && !deliveryUploading) uploadDeliveryFile(f);
-                    }}
-                    className={`rounded-lg border p-3 transition-colors ${
-                      dragZone === "delivery"
-                        ? "border-primary bg-primary-soft/30"
-                        : "border-line bg-surface"
-                    }`}
-                  >
-                    <div className="text-xs font-medium text-ink">
-                      站内托管交付文件（推荐，支持拖拽上传，≤ 200MB）
-                    </div>
-                    {form.deliveryFile ? (
-                      <div className="mt-2 flex items-center justify-between gap-2 rounded-md bg-bg px-3 py-2">
-                        <span className="truncate font-mono text-xs text-ink">
-                          {form.deliveryFile}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setForm({ ...form, deliveryFile: "" })}
-                          className="shrink-0 text-xs text-red-500 hover:underline"
-                        >
-                          移除
-                        </button>
-                      </div>
-                    ) : (
-                      <p className="mt-1 text-xs text-muted">
-                        未上传。上传后下载走本站凭证链接，网盘地址不外泄。
-                      </p>
-                    )}
-                    <input
-                      type="file"
-                      accept=".zip,.rar,.7z,.tar,.gz,.pdf,.txt,.md,.sql"
-                      onChange={handleDeliveryUpload}
-                      disabled={deliveryUploading}
-                      aria-label="上传站内托管交付文件"
-                      className="mt-2 block w-full text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
-                    />
-                    {deliveryUploading && deliveryProgress && (
-                      <div className="mt-2.5 space-y-1.5">
-                        <div className="flex items-center justify-between text-xs text-ink-soft">
-                          <span>
-                            上传中 {deliveryProgress.percent}%（
-                            {formatMb(deliveryProgress.loaded)} /{" "}
-                            {formatMb(deliveryProgress.total)}）
-                          </span>
-                          <button
-                            type="button"
-                            onClick={cancelDeliveryUpload}
-                            className="text-red-500 hover:underline"
-                          >
-                            取消上传
-                          </button>
-                        </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-line">
-                          <div
-                            className="h-full bg-primary transition-all duration-150"
-                            style={{ width: `${deliveryProgress.percent}%` }}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div>
-                    <label htmlFor="pm-delivery-url" className="mb-1 block text-xs font-medium text-ink-soft">
-                      下载 / 网盘地址（外链，可选）
-                    </label>
-                    <input
-                      id="pm-delivery-url"
-                      value={form.deliveryUrl}
-                      onChange={(e) =>
-                        setForm({ ...form, deliveryUrl: e.target.value })
-                      }
-                      placeholder="https://pan.example.com/s/xxxx"
-                      className={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="pm-delivery-code" className="mb-1 block text-xs font-medium text-ink-soft">
-                      提取码
-                    </label>
-                    <input
-                      id="pm-delivery-code"
-                      value={form.deliveryCode}
-                      onChange={(e) =>
-                        setForm({ ...form, deliveryCode: e.target.value })
-                      }
-                      placeholder="如 ab12"
-                      className={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="pm-delivery-note" className="mb-1 block text-xs font-medium text-ink-soft">
-                      交付说明
-                    </label>
-                    <textarea
-                      id="pm-delivery-note"
-                      value={form.deliveryNote}
-                      onChange={(e) =>
-                        setForm({ ...form, deliveryNote: e.target.value })
-                      }
-                      rows={2}
-                      placeholder="含源码 + 数据库脚本；解压密码 xxxx"
-                      className={inputCls}
-                    />
-                  </div>
-
-                  {/* 防护策略 */}
-                  <div className="grid grid-cols-2 gap-4 border-t border-line pt-3">
-                    <div>
-                      <label htmlFor="pm-expire-mode" className="mb-1 block text-xs font-medium text-ink-soft">
-                        下载链接有效期
-                      </label>
-                      <select
-                        id="pm-expire-mode"
-                        value={
-                          form.deliveryExpireDays < 0
-                            ? "never"
-                            : form.deliveryExpireDays === 0
-                              ? "default"
-                              : "custom"
-                        }
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setForm({
-                            ...form,
-                            deliveryExpireDays:
-                              v === "never" ? -1 : v === "default" ? 0 : 30,
-                          });
-                        }}
-                        className={inputCls}
-                      >
-                        <option value="default">跟随站点默认</option>
-                        <option value="never">永久有效</option>
-                        <option value="custom">自定义天数</option>
-                      </select>
-                      {form.deliveryExpireDays > 0 && (
-                        <input
-                          type="number"
-                          min={1}
-                          aria-label="自定义有效天数"
-                          value={form.deliveryExpireDays}
-                          onChange={(e) =>
-                            setForm({
-                              ...form,
-                              deliveryExpireDays: Math.max(
-                                1,
-                                Number(e.target.value) || 1
-                              ),
-                            })
-                          }
-                          className={`${inputCls} mt-2`}
-                          placeholder="天数"
-                        />
-                      )}
-                    </div>
-                    <div>
-                      <label htmlFor="pm-max-downloads" className="mb-1 block text-xs font-medium text-ink-soft">
-                        下载次数上限（0 = 不限）
-                      </label>
-                      <input
-                        id="pm-max-downloads"
-                        type="number"
-                        min={0}
-                        value={form.deliveryMaxDownloads}
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            deliveryMaxDownloads: Math.max(
-                              0,
-                              Number(e.target.value) || 0
-                            ),
-                          })
-                        }
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
+                  <DeliveryEditor
+                    projectId={editingId}
+                    files={form.deliveryFiles}
+                    links={form.deliveryLinks}
+                    note={form.deliveryNote}
+                    expireDays={form.deliveryExpireDays}
+                    maxDownloads={form.deliveryMaxDownloads}
+                    onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+                    onUploadingChange={setDeliveryUploading}
+                    onError={setError}
+                  />
                 </div>
 
                 {/* Tab 2: 详情内容模块 */}

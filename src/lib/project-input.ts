@@ -1,5 +1,11 @@
 import { detailToColumn } from "./detail";
 import { normalizeVideoInput } from "./video";
+import {
+  deliveryFilesToColumn,
+  deliveryLinksToColumn,
+  normalizeDeliveryFiles,
+  normalizeDeliveryLinks,
+} from "./delivery";
 
 // 后台项目表单 -> 数据库字段的统一解析（POST / PUT 共用，避免两处漂移）
 
@@ -18,6 +24,8 @@ export type ParsedProject = {
   deliveryCode: string | null;
   deliveryNote: string | null;
   deliveryFile: string | null;
+  deliveryFiles: string | null;
+  deliveryLinks: string | null;
   deliveryExpireDays: number;
   deliveryMaxDownloads: number;
   demoUrl: string | null;
@@ -86,16 +94,24 @@ export function parseProjectInput(
     .map((g) => imageRefOrNull(g))
     .filter((g): g is string => Boolean(g));
 
-  // 交付文件只允许 storage/delivery 下的相对路径
-  let deliveryFile = trimOrNull(body.deliveryFile);
-  if (deliveryFile) {
-    const normalized = deliveryFile.replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!normalized.startsWith("delivery/") || normalized.includes("..")) {
-      deliveryFile = null;
-    } else {
-      deliveryFile = normalized;
-    }
-  }
+  // 多站内托管文件 + 多外链渠道（兼容旧版单字段提交；首项镜像写回旧列以兼容既有统计与导出）
+  const hasExplicitFiles = Array.isArray(body.deliveryFiles);
+  const deliveryFilesArr = normalizeDeliveryFiles(
+    hasExplicitFiles ? body.deliveryFiles : [],
+    hasExplicitFiles ? null : trimOrNull(body.deliveryFile)
+  );
+  const deliveryFile = deliveryFilesArr[0]?.path ?? null;
+
+  const hasExplicitLinks = Array.isArray(body.deliveryLinks);
+  const deliveryLinksArr = normalizeDeliveryLinks(
+    hasExplicitLinks ? body.deliveryLinks : [],
+    hasExplicitLinks ? null : httpUrlOrNull(body.deliveryUrl),
+    hasExplicitLinks ? null : trimOrNull(body.deliveryCode)
+  );
+  const deliveryUrl = deliveryLinksArr[0]?.url ?? null;
+  const deliveryCode =
+    deliveryLinksArr[0]?.code ??
+    (hasExplicitLinks ? null : trimOrNull(body.deliveryCode));
 
   const status = String(body.status ?? "published");
   const category = String(body.category ?? "featured").trim() || "featured";
@@ -119,10 +135,12 @@ export function parseProjectInput(
       status: status === "draft" ? "draft" : "published",
       updatedAt:
         isoDateOrNull(body.updatedAt) ?? new Date().toISOString().slice(0, 10),
-      deliveryUrl: httpUrlOrNull(body.deliveryUrl),
-      deliveryCode: trimOrNull(body.deliveryCode),
+      deliveryUrl,
+      deliveryCode,
       deliveryNote: trimOrNull(body.deliveryNote),
       deliveryFile,
+      deliveryFiles: deliveryFilesToColumn(deliveryFilesArr),
+      deliveryLinks: deliveryLinksToColumn(deliveryLinksArr),
       deliveryExpireDays: expireDaysInt(body.deliveryExpireDays),
       deliveryMaxDownloads: nonNegativeInt(body.deliveryMaxDownloads, 0),
       demoUrl: httpUrlOrNull(body.demoUrl),
