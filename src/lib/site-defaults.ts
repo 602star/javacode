@@ -49,6 +49,11 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   // 交付防护默认策略（0 = 不限制）
   download_expire_days: "30",
   download_max_downloads: "0",
+  // 默认发卡/购买直达链接（项目未单独设置时回退使用）
+  default_purchase_url: "",
+  // 发卡平台自动领码 API
+  issue_api_enabled: "false",
+  issue_api_secret: "",
   // —— 可观测性与告警推送（Bark）——
   bark_enabled: "false",
   bark_url: "https://api.day.app",
@@ -60,6 +65,8 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   obs_login_audit_days: "180",
   obs_metrics_days: "14",
   obs_alerts_days: "90",
+  // 自动在线备份
+  auto_backup_enabled: "true",
   // —— 自更新配置（私有仓库 Release）——
   update_repo: "",
   update_channel: "stable",
@@ -200,7 +207,27 @@ export const SETTING_FIELDS: Array<{
   {
     key: "download_max_downloads",
     label: "下载链接默认次数上限",
-    hint: "单条凭证最多下载次数，0 = 不限制",
+    hint: "单条凭证每个文件/渠道最多下载次数，0 = 不限制",
+    group: "通知与交付",
+  },
+  {
+    key: "default_purchase_url",
+    label: "默认发卡 / 购买地址（选填）",
+    hint: "如面包多/爱发电/发卡网主页地址。项目详情页未单独填写购买链接时将展示此入口",
+    group: "通知与交付",
+  },
+  {
+    key: "issue_api_enabled",
+    label: "启用发卡自动领码 API",
+    type: "bool",
+    hint: "开启后允许第三方发卡平台调用 POST /api/integration/issue-code 自动原子领码（支持按订单号幂等）",
+    group: "通知与交付",
+  },
+  {
+    key: "issue_api_secret",
+    label: "发卡 API 密钥（Bearer / X-Api-Key）",
+    type: "password",
+    hint: "请设置 24 位以上随机强密钥，调用时放在 Authorization: Bearer <密钥> 或 X-Api-Key 请求头中",
     group: "通知与交付",
   },
 
@@ -241,6 +268,13 @@ export const SETTING_FIELDS: Array<{
     key: "obs_login_audit_days",
     label: "登录审计保留天数",
     hint: "默认 180 天，满足安全合规追溯",
+    group: "监控与告警",
+  },
+  {
+    key: "auto_backup_enabled",
+    label: "启用每日自动在线备份",
+    type: "bool",
+    hint: "开启后后台调度器每天自动执行一次 SQLite 在线备份，并按 BACKUP_KEEP（默认 30 份）自动轮转清理旧备份",
     group: "监控与告警",
   },
   {

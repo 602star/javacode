@@ -104,7 +104,9 @@ export async function POST(req: NextRequest) {
 
   let body: {
     mode?: string;
+    codeType?: string;
     projectId?: string;
+    bundleProjectIds?: string[];
     count?: number;
     prefix?: string;
     codes?: string[];
@@ -119,12 +121,48 @@ export async function POST(req: NextRequest) {
 
   const db = getDb();
   const mode = body.mode === "import" ? "import" : "generate";
-  const projectId = String(body.projectId ?? "");
-  const project = db
-    .prepare("SELECT id FROM projects WHERE id = ?")
-    .get(projectId) as { id: string } | undefined;
-  if (!project) {
-    return NextResponse.json({ error: "请选择有效的项目" }, { status: 400 });
+  const codeType: "single" | "bundle" | "any" =
+    body.codeType === "bundle"
+      ? "bundle"
+      : body.codeType === "any"
+        ? "any"
+        : "single";
+
+  let projectId = String(body.projectId ?? "").trim();
+  let bundleIdsJson: string | null = null;
+
+  if (codeType === "any") {
+    projectId = "*";
+  } else if (codeType === "bundle") {
+    const rawIds = Array.isArray(body.bundleProjectIds)
+      ? Array.from(
+          new Set(
+            body.bundleProjectIds.map((x) => String(x ?? "").trim()).filter(Boolean)
+          )
+        )
+      : [];
+    if (rawIds.length < 2) {
+      return NextResponse.json(
+        { error: "套餐合集码请至少选择 2 个项目" },
+        { status: 400 }
+      );
+    }
+    const placeholders = rawIds.map(() => "?").join(",");
+    const found = db
+      .prepare(`SELECT id FROM projects WHERE id IN (${placeholders})`)
+      .all(...rawIds) as Array<{ id: string }>;
+    if (found.length !== rawIds.length) {
+      return NextResponse.json({ error: "套餐中包含不存在的项目" }, { status: 400 });
+    }
+    projectId = rawIds[0];
+    bundleIdsJson = JSON.stringify(rawIds);
+  } else {
+    const project = db
+      .prepare("SELECT id FROM projects WHERE id = ?")
+      .get(projectId) as { id: string } | undefined;
+    if (!project) {
+      return NextResponse.json({ error: "请选择有效的项目" }, { status: 400 });
+    }
   }
 
   const note = String(body.note ?? "").trim().slice(0, 100) || null;
@@ -144,7 +182,7 @@ export async function POST(req: NextRequest) {
   }
 
   const insert = db.prepare(
-    "INSERT OR IGNORE INTO redeem_codes (code, project_id, note, expires_at) VALUES (?, ?, ?, ?)"
+    "INSERT OR IGNORE INTO redeem_codes (code, project_id, code_type, bundle_project_ids, note, expires_at) VALUES (?, ?, ?, ?, ?, ?)"
   );
 
   if (mode === "import") {
@@ -160,7 +198,7 @@ export async function POST(req: NextRequest) {
     let inserted = 0;
     const t = db.transaction(() => {
       for (const c of codes) {
-        const r = insert.run(c, projectId, note, expiresAt);
+        const r = insert.run(c, projectId, codeType, bundleIdsJson, note, expiresAt);
         if (r.changes > 0) inserted += 1;
       }
     });
@@ -169,7 +207,7 @@ export async function POST(req: NextRequest) {
       session,
       "code.import",
       projectId,
-      `导入 ${inserted} 条，跳过 ${codes.length - inserted} 条${note ? `（备注：${note}）` : ""}`,
+      `导入 ${inserted} 条（类型 ${codeType}），跳过 ${codes.length - inserted} 条${note ? `（备注：${note}）` : ""}`,
       getClientIp(req)
     );
     return NextResponse.json({
@@ -186,7 +224,7 @@ export async function POST(req: NextRequest) {
   const t = db.transaction(() => {
     for (let i = 0; i < count; i++) {
       const code = randomCode(prefix);
-      const r = insert.run(code, projectId, note, expiresAt);
+      const r = insert.run(code, projectId, codeType, bundleIdsJson, note, expiresAt);
       if (r.changes > 0) generated.push(code);
     }
   });
@@ -195,7 +233,7 @@ export async function POST(req: NextRequest) {
     session,
     "code.generate",
     projectId,
-    `生成 ${generated.length} 条（前缀 ${prefix}）`,
+    `生成 ${generated.length} 条（类型 ${codeType}，前缀 ${prefix}）`,
     getClientIp(req)
   );
   return NextResponse.json({ ok: true, count: generated.length, codes: generated });

@@ -10,12 +10,14 @@ import {
 import {
   checkGrantState,
   findGrantByToken,
+  getItemDownloadRecord,
   recordDownload,
-  releaseDownload,
-  tryConsumeDownload,
+  releaseItemDownload,
+  tryConsumeItemDownload,
   type GrantRow,
 } from "@/lib/grants";
 import { getClientIp } from "@/lib/rate-limit";
+import { getSettings } from "@/lib/settings";
 
 // 站内托管交付文件目录（不在 public 下，必须凭有效凭证才能取）
 const STORAGE_DIR = process.env.APP_STORAGE_DIR
@@ -37,23 +39,70 @@ const MIME_BY_EXT: Record<string, string> = {
   ".sql": "application/sql",
 };
 
-function errorPage(title: string, message: string, status: number) {
+/** 优先使用管理员填写的展示名 + 原扩展名，回退到去时间戳前缀的存储文件名 */
+function resolveDownloadFilename(label: string | undefined, absPath: string): string {
+  const ext = path.extname(absPath);
+  const cleanLabel = (label ?? "")
+    .trim()
+    .replace(/["\\/\r\n:*?<>|]/g, "_")
+    .slice(0, 100);
+  if (cleanLabel) {
+    if (ext && !cleanLabel.toLowerCase().endsWith(ext.toLowerCase())) {
+      return `${cleanLabel}${ext}`;
+    }
+    return cleanLabel;
+  }
+  return path
+    .basename(absPath)
+    .replace(/^\d{10,}-/, "")
+    .replace(/["\\\r\n]/g, "_");
+}
+
+function errorPage(
+  title: string,
+  message: string,
+  status: number,
+  options?: { allowRenewalHint?: boolean; token?: string }
+) {
   const esc = (s: string) =>
     s
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  let contactHint = "";
+  try {
+    const s = getSettings();
+    if (s.contact_text) {
+      contactHint = s.contact_text;
+    }
+  } catch {
+    // ignore
+  }
+  const renewBtn =
+    options?.allowRenewalHint && options?.token
+      ? `<a href="/account?renew=${encodeURIComponent(options.token)}" style="display:inline-block;margin-top:20px;margin-right:8px;padding:10px 18px;border-radius:10px;background:#e05c2a;color:#fff;text-decoration:none;font-size:14px;font-weight:600">申请续期 / 重置次数</a>`
+      : "";
+  const accountBtnStyle = renewBtn
+    ? "display:inline-block;margin-top:20px;padding:10px 18px;border-radius:10px;border:1px solid #e5ddd5;background:#fff;color:#2b2320;text-decoration:none;font-size:14px;font-weight:600"
+    : "display:inline-block;margin-top:20px;padding:10px 18px;border-radius:10px;background:#e05c2a;color:#fff;text-decoration:none;font-size:14px;font-weight:600";
+
   const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title></head>
 <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#faf7f4;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#2b2320">
-  <div style="max-width:420px;padding:32px;text-align:center">
+  <div style="max-width:440px;padding:32px;text-align:center">
     <div style="font-size:40px">🔒</div>
     <h1 style="margin:16px 0 8px;font-size:20px">${esc(title)}</h1>
     <p style="margin:0;color:#6b625c;line-height:1.7;font-size:14px">${esc(message)}</p>
-    <a href="/account" style="display:inline-block;margin-top:20px;padding:10px 18px;border-radius:10px;background:#e05c2a;color:#fff;text-decoration:none;font-size:14px;font-weight:600">前往我的兑换</a>
+    <div>
+      ${renewBtn}
+      <a href="/account" style="${accountBtnStyle}">前往我的兑换</a>
+    </div>
+    <p style="margin-top:16px;font-size:12px;color:#8c827a">
+      ${contactHint ? `${esc(contactHint)} · ` : ""}<a href="/#custom" style="color:#e05c2a;text-decoration:underline">联系客服处理</a>
+    </p>
   </div>
 </body></html>`;
   return new NextResponse(html, {
@@ -102,17 +151,25 @@ function parseRangeHeader(
 }
 
 /** 判断是否为最近一次合法下载的续传分片（非 0 起始字节、凭证未撤销未过期、在续传窗口内） */
-function isValidContinuation(grant: GrantRow, startByte: number): boolean {
+function isValidContinuation(
+  grant: GrantRow,
+  itemKey: string,
+  startByte: number
+): boolean {
   if (startByte <= 0) return false;
   if (grant.revoked) return false;
-  if (grant.download_count <= 0 || !grant.last_download_at) return false;
 
   // 检查是否已过期
-  const state = checkGrantState({ ...grant, max_downloads: 0 });
+  const state = checkGrantState(grant, { ignoreDownloadLimit: true });
   if (!state.ok) return false;
 
+  const itemRec = getItemDownloadRecord(grant.id, itemKey);
+  const lastAt = itemRec?.last_download_at ?? grant.last_download_at;
+  const count = itemRec?.download_count ?? grant.download_count;
+  if (count <= 0 || !lastAt) return false;
+
   // SQLite localtime 格式 "YYYY-MM-DD HH:MM:SS" 转为本地 Date
-  const lastMs = Date.parse(grant.last_download_at.replace(" ", "T"));
+  const lastMs = Date.parse(lastAt.replace(" ", "T"));
   if (!Number.isFinite(lastMs)) return false;
   return Date.now() - lastMs <= RESUME_GRACE_MS;
 }
@@ -133,7 +190,7 @@ export async function HEAD(
   const grant = findGrantByToken(token);
   if (!grant) return new NextResponse(null, { status: 404 });
 
-  const state = checkGrantState(grant);
+  const state = checkGrantState(grant, { ignoreDownloadLimit: true });
   if (!state.ok) {
     return new NextResponse(null, {
       status: state.reason === "expired" ? 410 : 403,
@@ -153,6 +210,11 @@ export async function HEAD(
   const targetFile = files[idx];
   if (!targetFile) return new NextResponse(null, { status: 404 });
 
+  const itemRec = getItemDownloadRecord(grant.id, `file:${targetFile.path}`);
+  if (grant.max_downloads > 0 && (itemRec?.download_count ?? 0) >= grant.max_downloads) {
+    return new NextResponse(null, { status: 403 });
+  }
+
   const abs = resolveHostedFile(targetFile.path);
   if (!abs || !fs.existsSync(/*turbopackIgnore: true*/ abs))
     return new NextResponse(null, { status: 404 });
@@ -160,7 +222,7 @@ export async function HEAD(
   const stat = fs.statSync(/*turbopackIgnore: true*/ abs);
   const ext = path.extname(abs).toLowerCase();
   const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
-  const downloadName = path.basename(abs).replace(/["\\\r\n]/g, "_");
+  const downloadName = resolveDownloadFilename(targetFile.label, abs);
 
   return new NextResponse(null, {
     status: 200,
@@ -279,42 +341,39 @@ export async function GET(
       });
     }
 
+    const itemKey = `file:${selectedFile.path}`;
     const isContinuation =
       parsedRange.kind === "valid" &&
-      isValidContinuation(grant, parsedRange.range.start);
+      isValidContinuation(grant, itemKey, parsedRange.range.start);
 
     if (!isContinuation) {
-      const state = checkGrantState(grant);
-      if (!state.ok) {
-        recordDownload(grant, ip, ua, "denied");
+      // 先原子占用该文件的下载名额再串流（多文件独立计次，并发安全）
+      const consumed = tryConsumeItemDownload(grant, itemKey);
+      if (!consumed.ok) {
+        recordDownload(grant, ip, ua, "denied", {
+          channel: "file",
+          itemLabel: selectedFile.label,
+        });
         return errorPage(
-          state.reason === "expired"
+          consumed.reason === "expired"
             ? "下载链接已过期"
-            : state.reason === "revoked"
+            : consumed.reason === "revoked"
               ? "下载凭证已被撤销"
               : "下载次数已达上限",
-          `${state.message}。如需继续获取，请联系站点管理员重新发放。`,
-          state.reason === "expired" ? 410 : 403
+          `${consumed.message}。如需继续获取，可在线提交续期申请或联系站点管理员。`,
+          consumed.reason === "expired" ? 410 : 403,
+          { allowRenewalHint: consumed.reason !== "revoked", token }
         );
       }
-
-      // 先原子占用名额再串流：并发下只有一个请求能占成功，限次才真正生效
-      if (!tryConsumeDownload(grant)) {
-        const fresh = findGrantByToken(token) ?? grant;
-        const s = checkGrantState(fresh);
-        recordDownload(fresh, ip, ua, "denied");
-        return errorPage(
-          s.ok ? "下载次数已达上限" : "无法下载",
-          `${s.ok ? "下载次数已达上限" : s.message}。如需继续获取，请联系站点管理员重新发放。`,
-          !s.ok && s.reason === "expired" ? 410 : 403
-        );
-      }
-      recordDownload(grant, ip, ua, "success");
+      recordDownload(grant, ip, ua, "success", {
+        channel: "file",
+        itemLabel: selectedFile.label,
+      });
     }
 
     const ext = path.extname(abs).toLowerCase();
     const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
-    const downloadName = path.basename(abs).replace(/["\\\r\n]/g, "_");
+    const downloadName = resolveDownloadFilename(selectedFile.label, abs);
 
     try {
       if (parsedRange.kind === "valid") {
@@ -356,39 +415,35 @@ export async function GET(
         },
       });
     } catch {
-      if (!isContinuation) releaseDownload(grant);
+      if (!isContinuation) releaseItemDownload(grant, itemKey);
       return errorPage("文件读取失败", "交付文件暂时不可读，请稍后重试。", 500);
     }
   }
 
   // —— 方式二：外部网盘 / 下载地址（记录后跳转）——
-  const state = checkGrantState(grant);
-  if (!state.ok) {
-    recordDownload(grant, ip, ua, "denied");
-    return errorPage(
-      state.reason === "expired"
-        ? "下载链接已过期"
-        : state.reason === "revoked"
-          ? "下载凭证已被撤销"
-          : "下载次数已达上限",
-      `${state.message}。如需继续获取，请联系站点管理员重新发放。`,
-      state.reason === "expired" ? 410 : 403
-    );
-  }
-
   if (selectedLink) {
-    // 同样先占名额：否则「限次 1 次」的外链可被并发点开多次
-    if (!tryConsumeDownload(grant)) {
-      const fresh = findGrantByToken(token) ?? grant;
-      const s = checkGrantState(fresh);
-      recordDownload(fresh, ip, ua, "denied");
+    const itemKey = `link:${selectedLink.url}`;
+    const consumed = tryConsumeItemDownload(grant, itemKey);
+    if (!consumed.ok) {
+      recordDownload(grant, ip, ua, "denied", {
+        channel: "link",
+        itemLabel: selectedLink.label,
+      });
       return errorPage(
-        s.ok ? "下载次数已达上限" : "无法下载",
-        `${s.ok ? "下载次数已达上限" : s.message}。如需继续获取，请联系站点管理员重新发放。`,
-        !s.ok && s.reason === "expired" ? 410 : 403
+        consumed.reason === "expired"
+          ? "下载链接已过期"
+          : consumed.reason === "revoked"
+            ? "下载凭证已被撤销"
+            : "下载次数已达上限",
+        `${consumed.message}。如需继续获取，可在线提交续期申请或联系站点管理员。`,
+        consumed.reason === "expired" ? 410 : 403,
+        { allowRenewalHint: consumed.reason !== "revoked", token }
       );
     }
-    recordDownload(grant, ip, ua, "success");
+    recordDownload(grant, ip, ua, "success", {
+      channel: "link",
+      itemLabel: selectedLink.label,
+    });
     return NextResponse.redirect(selectedLink.url, {
       status: 302,
       headers: { "Cache-Control": "private, no-store" },

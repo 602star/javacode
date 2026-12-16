@@ -3,6 +3,7 @@ import Link from "next/link";
 import RedeemForm from "@/components/RedeemForm";
 import FaqSection from "@/components/FaqSection";
 import { getUserSession } from "@/lib/user-auth";
+import { listFaqs } from "@/lib/faqs";
 
 export const metadata: Metadata = {
   title: "兑换码兑换 - 青戈技术小栈",
@@ -11,8 +12,15 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function RedeemPage() {
+export default async function RedeemPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ code?: string }>;
+}) {
   const user = await getUserSession();
+  const sp = await searchParams;
+  const initialCode = (sp?.code ?? "").trim().toUpperCase();
+  const faqs = listFaqs(true).map((f) => ({ q: f.question, a: f.answer }));
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6">
@@ -26,7 +34,10 @@ export default async function RedeemPage() {
       </div>
 
       <div className="mt-10 rounded-2xl border border-line bg-surface p-6 shadow-sm sm:p-8">
-        <RedeemForm initialEmail={user?.email ?? ""} />
+        <RedeemForm
+          initialEmail={user?.email ?? ""}
+          initialCode={initialCode}
+        />
       </div>
 
       <div className="mt-8 text-center">
@@ -38,7 +49,7 @@ export default async function RedeemPage() {
         </Link>
       </div>
 
-      <FaqSection compact title="兑换常见问题" />
+      <FaqSection compact title="兑换常见问题" items={faqs} />
     </div>
   );
 }

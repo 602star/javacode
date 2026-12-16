@@ -105,11 +105,14 @@ export async function POST(req: NextRequest) {
 
   const db = getDb();
   const projectRow = db
-    .prepare("SELECT id, title, delivery_expire_days, delivery_max_downloads FROM projects WHERE id = ?")
+    .prepare(
+      "SELECT id, title, price, delivery_expire_days, delivery_max_downloads FROM projects WHERE id = ?"
+    )
     .get(projectId) as
     | {
         id: string;
         title: string;
+        price: string | null;
         delivery_expire_days: number | null;
         delivery_max_downloads: number | null;
       }
@@ -140,9 +143,15 @@ export async function POST(req: NextRequest) {
           Number(settings.download_max_downloads)
         );
 
+  const parsedPrice = projectRow.price
+    ? Number(String(projectRow.price).match(/(\d+(?:\.\d+)?)/)?.[1] ?? 0)
+    : null;
+
   const grant = createGrant({
     projectId: projectRow.id,
     userId: user?.id ?? null,
+    email: emailRaw || user?.email || null,
+    priceSnapshot: parsedPrice && Number.isFinite(parsedPrice) ? parsedPrice : null,
     code: null,
     expireDays,
     maxDownloads,
@@ -188,7 +197,7 @@ export async function POST(req: NextRequest) {
     if (fullProj?.deliveryNote) lines.push(`通用说明：${fullProj.deliveryNote}`);
     if (grant.expires_at) lines.push(`链接有效期至：${grant.expires_at}`);
     if (grant.max_downloads > 0)
-      lines.push(`下载次数上限：${grant.max_downloads} 次（所有渠道共用）`);
+      lines.push(`下载次数上限：每个文件/渠道 ${grant.max_downloads} 次`);
     if (user) {
       lines.push("", `你也可以登录账号在「我的兑换」中查看：${base}/account`);
     }

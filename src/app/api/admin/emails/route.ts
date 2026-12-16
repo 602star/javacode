@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
-import { isMailConfigured } from "@/lib/mailer";
+import { isMailConfigured, resendFailedOutboxEmails } from "@/lib/mailer";
+import { logAdmin } from "@/lib/admin-log";
+import { getClientIp } from "@/lib/rate-limit";
 
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 200;
@@ -53,4 +55,27 @@ export async function GET(req: NextRequest) {
     pageSize,
     configured: isMailConfigured(),
   });
+}
+
+/** 批量重发失败/未发邮件（单次最多 30 封） */
+export async function POST(req: NextRequest) {
+  const session = await requireAdmin();
+  if (!session) return unauthorized();
+
+  if (!isMailConfigured()) {
+    return NextResponse.json(
+      { error: "未配置 SMTP，请先在站点设置中配置并保存" },
+      { status: 400 }
+    );
+  }
+
+  const res = await resendFailedOutboxEmails(30);
+  logAdmin(
+    session,
+    "email.bulk_resend",
+    `${res.total} 封`,
+    `批量重发邮件：成功 ${res.sent} 封，失败 ${res.failed} 封`,
+    getClientIp(req)
+  );
+  return NextResponse.json({ ok: true, ...res });
 }

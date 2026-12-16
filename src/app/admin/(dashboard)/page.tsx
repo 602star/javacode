@@ -78,34 +78,55 @@ export default function Dashboard() {
     )
     .get() as Stats;
 
-  // 收入估算：已核销兑换码 + 后台手动发放的有效凭证（无订单模块，仅供粗略参考）
-  const codePriceRows = db
+  // 收入估算：优先使用凭证落库时的成交价快照，历史记录回退项目当前标价
+  const grantRevRows = db
     .prepare(
-      `SELECT p.price AS price, COUNT(*) AS c
-         FROM redeem_codes rc
-         JOIN projects p ON p.id = rc.project_id
-        WHERE rc.status = 'used'
-        GROUP BY p.price`
-    )
-    .all() as Array<{ price: string | null; c: number }>;
-  const manualPriceRows = db
-    .prepare(
-      `SELECT p.price AS price, COUNT(*) AS c
+      `SELECT g.price_snapshot AS snap, p.price AS price
          FROM access_grants g
-         JOIN projects p ON p.id = g.project_id
-        WHERE g.source = 'manual' AND g.revoked = 0
-        GROUP BY p.price`
+         LEFT JOIN projects p ON p.id = g.project_id
+        WHERE g.revoked = 0 AND g.source IN ('redeem', 'manual')`
     )
-    .all() as Array<{ price: string | null; c: number }>;
-  const codeRevenue = codePriceRows.reduce(
-    (sum, r) => sum + parsePrice(r.price) * r.c,
+    .all() as Array<{ snap: number | null; price: string | null }>;
+  const revenue = grantRevRows.reduce(
+    (sum, r) => sum + (r.snap !== null && r.snap !== undefined ? Number(r.snap) : parsePrice(r.price)),
     0
   );
-  const manualRevenue = manualPriceRows.reduce(
-    (sum, r) => sum + parsePrice(r.price) * r.c,
-    0
-  );
-  const revenue = codeRevenue + manualRevenue;
+
+  // 单项目转化漏斗 Top 8（浏览 → 收藏 → 兑换，含可用码库存）
+  const funnelRows = db
+    .prepare(
+      `SELECT p.id, p.title, p.views, p.price,
+              (SELECT COUNT(*) FROM user_favorites f WHERE f.project_id = p.id) AS favs,
+              (SELECT COUNT(*) FROM access_grants g WHERE g.project_id = p.id AND g.revoked = 0) AS grants,
+              (SELECT COUNT(*) FROM redeem_codes rc WHERE rc.project_id = p.id AND rc.status = 'unused') AS stock
+         FROM projects p
+        WHERE p.status = 'published'
+        ORDER BY grants DESC, p.views DESC
+        LIMIT 8`
+    )
+    .all() as Array<{
+    id: string;
+    title: string;
+    views: number;
+    price: string | null;
+    favs: number;
+    grants: number;
+    stock: number;
+  }>;
+
+  // 近 14 天每日兑换趋势
+  const days = lastNDays(14);
+  const redeemDayRows = db
+    .prepare(
+      `SELECT date(created_at) AS day, COUNT(*) AS c
+         FROM redeem_logs
+        WHERE result = 'success' AND date(created_at) >= ?
+        GROUP BY date(created_at)`
+    )
+    .all(days[0]) as Array<{ day: string; c: number }>;
+  const redeemDayMap = new Map(redeemDayRows.map((r) => [r.day, r.c]));
+  const redeemTrend = days.map((d) => ({ day: d, c: redeemDayMap.get(d) ?? 0 }));
+  const maxRedeemTrend = Math.max(1, ...redeemTrend.map((t) => t.c));
 
   const cards = [
     {
@@ -162,7 +183,6 @@ export default function Dashboard() {
   ];
 
   // 近 14 天访问趋势
-  const days = lastNDays(14);
   const dayRows = db
     .prepare(
       `SELECT date(created_at) AS day, COUNT(*) AS c
@@ -290,6 +310,114 @@ export default function Dashboard() {
             </div>
           </div>
         )}
+      </div>
+
+      {/* 近 14 天兑换趋势 + 项目转化漏斗 */}
+      <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="rounded-2xl border border-line bg-surface p-6">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-lg font-semibold text-ink">
+              兑换趋势
+            </h2>
+            <span className="text-xs text-muted">近 14 天成功核销</span>
+          </div>
+          <div className="mt-5 flex h-36 items-stretch gap-1.5">
+            {redeemTrend.map((t) => {
+              const pct =
+                t.c > 0 ? Math.max(10, Math.round((t.c / maxRedeemTrend) * 100)) : 0;
+              return (
+                <div
+                  key={t.day}
+                  className="group flex h-full flex-1 flex-col items-center gap-1"
+                  title={`${t.day}: ${t.c} 次兑换`}
+                >
+                  <span
+                    className={`text-[10px] leading-none transition-opacity ${
+                      t.c > 0
+                        ? "text-muted opacity-75 group-hover:opacity-100"
+                        : "text-muted opacity-0 group-hover:opacity-100"
+                    }`}
+                  >
+                    {t.c}
+                  </span>
+                  <div className="flex w-full flex-1 items-end">
+                    <div
+                      className={`w-full rounded-t transition-colors ${
+                        t.c > 0
+                          ? "bg-success/80 group-hover:bg-success"
+                          : "bg-line/70 group-hover:bg-line-strong"
+                      }`}
+                      style={{ height: t.c > 0 ? `${pct}%` : "2px" }}
+                    />
+                  </div>
+                  <span className="text-[10px] leading-none text-muted">
+                    {t.day.slice(5)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-line bg-surface p-6">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-lg font-semibold text-ink">
+              项目转化漏斗 Top 8
+            </h2>
+            <Link
+              href="/admin/redeem-codes"
+              className="text-xs text-primary hover:underline"
+            >
+              管理兑换码库存 →
+            </Link>
+          </div>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-line text-left text-muted">
+                  <th className="pb-2 font-medium">项目</th>
+                  <th className="pb-2 text-right font-medium">浏览</th>
+                  <th className="pb-2 text-right font-medium">收藏</th>
+                  <th className="pb-2 text-right font-medium">已购</th>
+                  <th className="pb-2 text-right font-medium">转化率</th>
+                  <th className="pb-2 text-right font-medium">码库存</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {funnelRows.map((r) => {
+                  const rate =
+                    r.views > 0 ? ((r.grants / r.views) * 100).toFixed(1) : "0.0";
+                  return (
+                    <tr key={r.id}>
+                      <td className="max-w-[160px] truncate py-2 font-medium text-ink">
+                        {r.title}
+                      </td>
+                      <td className="py-2 text-right text-ink-soft">
+                        {r.views.toLocaleString()}
+                      </td>
+                      <td className="py-2 text-right text-ink-soft">{r.favs}</td>
+                      <td className="py-2 text-right font-semibold text-success">
+                        {r.grants}
+                      </td>
+                      <td className="py-2 text-right text-ink-soft">{rate}%</td>
+                      <td className="py-2 text-right">
+                        <span
+                          className={
+                            r.stock < 5
+                              ? "rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-700"
+                              : "text-ink-soft"
+                          }
+                        >
+                          {r.stock}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <div className="mt-8 rounded-2xl border border-line bg-surface p-6">

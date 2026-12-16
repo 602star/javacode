@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin, unauthorized } from "@/lib/auth";
-import { findGrantById, restoreGrant, revokeGrant } from "@/lib/grants";
+import {
+  findGrantById,
+  resetGrantDownloadCount,
+  restoreGrant,
+  revokeGrant,
+} from "@/lib/grants";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 import { getDb } from "@/lib/db";
@@ -44,11 +49,9 @@ export async function PATCH(
     return NextResponse.json({ ok: true, status: "active" });
   }
 
-  // 仅重置下载计数（保留过期时间）
+  // 仅重置下载计数（保留过期时间，同步清零各文件/渠道独立计次）
   if (action === "reset_count") {
-    getDb()
-      .prepare("UPDATE access_grants SET download_count = 0 WHERE id = ?")
-      .run(grantId);
+    resetGrantDownloadCount(grantId);
     logAdmin(session, "grant.reset_count", String(grantId), grant.project_id, getClientIp(req));
     return NextResponse.json({ ok: true });
   }

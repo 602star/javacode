@@ -29,6 +29,7 @@ export type ParsedProject = {
   deliveryExpireDays: number;
   deliveryMaxDownloads: number;
   demoUrl: string | null;
+  purchaseUrl: string | null;
   gallery: string;
   detail: string | null;
 };
@@ -144,6 +145,7 @@ export function parseProjectInput(
       deliveryExpireDays: expireDaysInt(body.deliveryExpireDays),
       deliveryMaxDownloads: nonNegativeInt(body.deliveryMaxDownloads, 0),
       demoUrl: httpUrlOrNull(body.demoUrl),
+      purchaseUrl: httpUrlOrNull(body.purchaseUrl),
       gallery: JSON.stringify(gallery.slice(0, 20)),
       detail: detailToColumn(body.detail),
     },

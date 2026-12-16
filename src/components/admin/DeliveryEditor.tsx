@@ -650,7 +650,7 @@ export default function DeliveryEditor({
               htmlFor="pm-max-downloads"
               className="mb-1 block text-xs font-medium text-ink-soft"
             >
-              下载次数上限（0 = 不限，所有渠道共用）
+              下载次数上限（0 = 不限，每个文件/渠道独立计次）
             </label>
             <input
               id="pm-max-downloads"

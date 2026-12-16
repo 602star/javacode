@@ -7,6 +7,8 @@ type DownloadRow = {
   id: number;
   project_title: string | null;
   project_id: string | null;
+  channel: string | null;
+  item_label: string | null;
   user_email: string | null;
   ip: string | null;
   user_agent: string | null;
@@ -117,6 +119,7 @@ export default function DownloadsTable() {
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">
               <th className="px-4 py-3 font-medium">项目</th>
+              <th className="px-4 py-3 font-medium">下载项</th>
               <th className="px-4 py-3 font-medium">用户</th>
               <th className="px-4 py-3 font-medium">IP</th>
               <th className="px-4 py-3 font-medium">结果</th>
@@ -126,13 +129,13 @@ export default function DownloadsTable() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={5} className="px-4 py-10 text-center text-muted">
+                <td colSpan={6} className="px-4 py-10 text-center text-muted">
                   加载中...
                 </td>
               </tr>
             ) : logs.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-10 text-center text-muted">
+                <td colSpan={6} className="px-4 py-10 text-center text-muted">
                   暂无下载记录
                 </td>
               </tr>
@@ -141,6 +144,24 @@ export default function DownloadsTable() {
                 <tr key={l.id} className="border-b border-line last:border-0">
                   <td className="px-4 py-3 text-ink-soft">
                     {l.project_title ?? l.project_id ?? "—"}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-ink-soft">
+                    {l.item_label ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="rounded bg-bg px-1.5 py-0.5 text-[11px] text-muted">
+                          {l.channel === "file"
+                            ? "站内"
+                            : l.channel === "link"
+                              ? "外链"
+                              : "交付"}
+                        </span>
+                        <span className="max-w-[200px] truncate" title={l.item_label}>
+                          {l.item_label}
+                        </span>
+                      </span>
+                    ) : (
+                      "—"
+                    )}
                   </td>
                   <td className="px-4 py-3 text-xs text-ink-soft">
                     {l.user_email || "访客"}

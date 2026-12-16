@@ -7,6 +7,7 @@ import { getProjects } from "@/lib/projects";
 import { getSettings } from "@/lib/settings";
 import { getTags } from "@/lib/tags";
 import { getCategoryLabels } from "@/lib/categories";
+import { listFaqs } from "@/lib/faqs";
 
 // 项目与站点设置均由数据库驱动；页面壳（Header 用户区）还会读取会话 cookie
 // 决定显示「登录」还是「我的兑换」，因此本页必须按请求动态渲染。
@@ -18,6 +19,7 @@ export default function Home() {
   const s = getSettings();
   const tags = getTags();
   const categoryLabels = getCategoryLabels();
+  const faqs = listFaqs(true).map((f) => ({ q: f.question, a: f.answer }));
 
   return (
     <>
@@ -49,7 +51,7 @@ export default function Home() {
       </section>
 
       {/* 常见问题 */}
-      <FaqSection />
+      <FaqSection items={faqs} />
     </>
   );
 }

@@ -11,6 +11,8 @@ type CodeRow = {
   id: number;
   code: string;
   project_id: string;
+  code_type?: string;
+  bundle_project_ids?: string | null;
   status: string;
   note?: string | null;
   expires_at?: string | null;
@@ -73,7 +75,9 @@ export default function CodesManager() {
   const [msg, setMsg] = useState("");
 
   // 批量生成表单
+  const [genCodeType, setGenCodeType] = useState<"single" | "bundle" | "any">("single");
   const [genProject, setGenProject] = useState("");
+  const [genBundleIds, setGenBundleIds] = useState<string[]>([]);
   const [genCount, setGenCount] = useState(10);
   const [genPrefix, setGenPrefix] = useState("CN");
   const [genNote, setGenNote] = useState("");
@@ -137,7 +141,11 @@ export default function CodesManager() {
 
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
-    if (!genProject) return;
+    if (genCodeType === "single" && !genProject) return;
+    if (genCodeType === "bundle" && genBundleIds.length < 2) {
+      setMsg("套餐合集码请至少勾选 2 个项目");
+      return;
+    }
     setSubmitting(true);
     setMsg("");
     try {
@@ -146,7 +154,9 @@ export default function CodesManager() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "generate",
-          projectId: genProject,
+          codeType: genCodeType,
+          projectId: genCodeType === "any" ? "*" : genProject,
+          bundleProjectIds: genCodeType === "bundle" ? genBundleIds : undefined,
           count: genCount,
           prefix: genPrefix,
           note: genNote.trim() || undefined,
@@ -661,7 +671,38 @@ export default function CodesManager() {
                       </div>
                     </td>
                     <td className="px-4 py-3 text-ink-soft">
-                      {c.project_title || c.project_id}
+                      {c.code_type === "any" && c.project_id === "*" ? (
+                        <span className="rounded bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">
+                          🌟 全站通兑（任选 1 项）
+                        </span>
+                      ) : c.code_type === "bundle" ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
+                            📦 套餐
+                          </span>
+                          <span>
+                            {c.project_title || c.project_id} 等{" "}
+                            {(() => {
+                              try {
+                                const arr = JSON.parse(c.bundle_project_ids || "[]");
+                                return Array.isArray(arr) ? arr.length : 1;
+                              } catch {
+                                return 1;
+                              }
+                            })()}{" "}
+                            项
+                          </span>
+                        </span>
+                      ) : (
+                        <span>
+                          {c.code_type === "any" && (
+                            <span className="mr-1 rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                              通兑已选
+                            </span>
+                          )}
+                          {c.project_title || c.project_id}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-xs text-ink-soft">
                       <div>{c.note || <span className="text-muted">—</span>}</div>
@@ -818,25 +859,98 @@ export default function CodesManager() {
             {modalMode === "generate" ? (
               <form onSubmit={handleGenerate} className="mt-4 space-y-3.5">
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-ink">
-                    关联项目 *
+                  <label className="mb-1 block text-xs font-medium text-ink-soft">
+                    兑换码类型
                   </label>
-                  <ProjectPicker
-                    projects={projects}
-                    categories={categories}
-                    value={genProject}
-                    onChange={setGenProject}
-                    placeholder="搜索或按分类/标签选择项目"
-                    ariaLabel="选择生成兑换码的关联项目"
-                  />
-                  {selectedGenProject &&
-                    selectedGenProject.status &&
-                    selectedGenProject.status !== "published" && (
-                      <p className="mt-1.5 text-xs text-amber-700">
-                        ⚠️ 该项目当前为「已下架/草稿」状态，生成的兑换码在项目重新上架前暂不可核销。
-                      </p>
-                    )}
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    {(
+                      [
+                        { id: "single", label: "单项目码" },
+                        { id: "bundle", label: "📦 套餐合集码" },
+                        { id: "any", label: "🌟 全站通兑码" },
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setGenCodeType(t.id)}
+                        className={`rounded-lg border px-2.5 py-2 font-medium transition-colors ${
+                          genCodeType === t.id
+                            ? "border-primary bg-primary-soft text-primary"
+                            : "border-line bg-bg text-ink-soft hover:border-primary/50"
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
+                {genCodeType === "single" && (
+                  <div>
+                    <label className="mb-1 block text-sm font-medium text-ink">
+                      关联项目 *
+                    </label>
+                    <ProjectPicker
+                      projects={projects}
+                      categories={categories}
+                      value={genProject}
+                      onChange={setGenProject}
+                      placeholder="搜索或按分类/标签选择项目"
+                      ariaLabel="选择生成兑换码的关联项目"
+                    />
+                    {selectedGenProject &&
+                      selectedGenProject.status &&
+                      selectedGenProject.status !== "published" && (
+                        <p className="mt-1.5 text-xs text-amber-700">
+                          ⚠️ 该项目当前为「已下架/草稿」状态，生成的兑换码在项目重新上架前暂不可核销。
+                        </p>
+                      )}
+                  </div>
+                )}
+
+                {genCodeType === "bundle" && (
+                  <div>
+                    <label className="mb-1 block text-sm font-medium text-ink">
+                      选择套餐包含的项目（已选 {genBundleIds.length} 个，至少 2 个）*
+                    </label>
+                    <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-line bg-bg p-2 text-xs">
+                      {projects.map((p) => {
+                        const checked = genBundleIds.includes(p.id);
+                        return (
+                          <label
+                            key={p.id}
+                            className="flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 hover:bg-surface"
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setGenBundleIds((prev) =>
+                                    e.target.checked
+                                      ? [...prev, p.id]
+                                      : prev.filter((id) => id !== p.id)
+                                  )
+                                }
+                              />
+                              <span className="truncate text-ink">{p.title}</span>
+                            </span>
+                            {p.status && p.status !== "published" && (
+                              <span className="shrink-0 text-[10px] text-muted">草稿</span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {genCodeType === "any" && (
+                  <p className="rounded-lg bg-primary-soft/40 px-3 py-2 text-xs text-ink-soft">
+                    🌟 全站通兑码核销时，买家可在前台任选 1 个已发布且已配置交付的项目进行解锁。
+                  </p>
+                )}
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -950,7 +1064,11 @@ export default function CodesManager() {
                   </button>
                   <button
                     type="submit"
-                    disabled={submitting || !genProject}
+                    disabled={
+                      submitting ||
+                      (genCodeType === "single" && !genProject) ||
+                      (genCodeType === "bundle" && genBundleIds.length < 2)
+                    }
                     className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
                   >
                     {submitting ? "生成中..." : "生成兑换码"}

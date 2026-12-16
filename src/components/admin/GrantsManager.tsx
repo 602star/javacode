@@ -3,6 +3,10 @@
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import CopyButton from "@/components/CopyButton";
+import ProjectPicker, {
+  type PickerCategory,
+  type PickerProject,
+} from "@/components/admin/ProjectPicker";
 
 type GrantRow = {
   id: number;
@@ -19,6 +23,18 @@ type GrantRow = {
   revoked: number;
   last_download_at: string | null;
   status: "active" | "revoked" | "expired" | "exhausted";
+};
+
+type RenewalRow = {
+  id: number;
+  grant_id: number;
+  project_id: string;
+  project_title: string | null;
+  user_email: string | null;
+  contact: string | null;
+  reason: string;
+  status: string;
+  created_at: string;
 };
 
 const PAGE_SIZE = 20;
@@ -44,9 +60,10 @@ export default function GrantsManager() {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
-  const [projects, setProjects] = useState<
-    { id: string; title: string; status?: string }[]
-  >([]);
+  const [projects, setProjects] = useState<PickerProject[]>([]);
+  const [categories, setCategories] = useState<PickerCategory[]>([]);
+  const [renewals, setRenewals] = useState<RenewalRow[]>([]);
+  const [handlingRenewalId, setHandlingRenewalId] = useState<number | null>(null);
   const [issueOpen, setIssueOpen] = useState(false);
   const [issueProject, setIssueProject] = useState("");
   const [issueEmail, setIssueEmail] = useState("");
@@ -63,15 +80,55 @@ export default function GrantsManager() {
 
   useFetchOnMount(
     async () => {
-      const res = await fetch("/api/admin/projects");
+      const [pRes, cRes] = await Promise.all([
+        fetch("/api/admin/projects"),
+        fetch("/api/admin/categories"),
+      ]);
+      const [pData, cData] = await Promise.all([pRes.json(), cRes.json()]);
+      return {
+        projects: (pData.projects as PickerProject[]) || [],
+        categories: (cData.categories as PickerCategory[]) || [],
+      };
+    },
+    [],
+    (data: { projects: PickerProject[]; categories: PickerCategory[] }) => {
+      setProjects(data.projects);
+      setCategories(data.categories);
+    }
+  );
+  const { refresh: loadRenewals } = useFetchOnMount(
+    async () => {
+      const res = await fetch("/api/admin/renewals?status=pending");
       return await res.json();
     },
     [],
-    (data: { projects?: unknown[] }) =>
-      setProjects(
-        (data.projects as { id: string; title: string; status?: string }[]) || []
-      )
+    (data: { renewals?: RenewalRow[] }) => setRenewals(data.renewals || [])
   );
+
+  async function handleRenewal(r: RenewalRow, decision: "approve" | "reject") {
+    const label = decision === "approve" ? "同意（延长 30 天并重置次数）" : "拒绝";
+    if (!confirm(`确定${label}「${r.project_title ?? r.project_id}」的续期申请？`)) {
+      return;
+    }
+    setHandlingRenewalId(r.id);
+    try {
+      const res = await fetch(`/api/admin/renewals/${r.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, days: 30 }),
+      });
+      if (res.ok) {
+        loadRenewals();
+        load();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        alert(d.error || "处理失败");
+      }
+    } finally {
+      setHandlingRenewalId(null);
+    }
+  }
+
   const { loading, refresh: load } = useFetchOnMount(
     async () => {
       const params = new URLSearchParams();
@@ -199,6 +256,52 @@ export default function GrantsManager() {
         </form>
       </div>
 
+      {renewals.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-amber-300 bg-amber-50/70 p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-amber-900">
+              🔔 待处理的凭证续期 / 重置申请（{renewals.length}）
+            </h2>
+          </div>
+          <div className="mt-3 space-y-2">
+            {renewals.map((r) => (
+              <div
+                key={r.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-surface px-3.5 py-2.5 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-ink">
+                    {r.project_title ?? r.project_id}{" "}
+                    <span className="font-normal text-muted">
+                      · {r.user_email || r.contact || "访客"} · {r.created_at}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-ink-soft">原因：{r.reason}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={handlingRenewalId === r.id}
+                    onClick={() => handleRenewal(r, "approve")}
+                    className="rounded-md bg-success px-3 py-1 font-semibold text-white hover:opacity-90 disabled:opacity-40"
+                  >
+                    同意并延期 30 天
+                  </button>
+                  <button
+                    type="button"
+                    disabled={handlingRenewalId === r.id}
+                    onClick={() => handleRenewal(r, "reject")}
+                    className="rounded-md border border-line px-2.5 py-1 text-red-500 hover:border-red-300 disabled:opacity-40"
+                  >
+                    拒绝
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {issueOpen && (
         <div className="mt-4 rounded-2xl border border-line bg-surface p-5">
           <h2 className="font-medium text-ink">手动发放交付凭证</h2>
@@ -206,20 +309,14 @@ export default function GrantsManager() {
             适用于微信直购、售后补发或内测赠送；留空有效期/次数时自动继承项目或站点默认策略。
           </p>
           <form onSubmit={handleIssue} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <select
-              required
+            <ProjectPicker
+              projects={projects}
+              categories={categories}
               value={issueProject}
-              onChange={(e) => setIssueProject(e.target.value)}
-              className="rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
-            >
-              <option value="">选择项目（必填）</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                  {p.status && p.status !== "published" ? "（已下架/草稿）" : ""}
-                </option>
-              ))}
-            </select>
+              onChange={setIssueProject}
+              placeholder="选择项目（必填，支持搜索/分类/标签）"
+              allowAll={false}
+            />
             <input
               type="email"
               value={issueEmail}

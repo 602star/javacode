@@ -8,6 +8,7 @@ import { logSink } from "./log-sink";
 import { runJob } from "./heartbeat";
 import { evaluateAllAlertRules } from "./alerts";
 import { runRetentionCleanup } from "./retention";
+import { runDailyAutoBackupIfDue } from "@/lib/backup";
 import { logger } from "./logger";
 
 /**
@@ -143,7 +144,7 @@ export function startObservabilityCollector(): void {
   }, OBS_CONFIG.samplingIntervalSec * 1000);
   if (typeof g.__obsMainTimer.unref === "function") g.__obsMainTimer.unref();
 
-  // 每 6 小时执行一次分批保留清理（记入 task_runs）
+  // 每 6 小时执行一次分批保留清理与每日自动在线备份（记入 task_runs）
   g.__obsCleanupTimer = setInterval(() => {
     void runJob(
       {
@@ -153,6 +154,15 @@ export function startObservabilityCollector(): void {
         recordRunLog: true,
       },
       () => runRetentionCleanup()
+    );
+    void runJob(
+      {
+        jobKey: "daily_db_backup",
+        expectedIntervalSec: 24 * 3600,
+        maxRuntimeSec: 120,
+        recordRunLog: true,
+      },
+      () => runDailyAutoBackupIfDue()
     );
   }, 6 * 3600 * 1000);
   if (typeof g.__obsCleanupTimer.unref === "function") g.__obsCleanupTimer.unref();

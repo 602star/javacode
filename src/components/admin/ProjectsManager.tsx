@@ -45,6 +45,7 @@ type ProjectRow = {
   delivery_expire_days: number | null;
   delivery_max_downloads: number | null;
   demo_url: string | null;
+  purchase_url?: string | null;
   gallery: string[];
   detail: ProjectDetail;
   unused_codes_count?: number;
@@ -63,6 +64,7 @@ const EMPTY_FORM = {
   tagsText: "",
   videoId: "",
   demoUrl: "",
+  purchaseUrl: "",
   status: "draft",
   cover: "",
   gallery: [] as string[],
@@ -96,7 +98,22 @@ export default function ProjectsManager() {
   const [searchQ, setSearchQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [catFilter, setCatFilter] = useState("");
+  const [opsFilter, setOpsFilter] = useState<"" | "no_delivery" | "no_stock">("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkCat, setBulkCat] = useState("");
   const [togglingId, setTogglingId] = useState<string | null>(null);
+
+  // 更新日志弹窗
+  const [changelogProj, setChangelogProj] = useState<{ id: string; title: string } | null>(null);
+  const [changelogs, setChangelogs] = useState<
+    Array<{ id: number; version: string; content: string; notified_count: number; created_at: string }>
+  >([]);
+  const [clVersion, setClVersion] = useState("");
+  const [clContent, setClContent] = useState("");
+  const [clNotify, setClNotify] = useState(false);
+  const [clBusy, setClBusy] = useState(false);
+  const [clMsg, setClMsg] = useState("");
 
   // 拉数据到状态（供事件处理器 / 导入后刷新复用）
   const { refresh: load } = useFetchOnMount(
@@ -177,6 +194,7 @@ export default function ProjectsManager() {
       tagsText: (p.tags || []).join(", "),
       videoId: p.video_id ?? "",
       demoUrl: p.demo_url ?? "",
+      purchaseUrl: p.purchase_url ?? "",
       status: p.status,
       cover: p.cover ?? "",
       gallery: p.gallery ?? [],
@@ -197,6 +215,121 @@ export default function ProjectsManager() {
     setFormTab("basic");
     setError("");
     setFormOpen(true);
+  }
+
+  /** 一键复制项目：预填结构、标签、详情与交付配置，状态默认草稿 */
+  function openClone(p: ProjectRow) {
+    const init = {
+      title: `${p.title}（副本）`,
+      summary: p.summary,
+      category: p.category,
+      price: p.price ?? "",
+      sortOrder: p.sort_order ?? 0,
+      tagsText: (p.tags || []).join(", "),
+      videoId: p.video_id ?? "",
+      demoUrl: p.demo_url ?? "",
+      purchaseUrl: p.purchase_url ?? "",
+      status: "draft",
+      cover: p.cover ?? "",
+      gallery: p.gallery ?? [],
+      deliveryNote: p.delivery_note ?? "",
+      deliveryFiles: normalizeDeliveryFiles(p.delivery_files, p.delivery_file),
+      deliveryLinks: normalizeDeliveryLinks(
+        p.delivery_links,
+        p.delivery_url,
+        p.delivery_code
+      ),
+      deliveryExpireDays: p.delivery_expire_days ?? 0,
+      deliveryMaxDownloads: p.delivery_max_downloads ?? 0,
+      detail: normalizeDetail(p.detail),
+    };
+    setEditingId(null);
+    setForm(init);
+    setInitialSnapshot("");
+    setFormTab("basic");
+    setError("");
+    setFormOpen(true);
+  }
+
+  async function openChangelog(p: ProjectRow) {
+    setChangelogProj({ id: p.id, title: p.title });
+    setClVersion("");
+    setClContent("");
+    setClNotify(false);
+    setClMsg("");
+    const res = await fetch(`/api/admin/projects/${p.id}/changelogs`);
+    const d = await res.json().catch(() => ({}));
+    setChangelogs(d.changelogs || []);
+  }
+
+  async function publishChangelog(e: React.FormEvent) {
+    e.preventDefault();
+    if (!changelogProj || !clVersion.trim() || !clContent.trim()) return;
+    setClBusy(true);
+    setClMsg("");
+    try {
+      const res = await fetch(`/api/admin/projects/${changelogProj.id}/changelogs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          version: clVersion.trim(),
+          content: clContent.trim(),
+          notifyBuyers: clNotify,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setClVersion("");
+        setClContent("");
+        setClMsg(
+          clNotify
+            ? `已发布更新日志，并通知了 ${d.notified ?? 0} 位已购用户`
+            : "已发布更新日志"
+        );
+        const listRes = await fetch(`/api/admin/projects/${changelogProj.id}/changelogs`);
+        const listData = await listRes.json().catch(() => ({}));
+        setChangelogs(listData.changelogs || []);
+        load();
+      } else {
+        setClMsg(d.error || "发布失败");
+      }
+    } finally {
+      setClBusy(false);
+    }
+  }
+
+  async function runBulk(
+    action: "publish" | "unpublish" | "set_category",
+    category?: string
+  ) {
+    if (selectedIds.length === 0) return;
+    const label =
+      action === "publish"
+        ? "批量上架"
+        : action === "unpublish"
+          ? "批量下架"
+          : `批量迁移至分类「${categories.find((c) => c.slug === category)?.label ?? category}」`;
+    if (!confirm(`确定对已选中的 ${selectedIds.length} 个项目执行「${label}」？`)) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/admin/projects", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedIds, action, category }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        alert(d.error || "批量操作失败");
+        return;
+      }
+      setSelectedIds([]);
+      setBulkCat("");
+      load();
+    } finally {
+      setBulkBusy(false);
+    }
   }
 
   async function uploadCoverFile(file: File) {
@@ -330,6 +463,7 @@ export default function ProjectsManager() {
         .filter(Boolean),
       videoId: form.videoId || null,
       demoUrl: form.demoUrl || null,
+      purchaseUrl: form.purchaseUrl || null,
       status: form.status,
       deliveryNote: form.deliveryNote || null,
       deliveryFiles: form.deliveryFiles,
@@ -433,6 +567,19 @@ export default function ProjectsManager() {
   const filteredProjects = projects.filter((p) => {
     if (statusFilter && p.status !== statusFilter) return false;
     if (catFilter && p.category !== catFilter) return false;
+    if (opsFilter === "no_delivery") {
+      const fCount = normalizeDeliveryFiles(p.delivery_files, p.delivery_file).length;
+      const lCount = normalizeDeliveryLinks(
+        p.delivery_links,
+        p.delivery_url,
+        p.delivery_code
+      ).length;
+      if (fCount > 0 || lCount > 0 || p.delivery_note || p.delivery_code) {
+        return false;
+      }
+    } else if (opsFilter === "no_stock") {
+      if ((p.unused_codes_count ?? 0) > 0) return false;
+    }
     const kw = searchQ.trim().toLowerCase();
     if (kw) {
       const hit =
@@ -443,6 +590,10 @@ export default function ProjectsManager() {
     }
     return true;
   });
+
+  const allFilteredSelected =
+    filteredProjects.length > 0 &&
+    filteredProjects.every((p) => selectedIds.includes(p.id));
 
   return (
     <div>
@@ -495,13 +646,26 @@ export default function ProjectsManager() {
             </option>
           ))}
         </select>
-        {(searchQ || statusFilter || catFilter) && (
+        <select
+          value={opsFilter}
+          onChange={(e) =>
+            setOpsFilter(e.target.value as "" | "no_delivery" | "no_stock")
+          }
+          aria-label="按运营检查筛选"
+          className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink-soft focus:border-primary focus:outline-none"
+        >
+          <option value="">全部交付/库存</option>
+          <option value="no_delivery">⚠️ 未配置交付</option>
+          <option value="no_stock">🎟️ 无可用兑换码</option>
+        </select>
+        {(searchQ || statusFilter || catFilter || opsFilter) && (
           <button
             type="button"
             onClick={() => {
               setSearchQ("");
               setStatusFilter("");
               setCatFilter("");
+              setOpsFilter("");
             }}
             className="text-xs text-primary hover:underline"
           >
@@ -510,15 +674,83 @@ export default function ProjectsManager() {
         )}
       </div>
 
+      {/* 批量操作条 */}
+      {selectedIds.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary-soft/30 px-4 py-2.5 text-xs">
+          <span className="font-semibold text-ink">
+            已选 {selectedIds.length} 个项目
+          </span>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => runBulk("publish")}
+            className="rounded-md bg-success px-2.5 py-1 font-medium text-white hover:opacity-90 disabled:opacity-40"
+          >
+            批量上架
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => runBulk("unpublish")}
+            className="rounded-md border border-amber-400 bg-amber-50 px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
+          >
+            批量下架
+          </button>
+          <div className="flex items-center gap-1.5">
+            <select
+              value={bulkCat}
+              onChange={(e) => setBulkCat(e.target.value)}
+              className="rounded-md border border-line bg-surface px-2 py-1 text-xs text-ink"
+            >
+              <option value="">迁移分类...</option>
+              {categories.map((c) => (
+                <option key={c.slug} value={c.slug}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            {bulkCat && (
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => runBulk("set_category", bulkCat)}
+                className="rounded-md bg-primary px-2.5 py-1 font-medium text-white hover:bg-primary-hover disabled:opacity-40"
+              >
+                应用
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setSelectedIds([])}
+            className="ml-auto text-muted hover:text-ink"
+          >
+            取消选择
+          </button>
+        </div>
+      )}
+
       <div className="mt-4 overflow-x-auto rounded-2xl border border-line bg-surface">
-        <table className="w-full min-w-[900px] text-sm">
+        <table className="w-full min-w-[940px] text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">
+              <th className="w-10 px-3 py-3">
+                <input
+                  type="checkbox"
+                  aria-label="全选当前列表项目"
+                  checked={allFilteredSelected}
+                  onChange={(e) =>
+                    setSelectedIds(
+                      e.target.checked ? filteredProjects.map((p) => p.id) : []
+                    )
+                  }
+                />
+              </th>
               <th className="px-4 py-3 font-medium">项目</th>
               <th className="px-4 py-3 font-medium">分类</th>
               <th className="px-4 py-3 font-medium">价格</th>
               <th className="px-4 py-3 font-medium">交付</th>
-              <th className="px-4 py-3 font-medium">浏览量</th>
+              <th className="px-4 py-3 font-medium">库存 / 浏览</th>
               <th className="px-4 py-3 font-medium">状态</th>
               <th className="px-4 py-3 font-medium">更新时间</th>
               <th className="px-4 py-3 font-medium">操作</th>
@@ -527,19 +759,33 @@ export default function ProjectsManager() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-muted">
+                <td colSpan={9} className="px-4 py-10 text-center text-muted">
                   加载中...
                 </td>
               </tr>
             ) : filteredProjects.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-muted">
+                <td colSpan={9} className="px-4 py-10 text-center text-muted">
                   暂无匹配项目
                 </td>
               </tr>
             ) : (
               filteredProjects.map((p) => (
                 <tr key={p.id} className="border-b border-line last:border-0">
+                  <td className="px-3 py-3">
+                    <input
+                      type="checkbox"
+                      aria-label={`选择 ${p.title}`}
+                      checked={selectedIds.includes(p.id)}
+                      onChange={(e) =>
+                        setSelectedIds((prev) =>
+                          e.target.checked
+                            ? [...prev, p.id]
+                            : prev.filter((id) => id !== p.id)
+                        )
+                      }
+                    />
+                  </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       {p.cover ? (
@@ -606,8 +852,22 @@ export default function ProjectsManager() {
                       );
                     })()}
                   </td>
-                  <td className="px-4 py-3 text-ink-soft">
-                    {p.views.toLocaleString()}
+                  <td className="px-4 py-3 text-xs text-ink-soft">
+                    <div>
+                      码库存{" "}
+                      <span
+                        className={
+                          (p.unused_codes_count ?? 0) === 0
+                            ? "font-semibold text-amber-600"
+                            : "font-medium text-ink"
+                        }
+                      >
+                        {p.unused_codes_count ?? 0}
+                      </span>
+                    </div>
+                    <div className="text-muted">
+                      {p.views.toLocaleString()} 浏览
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     <span
@@ -651,6 +911,18 @@ export default function ProjectsManager() {
                         className="text-sm text-primary hover:underline"
                       >
                         编辑
+                      </button>
+                      <button
+                        onClick={() => openClone(p)}
+                        className="text-sm text-ink-soft hover:text-primary hover:underline"
+                      >
+                        复制
+                      </button>
+                      <button
+                        onClick={() => openChangelog(p)}
+                        className="text-sm text-ink-soft hover:text-primary hover:underline"
+                      >
+                        日志
                       </button>
                       <button
                         onClick={() => remove(p)}
@@ -1070,20 +1342,37 @@ export default function ProjectsManager() {
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="pm-demo" className="mb-1 block text-sm font-medium text-ink">
-                  在线演示地址
-                </label>
-                <input
-                  id="pm-demo"
-                  value={form.demoUrl}
-                  onChange={(e) => setForm({ ...form, demoUrl: e.target.value })}
-                  placeholder="https://demo.example.com/xxx"
-                  className={inputCls}
-                />
-                <p className="mt-1 text-xs text-muted">
-                  填写后项目页会显示「查看在线演示」按钮（仅支持 http/https）。
-                </p>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="pm-demo" className="mb-1 block text-sm font-medium text-ink">
+                    在线演示地址
+                  </label>
+                  <input
+                    id="pm-demo"
+                    value={form.demoUrl}
+                    onChange={(e) => setForm({ ...form, demoUrl: e.target.value })}
+                    placeholder="https://demo.example.com/xxx"
+                    className={inputCls}
+                  />
+                  <p className="mt-1 text-xs text-muted">
+                    填写后项目页显示「查看在线演示」按钮（http/https）。
+                  </p>
+                </div>
+                <div>
+                  <label htmlFor="pm-purchase" className="mb-1 block text-sm font-medium text-ink">
+                    购买 / 发卡直达链接（选填）
+                  </label>
+                  <input
+                    id="pm-purchase"
+                    value={form.purchaseUrl}
+                    onChange={(e) => setForm({ ...form, purchaseUrl: e.target.value })}
+                    placeholder="https://mbd.pub/... 或发卡商品页"
+                    className={inputCls}
+                  />
+                  <p className="mt-1 text-xs text-muted">
+                    留空则使用站点默认购买地址或微信扫码购买引导。
+                  </p>
+                </div>
               </div>
                 </div>
 
@@ -1157,6 +1446,91 @@ export default function ProjectsManager() {
           </div>
         </div>
       )}
+      {/* 更新日志弹窗 */}
+      {changelogProj && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setChangelogProj(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-surface p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-semibold text-ink">
+                📝 更新日志 · {changelogProj.title}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setChangelogProj(null)}
+                className="rounded-lg p-1 text-muted hover:bg-bg hover:text-ink"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={publishChangelog} className="mt-4 space-y-3">
+              <input
+                required
+                value={clVersion}
+                onChange={(e) => setClVersion(e.target.value)}
+                placeholder="版本号，如 v1.2.0"
+                className={inputCls}
+              />
+              <textarea
+                required
+                rows={3}
+                value={clContent}
+                onChange={(e) => setClContent(e.target.value)}
+                placeholder="本次更新内容（如升级 Spring Boot 3.4、修复 SQL 导入兼容性问题）"
+                className={inputCls}
+              />
+              <label className="flex items-center gap-2 text-xs text-ink-soft">
+                <input
+                  type="checkbox"
+                  checked={clNotify}
+                  onChange={(e) => setClNotify(e.target.checked)}
+                />
+                发布后自动发送邮件通知该项目的所有已购用户
+              </label>
+              <div className="flex items-center justify-between gap-2">
+                {clMsg ? (
+                  <span className="text-xs text-success">{clMsg}</span>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="submit"
+                  disabled={clBusy}
+                  className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
+                >
+                  {clBusy ? "发布中..." : "发布更新日志"}
+                </button>
+              </div>
+            </form>
+            {changelogs.length > 0 && (
+              <div className="mt-4 max-h-52 space-y-2 overflow-y-auto border-t border-line pt-3 text-xs">
+                {changelogs.map((c) => (
+                  <div key={c.id} className="rounded-lg bg-bg p-2.5">
+                    <div className="flex items-center justify-between text-muted">
+                      <span className="font-mono font-semibold text-primary">
+                        {c.version}
+                      </span>
+                      <span>
+                        {c.created_at.slice(0, 16)}
+                        {c.notified_count > 0 ? ` · 已通知 ${c.notified_count} 人` : ""}
+                      </span>
+                    </div>
+                    <p className="mt-1 whitespace-pre-line text-ink-soft">
+                      {c.content}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       <ImportExportPanel onImported={load} />
     </div>
   );

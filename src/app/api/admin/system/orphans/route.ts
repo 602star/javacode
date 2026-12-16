@@ -17,9 +17,14 @@ const DELIVERY_DIR = path.join(STORAGE_DIR, "delivery");
 export type OrphanFile = {
   id: string; // e.g. "covers/abc.png" or "delivery/proj1/pkg.zip"
   area: "covers" | "delivery";
+  shared?: boolean;
+  recent?: boolean;
   sizeBytes: number;
   mtime: string;
 };
+
+// 安全保护期：24 小时内刚上传但可能尚未点击「保存」的文件默认跳过
+const RECENT_GRACE_MS = 24 * 60 * 60 * 1000;
 
 function walkFiles(dir: string, skipSubdir?: string): string[] {
   if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) return [];
@@ -85,20 +90,29 @@ function collectReferencedSet(): { covers: Set<string>; deliveries: Set<string> 
 }
 
 /** 扫描封面目录（排除 demo/）与 storage/delivery/ 中未被数据库引用的孤儿文件 */
-export async function GET() {
+export async function GET(req: NextRequest) {
   const auth = await requireSuper();
   if ("error" in auth) return auth.error;
 
+  const includeRecent = req.nextUrl.searchParams.get("includeRecent") === "1";
+  const now = Date.now();
   const refs = collectReferencedSet();
   const orphans: OrphanFile[] = [];
+  let skippedRecentCount = 0;
 
   for (const full of walkFiles(COVERS_DIR, "demo")) {
     const rel = path.relative(COVERS_DIR, full).replace(/\\/g, "/");
     if (!refs.covers.has(rel)) {
       const stat = fs.statSync(/*turbopackIgnore: true*/ full);
+      const isRecent = now - stat.mtimeMs < RECENT_GRACE_MS;
+      if (isRecent && !includeRecent) {
+        skippedRecentCount += 1;
+        continue;
+      }
       orphans.push({
         id: `covers/${rel}`,
         area: "covers",
+        recent: isRecent,
         sizeBytes: stat.size,
         mtime: stat.mtime.toISOString(),
       });
@@ -109,9 +123,16 @@ export async function GET() {
     const relFromStorage = path.relative(STORAGE_DIR, full).replace(/\\/g, "/");
     if (!refs.deliveries.has(relFromStorage)) {
       const stat = fs.statSync(/*turbopackIgnore: true*/ full);
+      const isRecent = now - stat.mtimeMs < RECENT_GRACE_MS;
+      if (isRecent && !includeRecent) {
+        skippedRecentCount += 1;
+        continue;
+      }
       orphans.push({
         id: relFromStorage,
         area: "delivery",
+        shared: relFromStorage.startsWith("delivery/shared/"),
+        recent: isRecent,
         sizeBytes: stat.size,
         mtime: stat.mtime.toISOString(),
       });
@@ -121,7 +142,12 @@ export async function GET() {
   orphans.sort((a, b) => b.sizeBytes - a.sizeBytes);
   const totalBytes = orphans.reduce((s, f) => s + f.sizeBytes, 0);
 
-  return NextResponse.json({ orphans, totalBytes });
+  return NextResponse.json({
+    orphans,
+    totalBytes,
+    skippedRecentCount,
+    graceHours: 24,
+  });
 }
 
 /** 删除指定的孤儿文件（二次校验是否仍未被引用，防止误删） */

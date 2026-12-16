@@ -11,6 +11,8 @@ import {
 import LogoutButton from "@/components/LogoutButton";
 import AccountSettings from "@/components/AccountSettings";
 import CopyButton from "@/components/CopyButton";
+import RenewalRequestButton from "@/components/RenewalRequestButton";
+import { getDb } from "@/lib/db";
 
 export const metadata: Metadata = {
   title: "我的兑换 - 青戈技术小栈",
@@ -19,12 +21,31 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function AccountPage() {
+export default async function AccountPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ renew?: string }>;
+}) {
   const user = await getUserSession();
+  const sp = await searchParams;
+  const renewToken = (sp?.renew ?? "").trim();
 
   if (!user) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6">
+        {renewToken && (
+          <div className="mb-6 rounded-2xl border border-primary/30 bg-surface p-6 shadow-sm">
+            <h2 className="font-display text-lg font-semibold text-ink">
+              提交下载凭证续期 / 重置次数申请
+            </h2>
+            <p className="mt-1 text-xs text-muted">
+              无需登录，已自动识别你的凭证链接，提交后将推送通知给管理员处理。
+            </p>
+            <div className="mt-3">
+              <RenewalRequestButton token={renewToken} defaultOpen />
+            </div>
+          </div>
+        )}
         <div className="rounded-2xl border border-line bg-surface p-8 text-center shadow-sm">
           <div className="text-4xl">🔑</div>
           <h1 className="mt-4 font-display text-2xl font-semibold text-ink">
@@ -54,6 +75,36 @@ export default async function AccountPage() {
 
   const grants = listGrantsByUser(user.id);
   const favorites = listFavoriteProjects(user.id);
+
+  // 查询已购项目的最新更新日志（用于高亮「有新版」徽标）
+  const latestChangelogMap = new Map<
+    string,
+    { version: string; created_at: string }
+  >();
+  if (grants.length > 0) {
+    const pids = Array.from(new Set(grants.map((g) => g.project_id)));
+    const placeholders = pids.map(() => "?").join(",");
+    const rows = getDb()
+      .prepare(
+        `SELECT project_id, version, created_at
+           FROM project_changelogs
+          WHERE project_id IN (${placeholders})
+          ORDER BY id DESC`
+      )
+      .all(...pids) as Array<{
+      project_id: string;
+      version: string;
+      created_at: string;
+    }>;
+    for (const r of rows) {
+      if (!latestChangelogMap.has(r.project_id)) {
+        latestChangelogMap.set(r.project_id, {
+          version: r.version,
+          created_at: r.created_at,
+        });
+      }
+    }
+  }
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6">
@@ -94,7 +145,11 @@ export default async function AccountPage() {
       ) : (
         <div className="mt-8 space-y-4">
           {grants.map((g) => {
-            const state = checkGrantState(g);
+            const state = checkGrantState(g, { ignoreDownloadLimit: true });
+            const latestLog = latestChangelogMap.get(g.project_id);
+            const hasNewVersion = Boolean(
+              latestLog && latestLog.created_at > g.created_at
+            );
             const isPublished = g.project_status === "published";
             const files = normalizeDeliveryFiles(
               g.project_delivery_files,
@@ -164,6 +219,11 @@ export default async function AccountPage() {
                     {!g.project_status && (
                       <span className="shrink-0 rounded-md bg-line px-2 py-0.5 text-xs font-medium text-muted">
                         项目已删除
+                      </span>
+                    )}
+                    {hasNewVersion && latestLog && (
+                      <span className="shrink-0 rounded-md bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary">
+                        🆕 有新版 {latestLog.version}
                       </span>
                     )}
                   </div>
@@ -252,7 +312,20 @@ export default async function AccountPage() {
                   )}
 
                   {!state.ok && (
-                    <p className="mt-2 text-xs text-amber-700">{state.message}</p>
+                    <div className="mt-2 space-y-2">
+                      <p className="text-xs text-amber-700">{state.message}</p>
+                      {state.reason !== "revoked" && (
+                        <RenewalRequestButton
+                          grantId={g.id}
+                          defaultOpen={renewToken === g.token}
+                        />
+                      )}
+                    </div>
+                  )}
+                  {state.ok && renewToken === g.token && (
+                    <div className="mt-2">
+                      <RenewalRequestButton grantId={g.id} defaultOpen />
+                    </div>
                   )}
                 </div>
 

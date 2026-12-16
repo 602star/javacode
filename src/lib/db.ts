@@ -449,6 +449,7 @@ function migrate(db: Database.Database) {
     "delivery_max_downloads INTEGER NOT NULL DEFAULT 0"
   );
   ensureColumn(db, "projects", "demo_url", "demo_url TEXT");
+  ensureColumn(db, "projects", "purchase_url", "purchase_url TEXT");
   ensureColumn(db, "projects", "gallery", "gallery TEXT");
   ensureColumn(
     db,
@@ -464,9 +465,30 @@ function migrate(db: Database.Database) {
   );
   ensureColumn(db, "redeem_codes", "note", "note TEXT");
   ensureColumn(db, "redeem_codes", "expires_at", "expires_at TEXT");
+  ensureColumn(
+    db,
+    "redeem_codes",
+    "code_type",
+    "code_type TEXT NOT NULL DEFAULT 'single'"
+  );
+  ensureColumn(db, "redeem_codes", "bundle_project_ids", "bundle_project_ids TEXT");
+  ensureColumn(db, "redeem_codes", "issued_order_no", "issued_order_no TEXT");
+  ensureColumn(db, "download_logs", "channel", "channel TEXT");
+  ensureColumn(db, "download_logs", "item_label", "item_label TEXT");
+  ensureColumn(db, "access_grants", "email", "email TEXT");
+  ensureColumn(db, "access_grants", "price_snapshot", "price_snapshot REAL");
 
-  // —— 密码重置令牌表（前台用户找回密码）与用户收藏表 ——
+  // —— 密码重置令牌表（前台用户找回密码）、用户收藏表、多文件独立下载计次表 ——
   db.exec(`
+    CREATE TABLE IF NOT EXISTS grant_item_downloads (
+      grant_id INTEGER NOT NULL,
+      item_key TEXT NOT NULL,
+      download_count INTEGER NOT NULL DEFAULT 0,
+      last_download_at TEXT,
+      PRIMARY KEY (grant_id, item_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_grant_item_downloads_grant ON grant_item_downloads(grant_id);
+
     CREATE TABLE IF NOT EXISTS password_reset_tokens (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,
@@ -484,6 +506,43 @@ function migrate(db: Database.Database) {
       PRIMARY KEY (user_id, project_id)
     );
     CREATE INDEX IF NOT EXISTS idx_user_favorites_user ON user_favorites(user_id, created_at DESC);
+
+    -- —— 项目更新日志（Changelog）——
+    CREATE TABLE IF NOT EXISTS project_changelogs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      version TEXT NOT NULL,
+      content TEXT NOT NULL,
+      notified_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_project_changelogs_proj ON project_changelogs(project_id, id DESC);
+
+    -- —— 失效凭证自助续期申请 ——
+    CREATE TABLE IF NOT EXISTS grant_renewal_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      grant_id INTEGER NOT NULL,
+      project_id TEXT NOT NULL,
+      user_id INTEGER,
+      contact TEXT,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      admin_note TEXT,
+      handled_by TEXT,
+      handled_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_renewal_status ON grant_renewal_requests(status, id DESC);
+
+    -- —— 可后台维护的常见问题（FAQ）——
+    CREATE TABLE IF NOT EXISTS faqs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      question TEXT NOT NULL,
+      answer TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
   `);
 
   // —— 补充索引：覆盖后台列表筛选与前台列表排序，避免全表扫 ——
@@ -1124,6 +1183,32 @@ function seed(db: Database.Database) {
       1800,
       'bark',
       '1 小时内单个交付凭证被 3 个及以上不同 IP 成功下载，疑似下载链接被转发传播',
+      'system',
+      ?
+    )
+  `).run(new Date().toISOString());
+
+  // 兑换码低库存业务告警规则
+  db.prepare(`
+    INSERT OR IGNORE INTO obs_alert_rules (
+      rule_key, name, enabled, metric_key, operator, threshold, recovery_threshold,
+      window_seconds, min_samples, for_seconds, severity, cooldown_seconds,
+      notify_channels, description, updated_by, updated_at
+    ) VALUES (
+      'redeem_code_low_stock',
+      '已发布项目兑换码库存不足',
+      1,
+      'projects_low_code_stock',
+      'gte',
+      1,
+      0,
+      300,
+      1,
+      0,
+      'warning',
+      3600,
+      'bark',
+      '存在已发布且有历史发码记录的项目，当前可用兑换码剩余不足 5 张，请及时补货',
       'system',
       ?
     )

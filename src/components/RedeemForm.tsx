@@ -26,6 +26,21 @@ type RedeemResult = {
   ok: boolean;
   message: string;
   alreadyOwned?: boolean;
+  duplicateWarning?: boolean;
+  needsProjectSelect?: boolean;
+  availableProjects?: Array<{
+    id: string;
+    title: string;
+    price: string | null;
+    summary: string;
+  }>;
+  isBundle?: boolean;
+  bundleItems?: Array<{
+    projectId: string;
+    projectTitle: string;
+    projectUrl: string;
+    delivery: RedeemDelivery | null;
+  }>;
   projectId?: string;
   projectTitle?: string;
   projectUrl?: string | null;
@@ -37,16 +52,21 @@ type RedeemResult = {
 
 export default function RedeemForm({
   initialEmail = "",
+  initialCode = "",
 }: {
   initialEmail?: string;
+  initialCode?: string;
 }) {
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(initialCode);
   const [email, setEmail] = useState(initialEmail);
+  const [selectedProjectId, setSelectedProjectId] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<RedeemResult | null>(null);
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submitRedeem(
+    confirmDuplicate = false,
+    overrideProjectId?: string
+  ) {
     if (!code.trim()) return;
     setLoading(true);
     setResult(null);
@@ -54,7 +74,12 @@ export default function RedeemForm({
       const res = await fetch("/api/redeem", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, email }),
+        body: JSON.stringify({
+          code,
+          email,
+          confirmDuplicate,
+          selectedProjectId: overrideProjectId ?? (selectedProjectId || undefined),
+        }),
       });
       const data = await res.json();
       setResult(data);
@@ -63,6 +88,11 @@ export default function RedeemForm({
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    await submitRedeem(false);
   }
 
   return (
@@ -117,12 +147,124 @@ export default function RedeemForm({
           className={`mt-4 rounded-lg border px-4 py-3 text-sm ${
             result.ok
               ? "border-success/30 bg-success/10 text-success"
-              : "border-red-300 bg-red-50 text-red-600"
+              : result.duplicateWarning
+                ? "border-amber-300 bg-amber-50 text-amber-800"
+                : "border-red-300 bg-red-50 text-red-600"
           }`}
         >
           {result.message}
 
-          {result.ok && result.projectTitle && (
+          {result.duplicateWarning && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Link
+                href="/account"
+                className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover"
+              >
+                去「我的兑换」直接下载
+              </Link>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => submitRedeem(true)}
+                className="rounded-md border border-amber-400 bg-white px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+              >
+                {loading ? "核销中..." : "确认仍要消耗此新码"}
+              </button>
+            </div>
+          )}
+
+          {result.needsProjectSelect && result.availableProjects && (
+            <div className="mt-3 space-y-2 rounded-lg bg-surface p-3 text-ink">
+              <div className="max-h-60 space-y-1.5 overflow-y-auto">
+                {result.availableProjects.map((p) => (
+                  <label
+                    key={p.id}
+                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
+                      selectedProjectId === p.id
+                        ? "border-primary bg-primary-soft/30"
+                        : "border-line hover:border-primary/50"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="radio"
+                        name="any-project"
+                        value={p.id}
+                        checked={selectedProjectId === p.id}
+                        onChange={() => setSelectedProjectId(p.id)}
+                      />
+                      <span className="truncate font-medium">{p.title}</span>
+                    </div>
+                    {p.price && (
+                      <span className="shrink-0 font-semibold text-primary">
+                        {p.price}
+                      </span>
+                    )}
+                  </label>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={loading || !selectedProjectId}
+                onClick={() => submitRedeem(false, selectedProjectId)}
+                className="w-full rounded-lg bg-primary py-2 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
+              >
+                {loading ? "核销中..." : "确认兑换选中项目"}
+              </button>
+            </div>
+          )}
+
+          {result.ok && result.isBundle && result.bundleItems && (
+            <div className="mt-3 space-y-2.5">
+              {result.bundleItems.map((item) => (
+                <div
+                  key={item.projectId}
+                  className="rounded-lg border border-line bg-surface p-3 text-ink-soft"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-ink">
+                      📦 {item.projectTitle}
+                    </span>
+                    <Link
+                      href={item.projectUrl}
+                      className="text-xs text-primary hover:underline"
+                    >
+                      项目页 →
+                    </Link>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {(item.delivery?.files ?? []).map((f, i) =>
+                      f.downloadUrl ? (
+                        <a
+                          key={`${f.label}-${i}`}
+                          href={f.downloadUrl}
+                          className="rounded-md bg-success px-2.5 py-1 text-xs font-semibold text-white hover:opacity-90"
+                        >
+                          ⬇ {f.label}
+                        </a>
+                      ) : null
+                    )}
+                    {(item.delivery?.links ?? []).map((l, i) =>
+                      l.downloadUrl ? (
+                        <a
+                          key={`${l.label}-${i}`}
+                          href={l.downloadUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-white hover:bg-primary-hover"
+                        >
+                          🔗 {l.label}
+                          {l.code ? `（码: ${l.code}）` : ""}
+                        </a>
+                      ) : null
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {result.ok && !result.isBundle && result.projectTitle && (
             <div className="mt-2 space-y-2">
               <div className="font-medium">
                 {result.alreadyOwned ? "已找回：" : "已解锁："}
@@ -215,7 +357,7 @@ export default function RedeemForm({
                       )}
                       {result.delivery.maxDownloads > 0 && (
                         <span>
-                          限下载 {result.delivery.maxDownloads} 次（所有渠道共用）
+                          每文件/渠道限下载 {result.delivery.maxDownloads} 次
                         </span>
                       )}
                     </div>

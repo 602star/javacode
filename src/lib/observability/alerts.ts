@@ -153,6 +153,20 @@ function queryMetricValue(
     return { value: row.ip_cnt, samples: row.dl_cnt };
   }
 
+  // 业务运营指标：已发布且曾配置过兑换码的项目中，当前未用兑换码 < 5 的项目数
+  if (metricKey === "projects_low_code_stock") {
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+           FROM projects p
+          WHERE p.status = 'published'
+            AND EXISTS (SELECT 1 FROM redeem_codes rc0 WHERE rc0.project_id = p.id)
+            AND (SELECT COUNT(*) FROM redeem_codes rc WHERE rc.project_id = p.id AND rc.status = 'unused') < 5`
+      )
+      .get() as { cnt: number } | undefined;
+    return { value: row?.cnt ?? 0, samples: 1 };
+  }
+
   // 常规时序指标从 obs_metric_samples 窗口读取
   const rows = db
     .prepare(

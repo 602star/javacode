@@ -31,6 +31,7 @@ export default function EmailsTable() {
   const [configured, setConfigured] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [resendingId, setResendingId] = useState<number | null>(null);
+  const [bulkResending, setBulkResending] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const { loading, refresh: load } = useFetchOnMount(
@@ -79,12 +80,52 @@ export default function EmailsTable() {
     }
   }
 
+  async function handleBulkResend() {
+    if (!confirm("确定一键重发最近 30 封失败/未发送的邮件？")) return;
+    setBulkResending(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/emails", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setNotice({
+          ok: true,
+          text:
+            data.total === 0
+              ? "没有待重发的失败/未发邮件"
+              : `批量重发完成：成功 ${data.sent} 封，失败 ${data.failed} 封`,
+        });
+        load();
+      } else {
+        setNotice({ ok: false, text: data.error || "批量重发失败" });
+      }
+    } catch {
+      setNotice({ ok: false, text: "网络错误，批量重发失败" });
+    } finally {
+      setBulkResending(false);
+    }
+  }
+
   return (
     <div>
-      <h1 className="font-display text-2xl font-semibold text-ink">邮件发件箱</h1>
-      <p className="mt-1 text-sm text-muted">
-        兑换交付邮件记录，共 {total} 封
-      </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-ink">邮件发件箱</h1>
+          <p className="mt-1 text-sm text-muted">
+            兑换交付与通知邮件记录，共 {total} 封（自动渲染 HTML 卡片样式）
+          </p>
+        </div>
+        {configured && (
+          <button
+            type="button"
+            disabled={bulkResending}
+            onClick={handleBulkResend}
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
+          >
+            {bulkResending ? "批量重发中..." : "🔁 一键重发失败/未发邮件"}
+          </button>
+        )}
+      </div>
 
       {!configured && (
         <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">

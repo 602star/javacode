@@ -28,11 +28,14 @@ const DEFAULT_FAQS = [
 export default function FaqSection({
   title = "常见问题",
   compact = false,
+  items,
 }: {
   title?: string;
   compact?: boolean;
+  items?: Array<{ q: string; a: string }>;
 }) {
   const [openIdx, setOpenIdx] = useState<number | null>(0);
+  const list = items && items.length > 0 ? items : DEFAULT_FAQS;
 
   return (
     <section
@@ -59,7 +62,7 @@ export default function FaqSection({
       </div>
 
       <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
-        {DEFAULT_FAQS.map((item, idx) => {
+        {list.map((item, idx) => {
           const isOpen = openIdx === idx;
           return (
             <div key={item.q}>

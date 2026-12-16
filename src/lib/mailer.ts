@@ -88,6 +88,51 @@ export function describeMailConfig(): {
   };
 }
 
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/** 将纯文本邮件自动渲染为带品牌顶栏与可点击链接的响应式 HTML 邮件 */
+export function renderEmailHtml(subject: string, text: string): string {
+  const siteName = rawDbValue("site_name") || "青戈技术小栈";
+  const lines = text.split(/\r?\n/).map((line) => {
+    const escaped = escapeHtml(line);
+    // 将 http(s) 链接转为可点击的按钮/链接
+    const linked = escaped.replace(
+      /(https?:\/\/[^\s<]+)/g,
+      '<a href="$1" style="color:#e05c2a;word-break:break-all;text-decoration:underline">$1</a>'
+    );
+    // 高亮提取码 / 兑换码
+    const highlighted = linked.replace(
+      /(提取码[：:]\s*|兑换码[：:]\s*)([A-Za-z0-9-]{3,32})/g,
+      '$1<code style="background:#fff4ee;color:#c94919;padding:2px 6px;border-radius:4px;font-weight:700;font-family:monospace">$2</code>'
+    );
+    if (!line.trim()) return '<div style="height:10px"></div>';
+    return `<p style="margin:0 0 8px;line-height:1.7;color:#3c332e;font-size:14px">${highlighted}</p>`;
+  });
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px 12px;background:#faf7f4;font-family:system-ui,-apple-system,'Segoe UI','PingFang SC',sans-serif">
+  <div style="max-width:580px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #ede5dd">
+    <div style="background:linear-gradient(135deg,#e05c2a,#c84718);padding:20px 24px;color:#ffffff">
+      <div style="font-size:12px;opacity:0.88">${escapeHtml(siteName)}</div>
+      <div style="margin-top:4px;font-size:18px;font-weight:700">${escapeHtml(subject)}</div>
+    </div>
+    <div style="padding:24px">${lines.join("")}</div>
+    <div style="padding:14px 24px;background:#faf7f4;border-top:1px solid #ede5dd;font-size:12px;color:#8c827a">
+      本邮件由 ${escapeHtml(siteName)} 系统自动发出，请勿直接回复。
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 /**
  * 所有邮件都会先落到 email_outbox 表（便于排查 / 邮件服务未配置时人工补发），
  * 再尝试通过 SMTP 发送。
@@ -128,7 +173,7 @@ export async function sendMail(
       to: input.to,
       subject: input.subject,
       text: input.text,
-      html: input.html,
+      html: input.html ?? renderEmailHtml(input.subject, input.text),
     });
     db.prepare(
       "UPDATE email_outbox SET status = 'sent', sent_at = datetime('now','localtime') WHERE id = ?"
@@ -184,6 +229,7 @@ export async function resendOutboxEmail(
       to: row.recipient,
       subject: row.subject,
       text: row.body,
+      html: renderEmailHtml(row.subject, row.body),
     });
     db.prepare(
       "UPDATE email_outbox SET status = 'sent', error = NULL, sent_at = datetime('now','localtime') WHERE id = ?"
@@ -197,4 +243,27 @@ export async function resendOutboxEmail(
     );
     return { ok: false, status: "failed", error: errMsg };
   }
+}
+
+/** 批量重发发件箱中的失败/未发邮件（单次最多 30 封） */
+export async function resendFailedOutboxEmails(
+  limit = 30
+): Promise<{ total: number; sent: number; failed: number }> {
+  const rows = getDb()
+    .prepare(
+      `SELECT id FROM email_outbox
+        WHERE status IN ('failed', 'skipped', 'pending')
+        ORDER BY id DESC
+        LIMIT ?`
+    )
+    .all(Math.max(1, Math.min(limit, 50))) as Array<{ id: number }>;
+
+  let sent = 0;
+  let failed = 0;
+  for (const r of rows) {
+    const res = await resendOutboxEmail(r.id);
+    if (res.ok) sent += 1;
+    else failed += 1;
+  }
+  return { total: rows.length, sent, failed };
 }

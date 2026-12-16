@@ -8,6 +8,7 @@ import ThemeToggle from "@/components/ThemeToggle";
 const NAV = [
   { href: "/admin", label: "仪表盘", icon: "📊" },
   { href: "/admin/projects", label: "项目管理", icon: "📦" },
+  { href: "/admin/resources", label: "交付资源库", icon: "🗂️" },
   { href: "/admin/taxonomy", label: "分类与标签", icon: "🏷️" },
   { href: "/admin/redeem-codes", label: "兑换码", icon: "🎟️" },
   { href: "/admin/records", label: "兑换记录", icon: "📋" },

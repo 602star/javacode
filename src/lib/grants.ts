@@ -7,6 +7,8 @@ export type GrantRow = {
   token: string;
   project_id: string;
   user_id: number | null;
+  email?: string | null;
+  price_snapshot?: number | null;
   code: string | null;
   max_downloads: number;
   download_count: number;
@@ -51,6 +53,8 @@ export function computeExpiry(days: number): string | null {
 export type CreateGrantInput = {
   projectId: string;
   userId?: number | null;
+  email?: string | null;
+  priceSnapshot?: number | null;
   code?: string | null;
   expireDays?: number;
   maxDownloads?: number;
@@ -64,13 +68,15 @@ export function createGrant(input: CreateGrantInput): GrantRow | null {
   const info = db
     .prepare(
       `INSERT INTO access_grants
-         (token, project_id, user_id, code, max_downloads, expires_at, source)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+         (token, project_id, user_id, email, price_snapshot, code, max_downloads, expires_at, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       token,
       input.projectId,
       input.userId ?? null,
+      input.email ? input.email.trim().toLowerCase() : null,
+      input.priceSnapshot ?? null,
       input.code ?? null,
       Math.max(0, Number(input.maxDownloads) || 0),
       computeExpiry(Number(input.expireDays) || 0),
@@ -97,7 +103,10 @@ export type GrantState =
   | { ok: true }
   | { ok: false; reason: "revoked" | "expired" | "exceeded"; message: string };
 
-export function checkGrantState(g: GrantRow): GrantState {
+export function checkGrantState(
+  g: GrantRow,
+  options?: { ignoreDownloadLimit?: boolean }
+): GrantState {
   if (g.revoked) {
     return { ok: false, reason: "revoked", message: "该下载凭证已被管理员撤销" };
   }
@@ -107,7 +116,11 @@ export function checkGrantState(g: GrantRow): GrantState {
       return { ok: false, reason: "expired", message: "下载链接已过期" };
     }
   }
-  if (g.max_downloads > 0 && g.download_count >= g.max_downloads) {
+  if (
+    !options?.ignoreDownloadLimit &&
+    g.max_downloads > 0 &&
+    g.download_count >= g.max_downloads
+  ) {
     return {
       ok: false,
       reason: "exceeded",
@@ -192,30 +205,149 @@ export function revokeGrant(id: number): boolean {
 }
 
 export function restoreGrant(id: number): boolean {
-  return (
-    getDb()
-      .prepare(
-        "UPDATE access_grants SET revoked = 0, download_count = 0 WHERE id = ?"
-      )
-      .run(id).changes > 0
-  );
+  const db = getDb();
+  return db.transaction(() => {
+    db.prepare("DELETE FROM grant_item_downloads WHERE grant_id = ?").run(id);
+    return (
+      db
+        .prepare(
+          "UPDATE access_grants SET revoked = 0, download_count = 0 WHERE id = ?"
+        )
+        .run(id).changes > 0
+    );
+  })();
+}
+
+export function resetGrantDownloadCount(id: number): boolean {
+  const db = getDb();
+  return db.transaction(() => {
+    db.prepare("DELETE FROM grant_item_downloads WHERE grant_id = ?").run(id);
+    return (
+      db
+        .prepare("UPDATE access_grants SET download_count = 0 WHERE id = ?")
+        .run(id).changes > 0
+    );
+  })();
 }
 
 export function recordDownload(
   g: GrantRow,
   ip: string | null,
   userAgent: string | null,
-  result: "success" | "denied" | "error"
+  result: "success" | "denied" | "error",
+  meta?: { channel?: string | null; itemLabel?: string | null }
 ): void {
   const db = getDb();
   try {
     db.prepare(
       `INSERT INTO download_logs
-         (grant_id, project_id, user_id, ip, user_agent, result)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(g.id, g.project_id, g.user_id, ip, userAgent, result);
+         (grant_id, project_id, user_id, ip, user_agent, result, channel, item_label)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      g.id,
+      g.project_id,
+      g.user_id,
+      ip,
+      userAgent,
+      result,
+      meta?.channel ?? null,
+      meta?.itemLabel ? meta.itemLabel.slice(0, 120) : null
+    );
   } catch {
     // 审计失败不影响下载
+  }
+}
+
+/**
+ * 原子占用一次「指定交付项（文件或外链）」的下载名额。
+ *
+ * 多文件/多渠道场景下每个交付项独立计次，避免下载 3 个文件就把 3 次限额耗尽；
+ * 单文件场景下行为与原有按凭证计次完全等价。
+ * 事务内先校验凭证未撤销/未过期，再原子递增 item 计数与凭证总计数。
+ */
+export function tryConsumeItemDownload(
+  g: GrantRow,
+  itemKey: string
+): { ok: true } | { ok: false; reason: "revoked" | "expired" | "exceeded"; message: string } {
+  const db = getDb();
+  return db.transaction(() => {
+    const fresh = db
+      .prepare("SELECT * FROM access_grants WHERE id = ?")
+      .get(g.id) as GrantRow | undefined;
+    if (!fresh) {
+      return { ok: false as const, reason: "revoked" as const, message: "凭证不存在" };
+    }
+    const baseState = checkGrantState(fresh, { ignoreDownloadLimit: true });
+    if (!baseState.ok) {
+      return baseState;
+    }
+
+    const row = db
+      .prepare(
+        "SELECT download_count FROM grant_item_downloads WHERE grant_id = ? AND item_key = ?"
+      )
+      .get(fresh.id, itemKey) as { download_count: number } | undefined;
+    const itemCount = row?.download_count ?? 0;
+
+    if (fresh.max_downloads > 0 && itemCount >= fresh.max_downloads) {
+      return {
+        ok: false as const,
+        reason: "exceeded" as const,
+        message: `该文件/渠道下载次数已达上限（${fresh.max_downloads} 次）`,
+      };
+    }
+
+    db.prepare(
+      `INSERT INTO grant_item_downloads (grant_id, item_key, download_count, last_download_at)
+       VALUES (?, ?, 1, datetime('now','localtime'))
+       ON CONFLICT(grant_id, item_key) DO UPDATE SET
+         download_count = download_count + 1,
+         last_download_at = datetime('now','localtime')`
+    ).run(fresh.id, itemKey);
+
+    db.prepare(
+      `UPDATE access_grants
+          SET download_count = download_count + 1,
+              last_download_at = datetime('now','localtime')
+        WHERE id = ?`
+    ).run(fresh.id);
+
+    return { ok: true as const };
+  })();
+}
+
+/** 获取指定交付项的最近下载记录（用于判断 Range 断点续传） */
+export function getItemDownloadRecord(
+  grantId: number,
+  itemKey: string
+): { download_count: number; last_download_at: string | null } | undefined {
+  return getDb()
+    .prepare(
+      "SELECT download_count, last_download_at FROM grant_item_downloads WHERE grant_id = ? AND item_key = ?"
+    )
+    .get(grantId, itemKey) as
+    | { download_count: number; last_download_at: string | null }
+    | undefined;
+}
+
+/** 占用失败后回滚一次计数（文件流建立失败时调用） */
+export function releaseItemDownload(g: GrantRow, itemKey: string): void {
+  const db = getDb();
+  try {
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE grant_item_downloads
+            SET download_count = CASE WHEN download_count > 0 THEN download_count - 1 ELSE 0 END
+          WHERE grant_id = ? AND item_key = ?`
+      ).run(g.id, itemKey);
+      db.prepare(
+        `UPDATE access_grants
+            SET download_count = CASE WHEN download_count > 0 THEN download_count - 1 ELSE 0 END
+          WHERE id = ?`
+      ).run(g.id);
+    })();
+  } catch {
+    // 回滚失败不影响主流程
   }
 }
 
@@ -287,6 +419,26 @@ export function claimGrantsFromCookies(
   });
   run();
   return claimed;
+}
+
+/**
+ * 登录成功后，自动归集同邮箱下尚未绑定账号的历史交付凭证。
+ */
+export function claimGrantsByEmail(userId: number, email: string): number {
+  const norm = email.trim().toLowerCase();
+  if (!norm) return 0;
+  try {
+    const r = getDb()
+      .prepare(
+        `UPDATE access_grants
+            SET user_id = ?
+          WHERE user_id IS NULL AND LOWER(email) = ?`
+      )
+      .run(userId, norm);
+    return r.changes;
+  } catch {
+    return 0;
+  }
 }
 
 export type ClaimCodeResult =

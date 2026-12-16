@@ -16,13 +16,18 @@ const {
   checkGrantState,
   tryConsumeDownload,
   releaseDownload,
+  tryConsumeItemDownload,
+  resetGrantDownloadCount,
   revokeGrant,
   restoreGrant,
   claimGrantsFromCookies,
+  claimGrantsByEmail,
   claimGrantByCode,
   findGrantById,
   listGrantsByUser,
 } = await import("../src/lib/grants");
+const { listFaqs } = await import("../src/lib/faqs");
+const { renderEmailHtml } = await import("../src/lib/mailer");
 const {
   getProjectById,
   getProjectByIdAnyStatus,
@@ -479,5 +484,52 @@ describe("项目上架/下架数据隔离与已购用户售后保障", () => {
       assert.ok(parsed.data.deliveryFiles?.includes("delivery/shared/guide.pdf"));
       assert.ok(parsed.data.deliveryLinks?.includes("pan.quark.cn"));
     }
+  });
+
+  it("多文件独立计次：单文件耗尽不影响同凭证下其他文件，且重置次数同步清零", () => {
+    const grant = createGrant({
+      projectId: "1",
+      maxDownloads: 2,
+      source: "redeem",
+    })!;
+    assert.equal(tryConsumeItemDownload(grant, "file:delivery/p1/a.zip").ok, true);
+    assert.equal(tryConsumeItemDownload(grant, "file:delivery/p1/a.zip").ok, true);
+    const blocked = tryConsumeItemDownload(grant, "file:delivery/p1/a.zip");
+    assert.equal(blocked.ok, false);
+
+    // 同一凭证下的第二个文件仍然拥有独立 2 次额度
+    assert.equal(tryConsumeItemDownload(grant, "file:delivery/p1/b.pdf").ok, true);
+
+    // 重置次数后第一个文件恢复可下载
+    assert.equal(resetGrantDownloadCount(grant.id), true);
+    assert.equal(tryConsumeItemDownload(grant, "file:delivery/p1/a.zip").ok, true);
+  });
+
+  it("按邮箱自动归集历史未绑定凭证、FAQ 自动初始化与 HTML 邮件渲染", () => {
+    const g = createGrant({
+      projectId: "1",
+      email: "ClaimMe@Example.com",
+      priceSnapshot: 99,
+      source: "redeem",
+    })!;
+    assert.equal(g.user_id, null);
+
+    const u = createUser("claimme@example.com", "secret123", "ClaimUser");
+    assert.equal(u.ok, true);
+    if (!u.ok) return;
+
+    const claimed = claimGrantsByEmail(u.user.id, u.user.email);
+    assert.equal(claimed, 1);
+    assert.equal(findGrantById(g.id)?.user_id, u.user.id);
+
+    const faqs = listFaqs(true);
+    assert.ok(faqs.length >= 5);
+
+    const html = renderEmailHtml(
+      "兑换成功测试",
+      "下载地址：https://example.com/dl\n提取码：ab12"
+    );
+    assert.ok(html.includes('href="https://example.com/dl"'));
+    assert.ok(html.includes(">ab12</code>"));
   });
 });

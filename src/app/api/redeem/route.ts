@@ -85,7 +85,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { code?: string; email?: string };
+  let body: {
+    code?: string;
+    email?: string;
+    confirmDuplicate?: boolean;
+    selectedProjectId?: string;
+  };
   try {
     body = await req.json();
   } catch {
@@ -117,7 +122,14 @@ export async function POST(req: NextRequest) {
   const row = db
     .prepare("SELECT * FROM redeem_codes WHERE code = ?")
     .get(code) as
-    | { code: string; project_id: string; status: string; expires_at?: string | null }
+    | {
+        code: string;
+        project_id: string;
+        code_type?: string;
+        bundle_project_ids?: string | null;
+        status: string;
+        expires_at?: string | null;
+      }
     | undefined;
 
   const logRedeem = (projectId: string, result: "success" | "fail") => {
@@ -189,7 +201,163 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // —— 项目状态校验：下架 / 不存在的项目禁止核销，绝不扣码 ——
+  // —— 解析目标项目列表：支持 single / bundle（套餐多项目）/ any（全站通兑任选）——
+  const codeType = row.code_type || "single";
+  const settings = getSettings();
+
+  // 全站通兑码：未指定目标项目时，返回所有可兑换项目列表供用户选择
+  if (codeType === "any") {
+    const selectedId = String(body.selectedProjectId ?? "").trim();
+    if (!selectedId) {
+      const candidates = db
+        .prepare(
+          `SELECT id, title, price, summary, delivery_file, delivery_files, delivery_url, delivery_links, delivery_code, delivery_note
+             FROM projects
+            WHERE status = 'published'
+            ORDER BY sort_order DESC, updated_at DESC`
+        )
+        .all() as Array<{
+        id: string;
+        title: string;
+        price: string | null;
+        summary: string;
+        delivery_file: string | null;
+        delivery_files: string | null;
+        delivery_url: string | null;
+        delivery_links: string | null;
+        delivery_code: string | null;
+        delivery_note: string | null;
+      }>;
+      const availableProjects = candidates
+        .filter((c) => {
+          const full = getProjectForDeliveryAnyStatus(c.id);
+          return full ? hasDelivery(full) : false;
+        })
+        .map((c) => ({
+          id: c.id,
+          title: c.title,
+          price: c.price,
+          summary: c.summary,
+        }));
+      return NextResponse.json({
+        ok: false,
+        needsProjectSelect: true,
+        message: "这是一张全站通兑码，请选择你要兑换的目标项目：",
+        availableProjects,
+      });
+    }
+    row.project_id = selectedId;
+  }
+
+  // 套餐合集码：一次性核销并签发多个项目凭证
+  if (codeType === "bundle") {
+    let bundleIds: string[] = [];
+    try {
+      const parsed = JSON.parse(row.bundle_project_ids || "[]");
+      if (Array.isArray(parsed)) {
+        bundleIds = parsed.map((x) => String(x).trim()).filter(Boolean);
+      }
+    } catch {
+      bundleIds = [];
+    }
+    if (bundleIds.length === 0) bundleIds = [row.project_id];
+
+    const bundleProjects: Project[] = [];
+    for (const pid of bundleIds) {
+      const p = getProjectForDeliveryAnyStatus(pid);
+      if (!p || p.status !== "published" || !hasDelivery(p)) continue;
+      bundleProjects.push(p);
+    }
+    if (bundleProjects.length === 0) {
+      logRedeem(row.project_id, "fail");
+      return NextResponse.json(
+        { ok: false, message: "该套餐内暂无可兑换的已发布交付项目，请联系管理员" },
+        { status: 409 }
+      );
+    }
+
+    const commitBundle = db.transaction((): Array<{ project: Project; grant: GrantRow }> | null => {
+      const res = db
+        .prepare(
+          `UPDATE redeem_codes
+              SET status = 'used',
+                  redeemed_at = datetime('now','localtime'),
+                  redeemed_ip = ?
+            WHERE code = ? AND status = 'unused'`
+        )
+        .run(ip, code);
+      if (res.changes === 0) return null;
+
+      logRedeem(row.project_id, "success");
+      const out: Array<{ project: Project; grant: GrantRow }> = [];
+      for (const proj of bundleProjects) {
+        const parsedPrice = proj.price
+          ? Number(String(proj.price).match(/(\d+(?:\.\d+)?)/)?.[1] ?? 0)
+          : null;
+        const g = createGrant({
+          projectId: proj.id,
+          userId: user?.id ?? null,
+          email: email || user?.email || null,
+          priceSnapshot:
+            parsedPrice && Number.isFinite(parsedPrice) ? parsedPrice : null,
+          code,
+          expireDays: resolveExpireDays(
+            proj.deliveryExpireDays,
+            Number(settings.download_expire_days)
+          ),
+          maxDownloads: resolveMaxDownloads(
+            proj.deliveryMaxDownloads,
+            Number(settings.download_max_downloads)
+          ),
+          source: "redeem",
+        });
+        if (g) out.push({ project: proj, grant: g });
+      }
+      return out;
+    });
+
+    const bundleGrants = commitBundle();
+    if (!bundleGrants) {
+      logRedeem(row.project_id, "fail");
+      return NextResponse.json(
+        { ok: false, message: "兑换码已被使用，请确认是否重复提交。" },
+        { status: 409 }
+      );
+    }
+
+    const cookieStore = await cookies();
+    for (const { project: proj, grant: g } of bundleGrants) {
+      cookieStore.set(grantCookieName(proj.id), g.token, {
+        httpOnly: true,
+        secure: isSecureRequest(req),
+        sameSite: "lax",
+        path: "/",
+        maxAge: 30 * 24 * 3600,
+      });
+    }
+
+    const bundleItems = bundleGrants.map(({ project: proj, grant: g }) => ({
+      projectId: proj.id,
+      projectTitle: proj.title,
+      projectUrl: `/project/${proj.id}`,
+      delivery: deliveryPayload(proj, g, base),
+    }));
+
+    return NextResponse.json({
+      ok: true,
+      isBundle: true,
+      message: `套餐兑换成功！已一次性解锁 ${bundleItems.length} 个项目`,
+      projectId: bundleItems[0]?.projectId,
+      projectTitle: bundleItems.map((x) => x.projectTitle).join("、"),
+      projectUrl: bundleItems[0]?.projectUrl ?? null,
+      delivery: bundleItems[0]?.delivery ?? null,
+      bundleItems,
+      mailStatus: "none",
+      boundToAccount: Boolean(user),
+    });
+  }
+
+  // —— 项目状态校验：下架 / 不存在 / 未配置交付的项目禁止核销，绝不扣码 ——
   const project = getProjectForDeliveryAnyStatus(row.project_id);
   if (!project) {
     logRedeem(row.project_id, "fail");
@@ -205,35 +373,62 @@ export async function POST(req: NextRequest) {
       { status: 409 }
     );
   }
+  if (!hasDelivery(project)) {
+    logRedeem(row.project_id, "fail");
+    return NextResponse.json(
+      {
+        ok: false,
+        message:
+          "该项目暂未配置交付内容，暂不可核销（兑换码未被消耗），请联系管理员配置后再试。",
+      },
+      { status: 409 }
+    );
+  }
+
+  // —— 防误扣：已登录用户若已持有该项目的有效凭证，未二次确认前不消耗新码 ——
+  if (user && !body.confirmDuplicate) {
+    const owned = findUserGrantForProject(user.id, row.project_id);
+    if (owned && checkGrantState(owned, { ignoreDownloadLimit: true }).ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          duplicateWarning: true,
+          projectId: row.project_id,
+          projectTitle: project.title,
+          message: `你已经拥有「${project.title}」的有效下载凭证，再次核销将会消耗这张新兑换码。`,
+        },
+        { status: 409 }
+      );
+    }
+  }
 
   // —— 核销 + 建凭证 + 写日志：三步要么全成，要么全不成 ——
-  //
-  // 中途失败（磁盘满、进程被杀）若不回滚，会出现「码已标记已用、
-  // 用户却拿不到凭证」的资损，且用户无法自行重试。
-  //
-  // UPDATE 带 status='unused' 条件并检查 changes：即使将来改成多进程，
-  // 也只有一个请求能拿到 changes=1，其余视为已被抢先核销。
-  const settings = getSettings();
-
   const commit = db.transaction((): GrantRow | null => {
     const res = db
       .prepare(
         `UPDATE redeem_codes
             SET status = 'used',
+                project_id = ?,
                 redeemed_at = datetime('now','localtime'),
                 redeemed_ip = ?
           WHERE code = ? AND status = 'unused'`
       )
-      .run(ip, code);
+      .run(row.project_id, ip, code);
 
     // 已被并发请求抢先核销
     if (res.changes === 0) return null;
 
     logRedeem(row.project_id, "success");
 
+    const parsedPrice = project.price
+      ? Number(String(project.price).match(/(\d+(?:\.\d+)?)/)?.[1] ?? 0)
+      : null;
+
     return createGrant({
       projectId: row.project_id,
       userId: user?.id ?? null,
+      email: email || user?.email || null,
+      priceSnapshot: parsedPrice && Number.isFinite(parsedPrice) ? parsedPrice : null,
       code,
       expireDays: resolveExpireDays(
         project?.deliveryExpireDays,
@@ -307,7 +502,7 @@ export async function POST(req: NextRequest) {
     if (project.deliveryNote) deliveryLines.push(`通用说明：${project.deliveryNote}`);
     if (grant?.expires_at) deliveryLines.push(`链接有效期至：${grant.expires_at}`);
     if (grant && grant.max_downloads > 0)
-      deliveryLines.push(`下载次数上限：${grant.max_downloads} 次（所有渠道共用）`);
+      deliveryLines.push(`下载次数上限：每个文件/渠道 ${grant.max_downloads} 次`);
   }
 
   let mailStatus: "sent" | "failed" | "skipped" | "none" = "none";

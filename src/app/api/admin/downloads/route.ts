@@ -22,8 +22,9 @@ export async function GET(req: NextRequest) {
   let where = "WHERE 1=1";
   const args: string[] = [];
   if (q) {
-    where += " AND (p.title LIKE ? OR u.email LIKE ? OR d.ip LIKE ?)";
-    args.push(`%${q}%`, `%${q}%`, `%${q}%`);
+    where +=
+      " AND (p.title LIKE ? OR u.email LIKE ? OR d.ip LIKE ? OR d.item_label LIKE ?)";
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
   if (result) {
     where += " AND d.result = ?";
@@ -36,7 +37,7 @@ export async function GET(req: NextRequest) {
   if (isCsv) {
     const rows = db
       .prepare(
-        `SELECT p.title AS project_title, d.project_id, u.email AS user_email, d.ip, d.result, d.user_agent, d.created_at
+        `SELECT p.title AS project_title, d.project_id, d.channel, d.item_label, u.email AS user_email, d.ip, d.result, d.user_agent, d.created_at
          ${base} ${where}
          ORDER BY d.id DESC
          LIMIT ?`
@@ -44,6 +45,8 @@ export async function GET(req: NextRequest) {
       .all(...args, MAX_EXPORT_ROWS) as Array<{
       project_title: string | null;
       project_id: string | null;
+      channel: string | null;
+      item_label: string | null;
       user_email: string | null;
       ip: string | null;
       result: string;
@@ -52,9 +55,11 @@ export async function GET(req: NextRequest) {
     }>;
 
     const csv = buildCsv(
-      ["项目", "用户邮箱", "IP", "结果", "User-Agent", "时间"],
+      ["项目", "渠道", "下载项", "用户邮箱", "IP", "结果", "User-Agent", "时间"],
       rows.map((r) => [
         r.project_title ?? r.project_id ?? "",
+        r.channel === "file" ? "站内文件" : r.channel === "link" ? "外链网盘" : "",
+        r.item_label ?? "",
         r.user_email ?? "访客",
         r.ip ?? "",
         r.result === "success" ? "成功" : r.result === "denied" ? "被拒绝" : r.result,

@@ -22,6 +22,7 @@ export type Project = {
   updatedAt: string;
   videoId?: string; // B 站视频编号，可选
   demoUrl?: string; // 在线演示地址，可选
+  purchaseUrl?: string; // 第三方发卡/购买直达链接，可选
   gallery: string[]; // 项目相册（多图）
   // —— 交付内容（兑换成功后才展示）——
   deliveryUrl?: string; // 网盘链接 / 下载地址
@@ -55,6 +56,7 @@ type ProjectRow = {
   delivery_code: string | null;
   delivery_note: string | null;
   demo_url: string | null;
+  purchase_url?: string | null;
   gallery: string | null;
   delivery_file: string | null;
   delivery_files?: string | null;
@@ -96,6 +98,7 @@ function rowToProject(row: ProjectRow): Project {
     deliveryExpireDays: row.delivery_expire_days ?? 0,
     deliveryMaxDownloads: row.delivery_max_downloads ?? 0,
     demoUrl: row.demo_url ?? undefined,
+    purchaseUrl: row.purchase_url ?? undefined,
     gallery: (() => {
       try {
         const g = JSON.parse(row.gallery || "[]");

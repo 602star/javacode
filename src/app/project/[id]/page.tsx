@@ -21,12 +21,15 @@ import {
 import { getUserSession } from "@/lib/user-auth";
 import { isProjectFavorited } from "@/lib/favorites";
 import { getCategoryLabels } from "@/lib/categories";
+import { getSettings } from "@/lib/settings";
+import { getDb } from "@/lib/db";
 import ProjectCover from "@/components/ProjectCover";
 import ProjectCard from "@/components/ProjectCard";
 import ProjectDetailSections from "@/components/ProjectDetailSections";
 import ProjectGallery from "@/components/ProjectGallery";
 import BilibiliPlayerModal from "@/components/BilibiliPlayerModal";
 import FavoriteButton from "@/components/FavoriteButton";
+import PurchaseGuideModal from "@/components/PurchaseGuideModal";
 import ShareLinkButton from "@/components/ShareLinkButton";
 import CopyButton from "@/components/CopyButton";
 import JsonLd from "@/components/JsonLd";
@@ -216,7 +219,7 @@ function DeliveryBlock({
           {grant.expires_at && <span>链接有效期至 {grant.expires_at}</span>}
           {grant.max_downloads > 0 && (
             <span>
-              下载次数 {grant.download_count}/{grant.max_downloads}（所有渠道共用）
+              单文件/渠道限下载 {grant.max_downloads} 次（累计已下载 {grant.download_count} 次）
             </span>
           )}
         </div>
@@ -279,14 +282,16 @@ export default async function ProjectPage({
   if (user) {
     const userGrant = findUserGrantForProject(user.id, project.id);
     if (userGrant) {
-      const userState = checkGrantState(userGrant);
-      const localState = grant ? checkGrantState(grant) : null;
+      const userState = checkGrantState(userGrant, { ignoreDownloadLimit: true });
+      const localState = grant
+        ? checkGrantState(grant, { ignoreDownloadLimit: true })
+        : null;
       // 账号凭证有效就用账号的；否则退回本机凭证
       if (userState.ok || !localState?.ok) grant = userGrant;
     }
   }
 
-  const state = grant ? checkGrantState(grant) : null;
+  const state = grant ? checkGrantState(grant, { ignoreDownloadLimit: true }) : null;
   const unlocked = Boolean(grant && state?.ok);
 
   // 交付字段只在解锁后才读取，避免进入未授权页面的载荷
@@ -298,6 +303,19 @@ export default async function ProjectPage({
   const favorited = user ? isProjectFavorited(user.id, project.id) : false;
 
   const categoryLabels = getCategoryLabels();
+  const settings = getSettings();
+  const effectivePurchaseUrl =
+    project.purchaseUrl || settings.default_purchase_url || undefined;
+  const changelogs = getDb()
+    .prepare(
+      "SELECT id, version, content, created_at FROM project_changelogs WHERE project_id = ? ORDER BY id DESC LIMIT 10"
+    )
+    .all(project.id) as Array<{
+    id: number;
+    version: string;
+    content: string;
+    created_at: string;
+  }>;
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
@@ -399,14 +417,23 @@ export default async function ProjectPage({
                 ✅ 已兑换，可查看交付内容
               </div>
             ) : (
-              <Link
-                href="/redeem"
-                className="block rounded-xl bg-primary px-6 py-3 text-center font-semibold text-white transition-colors hover:bg-primary-hover"
-              >
-                {project.price
-                  ? `使用兑换码兑换（${project.price}）`
-                  : "使用兑换码兑换"}
-              </Link>
+              <>
+                <PurchaseGuideModal
+                  projectId={project.id}
+                  projectTitle={project.title}
+                  price={project.price}
+                  purchaseUrl={effectivePurchaseUrl}
+                  wechatQr={settings.wechat_qr}
+                  groupQr={settings.group_qr}
+                  contactText={settings.contact_text}
+                />
+                <Link
+                  href="/redeem"
+                  className="block rounded-xl border border-primary/40 px-6 py-2.5 text-center text-sm font-semibold text-primary transition-colors hover:bg-primary-soft"
+                >
+                  🎟️ 已有兑换码，直接兑换
+                </Link>
+              </>
             )}
 
             {project.demoUrl && (
@@ -456,6 +483,35 @@ export default async function ProjectPage({
 
       {/* 详情内容模块（公开） */}
       <ProjectDetailSections detail={project.detail} />
+
+      {/* 项目更新日志（Changelog） */}
+      {changelogs.length > 0 && (
+        <section className="mt-12 rounded-2xl border border-line bg-surface p-6">
+          <h2 className="font-display text-xl font-semibold text-ink">
+            📝 更新记录（Changelog）
+          </h2>
+          <div className="mt-4 space-y-4">
+            {changelogs.map((c) => (
+              <div
+                key={c.id}
+                className="border-l-2 border-primary/40 pl-4 text-sm"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded bg-primary-soft px-2 py-0.5 font-mono text-xs font-semibold text-primary">
+                    {c.version}
+                  </span>
+                  <span className="text-xs text-muted">
+                    {c.created_at.slice(0, 10)}
+                  </span>
+                </div>
+                <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-ink-soft">
+                  {c.content}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 相关项目 */}
       {related.length > 0 && (

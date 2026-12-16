@@ -52,7 +52,7 @@ export async function PUT(
       delivery_url = ?, delivery_code = ?, delivery_note = ?, delivery_file = ?,
       delivery_files = ?, delivery_links = ?,
       delivery_expire_days = ?, delivery_max_downloads = ?,
-      demo_url = ?, gallery = ?, detail = ?
+      demo_url = ?, purchase_url = ?, gallery = ?, detail = ?
      WHERE id = ?`
   ).run(
     d.title,
@@ -74,6 +74,7 @@ export async function PUT(
     d.deliveryExpireDays,
     d.deliveryMaxDownloads,
     d.demoUrl,
+    d.purchaseUrl,
     d.gallery,
     d.detail,
     id

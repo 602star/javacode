@@ -13,6 +13,8 @@ type BackupItem = {
 type OrphanFile = {
   id: string;
   area: "covers" | "delivery";
+  shared?: boolean;
+  recent?: boolean;
   sizeBytes: number;
   mtime: string;
 };
@@ -24,6 +26,7 @@ export default function MaintenancePanel() {
 
   const [orphans, setOrphans] = useState<OrphanFile[] | null>(null);
   const [orphanBytes, setOrphanBytes] = useState(0);
+  const [skippedRecent, setSkippedRecent] = useState(0);
   const [selectedOrphans, setSelectedOrphans] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
   const [cleaning, setCleaning] = useState(false);
@@ -75,7 +78,9 @@ export default function MaintenancePanel() {
         const list: OrphanFile[] = data.orphans || [];
         setOrphans(list);
         setOrphanBytes(data.totalBytes || 0);
-        setSelectedOrphans(list.map((f) => f.id));
+        setSkippedRecent(data.skippedRecentCount || 0);
+        // 通用共享目录 delivery/shared/ 默认不勾选，避免误删待复用的公共资料
+        setSelectedOrphans(list.filter((f) => !f.shared).map((f) => f.id));
       } else {
         setOrphanMsg(data.error || "扫描失败");
       }
@@ -221,12 +226,18 @@ export default function MaintenancePanel() {
             {orphans.length === 0 ? (
               <div className="rounded-xl border border-dashed border-line p-5 text-center text-xs text-success">
                 ✓ 目录很干净，未发现闲置文件
+                {skippedRecent > 0 && (
+                  <p className="mt-1 text-[11px] text-muted">
+                    （已自动保护 {skippedRecent} 个 24 小时内新上传的文件）
+                  </p>
+                )}
               </div>
             ) : (
               <>
                 <div className="mb-2 flex items-center justify-between text-xs text-muted">
                   <span>
                     发现 {orphans.length} 个闲置文件，共 {formatBytes(orphanBytes)}
+                    {skippedRecent > 0 && `（已保护 ${skippedRecent} 个 24h 内新文件）`}
                   </span>
                   <button
                     type="button"
@@ -258,6 +269,11 @@ export default function MaintenancePanel() {
                               )
                             }
                           />
+                          {f.shared && (
+                            <span className="shrink-0 rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                              共享资源
+                            </span>
+                          )}
                           <span className="truncate font-mono text-ink">
                             {f.id}
                           </span>
