@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import ThemeToggle from "@/components/ThemeToggle";
+import AdminQuickSearch from "@/components/admin/AdminQuickSearch";
 
 const NAV = [
   { href: "/admin", label: "仪表盘", icon: "📊" },
@@ -73,6 +74,8 @@ export default function AdminNav({
           ✕
         </button>
       </div>
+
+      <AdminQuickSearch />
 
       <nav className="flex-1 space-y-1 overflow-y-auto p-3">
         {items.map((item) => {

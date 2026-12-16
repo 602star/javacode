@@ -592,6 +592,52 @@ export default function CodesManager() {
           <button
             type="button"
             disabled={bulkBusy}
+            onClick={async () => {
+              const note = prompt("输入新的批次/渠道备注（留空表示清除备注）：", "");
+              if (note === null) return;
+              setBulkBusy(true);
+              try {
+                const res = await fetch("/api/admin/redeem-codes", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ ids: selectedIds, action: "set_note", note }),
+                });
+                if (res.ok) load();
+                else alert((await res.json().catch(() => ({}))).error || "修改失败");
+              } finally {
+                setBulkBusy(false);
+              }
+            }}
+            className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50"
+          >
+            改备注
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={async () => {
+              const exp = prompt("输入新的截止日期 YYYY-MM-DD（留空表示永不过期）：", "");
+              if (exp === null) return;
+              setBulkBusy(true);
+              try {
+                const res = await fetch("/api/admin/redeem-codes", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ ids: selectedIds, action: "set_expires", expiresAt: exp }),
+                });
+                if (res.ok) load();
+                else alert((await res.json().catch(() => ({}))).error || "设置失败");
+              } finally {
+                setBulkBusy(false);
+              }
+            }}
+            className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50"
+          >
+            改有效期
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
             onClick={() => bulkAction("delete")}
             className="rounded-md border border-red-200 bg-surface px-2.5 py-1 font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
           >

@@ -22,8 +22,8 @@ export async function PATCH(
   const db = getDb();
   const codeId = Number(id);
   const existing = db
-    .prepare("SELECT id FROM redeem_codes WHERE id = ?")
-    .get(codeId) as { id: number } | undefined;
+    .prepare("SELECT id, code_type FROM redeem_codes WHERE id = ?")
+    .get(codeId) as { id: number; code_type?: string } | undefined;
   if (!existing) {
     return NextResponse.json({ error: "兑换码不存在" }, { status: 404 });
   }
@@ -34,9 +34,15 @@ export async function PATCH(
       "UPDATE redeem_codes SET status='used', redeemed_at=datetime('now','localtime') WHERE id=? AND status='unused'"
     ).run(codeId);
   } else if (action === "reset") {
-    db.prepare(
-      "UPDATE redeem_codes SET status='unused', redeemed_at=NULL, redeemed_ip=NULL WHERE id=?"
-    ).run(codeId);
+    if (existing.code_type === "any") {
+      db.prepare(
+        "UPDATE redeem_codes SET status='unused', project_id='*', redeemed_at=NULL, redeemed_ip=NULL, issued_order_no=NULL WHERE id=?"
+      ).run(codeId);
+    } else {
+      db.prepare(
+        "UPDATE redeem_codes SET status='unused', redeemed_at=NULL, redeemed_ip=NULL, issued_order_no=NULL WHERE id=?"
+      ).run(codeId);
+    }
   } else if (action === "disable") {
     db.prepare("UPDATE redeem_codes SET status='disabled' WHERE id=?").run(
       codeId

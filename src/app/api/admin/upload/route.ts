@@ -86,13 +86,35 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const ext = detectImageExt(buffer);
+  const rawBuffer = Buffer.from(await file.arrayBuffer());
+  let ext = detectImageExt(rawBuffer);
   if (!ext) {
     return NextResponse.json(
       { error: "仅支持 PNG / JPG / WEBP / GIF / AVIF 真实图片文件" },
       { status: 415 }
     );
+  }
+
+  // 非 GIF 图片尝试自动限宽（≤1600px）并转 WebP 降体积；若 sharp 不可用或未缩小则回退原图
+  let outBuffer: Buffer = rawBuffer;
+  let savedPct = 0;
+  if (ext !== "gif") {
+    try {
+      const sharpMod = await import("sharp");
+      const sharpFn = sharpMod.default;
+      const compressed = await sharpFn(rawBuffer)
+        .rotate()
+        .resize({ width: 1600, withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .toBuffer();
+      if (compressed.length > 0 && compressed.length < rawBuffer.length) {
+        savedPct = Math.round((1 - compressed.length / rawBuffer.length) * 100);
+        outBuffer = compressed;
+        ext = "webp";
+      }
+    } catch {
+      // sharp 异常时静默回退原图
+    }
   }
 
   const dir = COVERS_DIR;
@@ -101,7 +123,7 @@ export async function POST(req: NextRequest) {
   const name = `${Date.now()}-${randomBytes(4).toString("hex")}.${ext}`;
 
   try {
-    fs.writeFileSync(path.join(dir, name), buffer);
+    fs.writeFileSync(path.join(dir, name), outBuffer);
   } catch {
     return NextResponse.json({ error: "写入文件失败" }, { status: 500 });
   }
@@ -110,9 +132,14 @@ export async function POST(req: NextRequest) {
     session,
     "upload.cover",
     name,
-    `${ext.toUpperCase()} (${Math.max(1, Math.round(buffer.length / 1024))}KB)`,
+    `${ext.toUpperCase()} (${Math.max(1, Math.round(outBuffer.length / 1024))}KB${savedPct > 0 ? `, 压缩省 ${savedPct}%` : ""})`,
     getClientIp(req)
   );
 
-  return NextResponse.json({ ok: true, url: `/covers/${name}` });
+  return NextResponse.json({
+    ok: true,
+    url: `/covers/${name}`,
+    size: outBuffer.length,
+    savedPct,
+  });
 }

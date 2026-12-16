@@ -8,6 +8,7 @@ import {
   getRelatedProjects,
   incrementViews,
   getProjectForDelivery,
+  getDeliveryPreviewSummary,
 } from "@/lib/projects";
 import { requireAdmin } from "@/lib/auth";
 import { formatFileSize, type DeliveryFileItem, type DeliveryLinkItem } from "@/lib/delivery";
@@ -65,6 +66,7 @@ export async function generateMetadata({
 // 交付区块：已解锁显示多渠道限时下载入口（站内托管 + 多外链网盘），未解锁提示兑换 / 登录找回
 function DeliveryBlock({
   delivery,
+  preview,
   unlocked,
   grant,
   notice,
@@ -79,6 +81,10 @@ function DeliveryBlock({
     file?: string;
     files?: DeliveryFileItem[];
     links?: DeliveryLinkItem[];
+  };
+  preview?: {
+    files: Array<{ label: string; size?: number }>;
+    linkLabels: string[];
   };
   unlocked: boolean;
   grant: GrantRow | null;
@@ -97,6 +103,8 @@ function DeliveryBlock({
   );
 
   if (!unlocked) {
+    const pFiles = preview?.files ?? [];
+    const pLinks = preview?.linkLabels ?? [];
     return (
       <div className="rounded-xl border border-dashed border-line bg-bg p-4">
         <div className="flex items-center gap-2 text-sm font-medium text-ink">
@@ -109,6 +117,30 @@ function DeliveryBlock({
             使用兑换码兑换后，即可在此查看下载地址与提取码。
           </p>
         )}
+
+        {(pFiles.length > 0 || pLinks.length > 0) && (
+          <div className="mt-3 rounded-lg border border-line bg-surface p-2.5 text-xs">
+            <div className="font-medium text-ink">📦 解锁后可获取：</div>
+            <ul className="mt-1.5 space-y-1 text-ink-soft">
+              {pFiles.map((f, i) => (
+                <li key={i} className="flex items-center justify-between gap-2">
+                  <span className="truncate">• {f.label}</span>
+                  {f.size ? (
+                    <span className="shrink-0 text-[11px] text-muted">
+                      {formatFileSize(f.size)}
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+              {pLinks.length > 0 && (
+                <li className="text-muted">
+                  • 网盘线路：{pLinks.join(" / ")}（共 {pLinks.length} 条）
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
+
         <Link
           href="/redeem"
           className="mt-3 block rounded-lg bg-primary px-4 py-2 text-center text-sm font-semibold text-white transition-colors hover:bg-primary-hover"
@@ -294,8 +326,11 @@ export default async function ProjectPage({
   const state = grant ? checkGrantState(grant, { ignoreDownloadLimit: true }) : null;
   const unlocked = Boolean(grant && state?.ok);
 
-  // 交付字段只在解锁后才读取，避免进入未授权页面的载荷
+  // 交付字段只在解锁后才读取，避免进入未授权页面的载荷；未解锁时仅读取脱敏文件名与体积预览
   const deliveryInfo = unlocked ? getProjectForDelivery(project.id) : undefined;
+  const deliveryPreview = !unlocked
+    ? getDeliveryPreviewSummary(project.id)
+    : undefined;
   const notice =
     grant && state && !state.ok ? `${state.message}，请联系管理员重新发放。` : null;
 
@@ -472,6 +507,7 @@ export default async function ProjectPage({
                 files: deliveryInfo?.deliveryFiles,
                 links: deliveryInfo?.deliveryLinks,
               }}
+              preview={deliveryPreview}
               unlocked={unlocked}
               grant={grant}
               notice={notice}

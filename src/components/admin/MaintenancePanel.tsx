@@ -19,10 +19,32 @@ type OrphanFile = {
   mtime: string;
 };
 
+type DiskUsage = {
+  dbBytes: number;
+  backupsBytes: number;
+  deliveryBytes: number;
+  coversBytes: number;
+};
+
+type IpRule = {
+  id: number;
+  ip: string;
+  reason: string | null;
+  created_by: string | null;
+  created_at: string;
+};
+
 export default function MaintenancePanel() {
   const [backups, setBackups] = useState<BackupItem[]>([]);
+  const [diskUsage, setDiskUsage] = useState<DiskUsage | null>(null);
   const [creatingBackup, setCreatingBackup] = useState(false);
+  const [restoringName, setRestoringName] = useState<string | null>(null);
   const [backupMsg, setBackupMsg] = useState("");
+
+  const [ipList, setIpList] = useState<IpRule[]>([]);
+  const [newIp, setNewIp] = useState("");
+  const [newIpReason, setNewIpReason] = useState("");
+  const [ipBusy, setIpBusy] = useState(false);
 
   const [orphans, setOrphans] = useState<OrphanFile[] | null>(null);
   const [orphanBytes, setOrphanBytes] = useState(0);
@@ -38,10 +60,77 @@ export default function MaintenancePanel() {
       return await res.json();
     },
     [],
-    (data: { backups?: BackupItem[] }) => {
+    (data: { backups?: BackupItem[]; diskUsage?: DiskUsage }) => {
       setBackups(data.backups || []);
+      if (data.diskUsage) setDiskUsage(data.diskUsage);
     }
   );
+
+  const { refresh: loadIpList } = useFetchOnMount(
+    async () => {
+      const res = await fetch("/api/admin/system/ip-blacklist");
+      return await res.json();
+    },
+    [],
+    (data: { list?: IpRule[] }) => setIpList(data.list || [])
+  );
+
+  async function restoreBackup(name: string) {
+    if (
+      !confirm(
+        `确定将当前数据库恢复为「${name}」？\n\n系统会先校验备份完整性并自动保存一份当前库的回滚点（pre-restore-*.db）。`
+      )
+    ) {
+      return;
+    }
+    setRestoringName(name);
+    setBackupMsg("");
+    try {
+      const res = await fetch(
+        `/api/admin/system/backups/${encodeURIComponent(name)}`,
+        { method: "POST" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setBackupMsg(data.message || `已恢复至 ${name}`);
+        loadBackups();
+      } else {
+        setBackupMsg(data.error || "恢复失败");
+      }
+    } finally {
+      setRestoringName(null);
+    }
+  }
+
+  async function addIpBlock(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newIp.trim()) return;
+    setIpBusy(true);
+    try {
+      const res = await fetch("/api/admin/system/ip-blacklist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ip: newIp.trim(), reason: newIpReason.trim() }),
+      });
+      if (res.ok) {
+        setNewIp("");
+        setNewIpReason("");
+        loadIpList();
+      } else {
+        alert((await res.json().catch(() => ({}))).error || "添加失败");
+      }
+    } finally {
+      setIpBusy(false);
+    }
+  }
+
+  async function removeIpBlock(ip: string) {
+    await fetch(
+      `/api/admin/system/ip-blacklist?ip=${encodeURIComponent(ip)}`,
+      { method: "DELETE" }
+    );
+    loadIpList();
+  }
 
   async function createBackup() {
     setCreatingBackup(true);
@@ -149,6 +238,27 @@ export default function MaintenancePanel() {
           </p>
         )}
 
+        {diskUsage && (
+          <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-line bg-bg p-2.5 text-[11px] sm:grid-cols-4">
+            <div>
+              <div className="text-muted">数据库</div>
+              <div className="font-semibold text-ink">{formatBytes(diskUsage.dbBytes)}</div>
+            </div>
+            <div>
+              <div className="text-muted">历史备份</div>
+              <div className="font-semibold text-ink">{formatBytes(diskUsage.backupsBytes)}</div>
+            </div>
+            <div>
+              <div className="text-muted">交付包</div>
+              <div className="font-semibold text-ink">{formatBytes(diskUsage.deliveryBytes)}</div>
+            </div>
+            <div>
+              <div className="text-muted">封面/相册</div>
+              <div className="font-semibold text-ink">{formatBytes(diskUsage.coversBytes)}</div>
+            </div>
+          </div>
+        )}
+
         <div className="mt-4 max-h-64 overflow-y-auto rounded-xl border border-line">
           {loadingBackups ? (
             <div className="p-4 text-center text-xs text-muted">加载中...</div>
@@ -179,6 +289,14 @@ export default function MaintenancePanel() {
                     >
                       下载
                     </a>
+                    <button
+                      type="button"
+                      disabled={restoringName === b.name}
+                      onClick={() => restoreBackup(b.name)}
+                      className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-amber-800 hover:bg-amber-100 disabled:opacity-40"
+                    >
+                      {restoringName === b.name ? "恢复中..." : "恢复"}
+                    </button>
                     <button
                       type="button"
                       onClick={() => deleteBackup(b.name)}
@@ -287,6 +405,66 @@ export default function MaintenancePanel() {
                 </div>
               </>
             )}
+          </div>
+        )}
+      </div>
+      {/* IP 黑名单管理 */}
+      <div className="rounded-2xl border border-line bg-surface p-5 lg:col-span-2">
+        <h2 className="font-display text-lg font-semibold text-ink">
+          🚫 IP 黑名单（防刷接口 / 盗链封禁）
+        </h2>
+        <p className="mt-0.5 text-xs text-muted">
+          加入黑名单的 IP 将被直接拦截访问兑换、登录与文件下载接口（5 秒内自动生效）。
+        </p>
+
+        <form onSubmit={addIpBlock} className="mt-3 flex flex-wrap gap-2">
+          <input
+            required
+            value={newIp}
+            onChange={(e) => setNewIp(e.target.value)}
+            placeholder="IP 地址，如 203.0.113.42"
+            className="w-48 rounded-lg border border-line bg-bg px-3 py-1.5 font-mono text-xs text-ink focus:border-primary focus:outline-none"
+          />
+          <input
+            value={newIpReason}
+            onChange={(e) => setNewIpReason(e.target.value)}
+            placeholder="封禁原因（选填，如 异常高频刷兑换码）"
+            className="min-w-[200px] flex-1 rounded-lg border border-line bg-bg px-3 py-1.5 text-xs text-ink focus:border-primary focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={ipBusy || !newIp.trim()}
+            className="rounded-lg bg-red-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-40"
+          >
+            拉黑 IP
+          </button>
+        </form>
+
+        {ipList.length > 0 && (
+          <div className="mt-3 divide-y divide-line rounded-xl border border-line text-xs">
+            {ipList.map((r) => (
+              <div
+                key={r.id}
+                className="flex items-center justify-between gap-3 px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <span className="font-mono font-semibold text-ink">{r.ip}</span>
+                  {r.reason && (
+                    <span className="ml-2 text-ink-soft">{r.reason}</span>
+                  )}
+                  <span className="ml-2 text-[11px] text-muted">
+                    {r.created_at}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => removeIpBlock(r.ip)}
+                  className="shrink-0 text-primary hover:underline"
+                >
+                  解封
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </div>

@@ -115,6 +115,20 @@ export default function ProjectsManager() {
   const [clBusy, setClBusy] = useState(false);
   const [clMsg, setClMsg] = useState("");
 
+  // 外链死链巡检
+  const [checkingLinks, setCheckingLinks] = useState(false);
+  const [linkReport, setLinkReport] = useState<{
+    total: number;
+    failed: Array<{
+      projectId: string;
+      projectTitle: string;
+      kind: string;
+      label: string;
+      url: string;
+      reason: string;
+    }>;
+  } | null>(null);
+
   // 拉数据到状态（供事件处理器 / 导入后刷新复用）
   const { refresh: load } = useFetchOnMount(
     async () => {
@@ -295,6 +309,24 @@ export default function ProjectsManager() {
       }
     } finally {
       setClBusy(false);
+    }
+  }
+
+  async function checkLinks() {
+    setCheckingLinks(true);
+    setLinkReport(null);
+    try {
+      const res = await fetch("/api/admin/projects/check-links", {
+        method: "POST",
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setLinkReport({ total: d.total ?? 0, failed: d.failed ?? [] });
+      } else {
+        alert(d.error || "巡检失败");
+      }
+    } finally {
+      setCheckingLinks(false);
     }
   }
 
@@ -606,13 +638,69 @@ export default function ProjectsManager() {
               `（当前匹配 ${filteredProjects.length} 个）`}
           </p>
         </div>
-        <button
-          onClick={openCreate}
-          className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover"
-        >
-          ➕ 新增项目
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={checkingLinks}
+            onClick={checkLinks}
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+          >
+            {checkingLinks ? "巡检中..." : "🔗 巡检外链"}
+          </button>
+          <button
+            onClick={openCreate}
+            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover"
+          >
+            ➕ 新增项目
+          </button>
+        </div>
       </div>
+
+      {linkReport && (
+        <div
+          className={`mt-4 rounded-xl border px-4 py-3 text-xs ${
+            linkReport.failed.length === 0
+              ? "border-success/30 bg-success/10 text-success"
+              : "border-amber-300 bg-amber-50 text-amber-900"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 font-semibold">
+            <span>
+              {linkReport.failed.length === 0
+                ? `✓ 外链巡检完成：已检测 ${linkReport.total} 条外链与演示地址，全部可正常访问`
+                : `⚠️ 外链巡检完成（共 ${linkReport.total} 条）：发现 ${linkReport.failed.length} 条异常链接`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLinkReport(null)}
+              className="text-muted hover:text-ink"
+            >
+              关闭
+            </button>
+          </div>
+          {linkReport.failed.length > 0 && (
+            <ul className="mt-2 space-y-1">
+              {linkReport.failed.map((f, idx) => (
+                <li key={idx} className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{f.projectTitle}</span>
+                  <span className="rounded bg-white px-1.5 py-0.5 text-[11px]">
+                    {f.label}
+                  </span>
+                  <span className="text-red-600">{f.reason}</span>
+                  <a
+                    href={f.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="truncate underline opacity-75"
+                  >
+                    {f.url}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {/* 搜索与筛选栏 */}
       <div className="mt-4 flex flex-wrap items-center gap-2">

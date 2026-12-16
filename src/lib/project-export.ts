@@ -8,6 +8,7 @@
 
 import { getDb } from "./db";
 import { normalizeDetail } from "./detail";
+import { normalizeDeliveryFiles, normalizeDeliveryLinks } from "./delivery";
 import {
   PROJECT_PACKAGE_SCHEMA_VERSION,
   slugify,
@@ -39,16 +40,29 @@ const num = (v: unknown): number => {
 function rowToItem(row: Row): ProjectPackageItem {
   const title = String(row.title ?? "");
 
-  // 交付内容整块：四项全空则整块省略，而不是留一堆 null
+  // 交付内容整块（兼容多文件 + 多外链，全空则整块省略）
+  const files = normalizeDeliveryFiles(
+    row.delivery_files,
+    str(row.delivery_file) ?? null
+  );
+  const links = normalizeDeliveryLinks(
+    row.delivery_links,
+    str(row.delivery_url) ?? null,
+    str(row.delivery_code) ?? null
+  );
   const delivery = {
-    file: str(row.delivery_file),
-    url: str(row.delivery_url),
-    code: str(row.delivery_code),
+    file: files[0]?.path ?? str(row.delivery_file),
+    url: links[0]?.url ?? str(row.delivery_url),
+    code: links[0]?.code ?? str(row.delivery_code),
     note: str(row.delivery_note),
+    ...(files.length > 0 ? { files } : {}),
+    ...(links.length > 0 ? { links } : {}),
     expireDays: num(row.delivery_expire_days),
     maxDownloads: num(row.delivery_max_downloads),
   };
   const hasDelivery =
+    files.length > 0 ||
+    links.length > 0 ||
     delivery.file ||
     delivery.url ||
     delivery.code ||
@@ -69,10 +83,12 @@ function rowToItem(row: Row): ProjectPackageItem {
     category: String(row.category || "featured"),
     tags: parseJsonArray(row.tags),
     price: str(row.price),
+    ...(num(row.sort_order) > 0 ? { sortOrder: num(row.sort_order) } : {}),
     cover: str(row.cover),
     gallery: parseJsonArray(row.gallery),
     videoId: str(row.video_id),
     demoUrl: str(row.demo_url),
+    purchaseUrl: str(row.purchase_url),
     status: row.status === "draft" ? "draft" : "published",
     updatedAt: str(row.updated_at),
     delivery: hasDelivery ? delivery : undefined,

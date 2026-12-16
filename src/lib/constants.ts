@@ -16,4 +16,6 @@ export const TECH_TAGS = [
 export const SORT_OPTIONS = [
   { key: "latest", label: "最新发布" },
   { key: "hot", label: "最热" },
+  { key: "price_asc", label: "价格从低到高" },
+  { key: "price_desc", label: "价格从高到低" },
 ] as const;

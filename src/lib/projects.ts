@@ -188,6 +188,8 @@ export type ProjectCardData = Pick<
   | "updatedAt"
 > & {
   sortOrder?: number;
+  hasDemo?: boolean;
+  hasVideo?: boolean;
   difficulty?: "入门" | "进阶" | "高级";
   javaVersions?: string[];
   springBootVersions?: string[];
@@ -196,7 +198,7 @@ export type ProjectCardData = Pick<
 };
 
 const CARD_COLUMNS =
-  "id, title, summary, cover, tags, category, views, price, sort_order, updated_at, " +
+  "id, title, summary, cover, tags, category, views, price, sort_order, demo_url, video_id, updated_at, " +
   "json_extract(detail, '$.difficulty') AS difficulty, " +
   "json_extract(detail, '$.techStack') AS detail_tech_stack, " +
   "json_extract(detail, '$.versions') AS detail_versions, " +
@@ -255,6 +257,8 @@ function rowToCard(row: CardRow): ProjectCardData {
     views: row.views ?? 0,
     price: row.price ?? undefined,
     sortOrder: Number(row.sort_order) || 0,
+    hasDemo: Boolean(row.demo_url && String(row.demo_url).trim()),
+    hasVideo: Boolean(row.video_id && String(row.video_id).trim()),
     difficulty: parseDifficulty(row.difficulty),
     javaVersions: profile.javaVersions.length ? profile.javaVersions : undefined,
     springBootVersions: profile.springBootVersions.length
@@ -371,6 +375,38 @@ export function hasDelivery(project: Project): boolean {
       project.deliveryNote ||
       project.deliveryFile
   );
+}
+
+/**
+ * 脱敏的交付清单预览（仅供未解锁详情页展示文件名称与体积，绝不返回路径/链接/提取码）
+ */
+export function getDeliveryPreviewSummary(id: string): {
+  files: Array<{ label: string; size?: number }>;
+  linkLabels: string[];
+} {
+  const row = getDb()
+    .prepare(
+      "SELECT delivery_file, delivery_files, delivery_url, delivery_code, delivery_links FROM projects WHERE id = ?"
+    )
+    .get(id) as
+    | {
+        delivery_file: string | null;
+        delivery_files: string | null;
+        delivery_url: string | null;
+        delivery_code: string | null;
+        delivery_links: string | null;
+      }
+    | undefined;
+  if (!row) return { files: [], linkLabels: [] };
+  const files = normalizeDeliveryFiles(row.delivery_files, row.delivery_file).map(
+    (f) => ({ label: f.label, ...(f.size ? { size: f.size } : {}) })
+  );
+  const linkLabels = normalizeDeliveryLinks(
+    row.delivery_links,
+    row.delivery_url,
+    row.delivery_code
+  ).map((l) => l.label);
+  return { files, linkLabels };
 }
 
 // 获取全部技术栈标签（去重，按 TECH_TAGS 预定义顺序，用于筛选 chips）

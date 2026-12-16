@@ -4,6 +4,7 @@ import "./globals.css";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import AnnouncementBar from "@/components/AnnouncementBar";
+import FloatingContact from "@/components/FloatingContact";
 import SiteChrome from "@/components/SiteChrome";
 import ViewTracker from "@/components/ViewTracker";
 import JsonLd from "@/components/JsonLd";
@@ -85,6 +86,19 @@ export default function RootLayout({
           }
           header={<Header />}
           footer={<Footer />}
+          floating={
+            <FloatingContact
+              enabled={s.floating_contact_enabled !== "false"}
+              wechatQr={s.wechat_qr}
+              groupQr={s.group_qr}
+              contactText={s.contact_text}
+            />
+          }
+          maintenance={{
+            enabled: s.maintenance_enabled === "true",
+            message: s.maintenance_message || "",
+            siteName: s.site_name || "青戈技术小栈",
+          }}
         >
           {children}
         </SiteChrome>

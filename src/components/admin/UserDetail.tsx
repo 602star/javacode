@@ -17,6 +17,7 @@ type Detail = {
     id: number;
     code: string;
     project_id: string;
+    project_title?: string | null;
     ip: string | null;
     result: string;
     created_at: string;
@@ -24,6 +25,9 @@ type Detail = {
   downloads: Array<{
     id: number;
     project_id: string;
+    project_title?: string | null;
+    channel?: string | null;
+    item_label?: string | null;
     ip: string | null;
     user_agent: string | null;
     result: string;
@@ -32,11 +36,13 @@ type Detail = {
   grants: Array<{
     id: number;
     project_id: string;
+    project_title?: string | null;
     code: string | null;
     max_downloads: number;
     download_count: number;
     expires_at: string | null;
     revoked: number;
+    status?: "active" | "revoked" | "expired" | "exhausted";
     created_at: string;
     last_download_at: string | null;
   }>;
@@ -68,7 +74,7 @@ export default function UserDetail({ id }: { id: number }) {
   const [data, setData] = useState<Detail | null>(null);
   const [tab, setTab] = useState<Tab>("redeems");
 
-  const { loading } = useFetchOnMount(
+  const { loading, refresh } = useFetchOnMount(
     async () => {
       const res = await fetch(`/api/admin/users/${id}`);
       if (!res.ok) throw new Error("load failed");
@@ -77,6 +83,32 @@ export default function UserDetail({ id }: { id: number }) {
     [id],
     (d: Detail) => setData(d)
   );
+
+  async function actGrant(
+    grantId: number,
+    action: "extend" | "reset_count" | "revoke" | "restore"
+  ) {
+    const label =
+      action === "extend"
+        ? "延长 30 天"
+        : action === "reset_count"
+          ? "重置下载次数"
+          : action === "revoke"
+            ? "撤销"
+            : "恢复";
+    if (!confirm(`确定对该凭证执行「${label}」？`)) return;
+    const res = await fetch(`/api/admin/grants/${grantId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(action === "extend" ? { action, days: 30 } : { action }),
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      alert(d.error || "操作失败");
+      return;
+    }
+    refresh();
+  }
 
   async function toggleStatus() {
     if (!data) return;
@@ -225,7 +257,9 @@ export default function UserDetail({ id }: { id: number }) {
                         <td className="px-4 py-2.5 font-mono text-xs text-ink-soft">
                           {r.code}
                         </td>
-                        <td className="px-4 py-2.5 text-ink-soft">{r.project_id}</td>
+                        <td className="px-4 py-2.5 text-ink-soft">
+                          {r.project_title || r.project_id}
+                        </td>
                         <td className="px-4 py-2.5">
                           <span
                             className={`rounded px-1.5 py-0.5 text-xs font-medium ${resultStyle(
@@ -251,6 +285,7 @@ export default function UserDetail({ id }: { id: number }) {
                   <tr>
                     <th className="px-4 py-2.5 font-medium">时间</th>
                     <th className="px-4 py-2.5 font-medium">项目</th>
+                    <th className="px-4 py-2.5 font-medium">下载项</th>
                     <th className="px-4 py-2.5 font-medium">结果</th>
                     <th className="px-4 py-2.5 font-medium">IP</th>
                     <th className="px-4 py-2.5 font-medium">User-Agent</th>
@@ -259,7 +294,7 @@ export default function UserDetail({ id }: { id: number }) {
                 <tbody className="divide-y divide-line">
                   {data.downloads.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-4 py-6 text-center text-muted">
+                      <td colSpan={6} className="px-4 py-6 text-center text-muted">
                         暂无下载记录
                       </td>
                     </tr>
@@ -269,7 +304,12 @@ export default function UserDetail({ id }: { id: number }) {
                         <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
                           {d.created_at}
                         </td>
-                        <td className="px-4 py-2.5 text-ink-soft">{d.project_id}</td>
+                        <td className="px-4 py-2.5 text-ink-soft">
+                          {d.project_title || d.project_id}
+                        </td>
+                        <td className="px-4 py-2.5 text-xs text-ink-soft">
+                          {d.item_label || "—"}
+                        </td>
                         <td className="px-4 py-2.5">
                           <span
                             className={`rounded px-1.5 py-0.5 text-xs font-medium ${resultStyle(
@@ -305,40 +345,47 @@ export default function UserDetail({ id }: { id: number }) {
                     <th className="px-4 py-2.5 font-medium">下载次数</th>
                     <th className="px-4 py-2.5 font-medium">过期时间</th>
                     <th className="px-4 py-2.5 font-medium">状态</th>
+                    <th className="px-4 py-2.5 font-medium">快捷操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
                   {data.grants.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-6 text-center text-muted">
+                      <td colSpan={7} className="px-4 py-6 text-center text-muted">
                         暂无交付凭证
                       </td>
                     </tr>
                   ) : (
                     data.grants.map((g) => {
-                      const expired =
-                        g.expires_at && new Date(g.expires_at) < new Date();
-                      const exhausted =
-                        g.max_downloads > 0 && g.download_count >= g.max_downloads;
-                      const state = g.revoked
-                        ? { label: "已撤销", cls: "bg-red-100 text-red-600" }
-                        : expired
-                          ? { label: "已过期", cls: "bg-line text-muted" }
-                          : exhausted
-                            ? { label: "已用尽", cls: "bg-amber-100 text-amber-700" }
-                            : { label: "有效", cls: "bg-success/10 text-success" };
+                      const statusKey =
+                        g.status ??
+                        (g.revoked
+                          ? "revoked"
+                          : g.expires_at && new Date(g.expires_at) < new Date()
+                            ? "expired"
+                            : "active");
+                      const state =
+                        statusKey === "revoked"
+                          ? { label: "已撤销", cls: "bg-red-100 text-red-600" }
+                          : statusKey === "expired"
+                            ? { label: "已过期", cls: "bg-line text-muted" }
+                            : statusKey === "exhausted"
+                              ? { label: "部分/已用尽", cls: "bg-amber-100 text-amber-700" }
+                              : { label: "有效", cls: "bg-success/10 text-success" };
                       return (
                         <tr key={g.id} className="hover:bg-bg">
                           <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
                             {g.created_at}
                           </td>
-                          <td className="px-4 py-2.5 text-ink-soft">{g.project_id}</td>
+                          <td className="px-4 py-2.5 text-ink-soft">
+                            {g.project_title || g.project_id}
+                          </td>
                           <td className="px-4 py-2.5 font-mono text-xs text-muted">
                             {g.code ?? "-"}
                           </td>
                           <td className="px-4 py-2.5 text-ink-soft">
                             {g.download_count}
-                            {g.max_downloads > 0 ? ` / ${g.max_downloads}` : " / 不限"}
+                            {g.max_downloads > 0 ? `（单项上限 ${g.max_downloads}）` : " / 不限"}
                           </td>
                           <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
                             {g.expires_at || "永久"}
@@ -349,6 +396,41 @@ export default function UserDetail({ id }: { id: number }) {
                             >
                               {state.label}
                             </span>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-xs">
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => actGrant(g.id, "extend")}
+                                className="text-primary hover:underline"
+                              >
+                                +30天
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => actGrant(g.id, "reset_count")}
+                                className="text-ink-soft hover:text-primary hover:underline"
+                              >
+                                重置次数
+                              </button>
+                              {g.revoked ? (
+                                <button
+                                  type="button"
+                                  onClick={() => actGrant(g.id, "restore")}
+                                  className="text-success hover:underline"
+                                >
+                                  恢复
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => actGrant(g.id, "revoke")}
+                                  className="text-red-500 hover:underline"
+                                >
+                                  撤销
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );

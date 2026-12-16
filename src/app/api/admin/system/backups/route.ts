@@ -5,6 +5,25 @@ import { requireSuper } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 import { backupsDir, createDbBackup } from "@/lib/backup";
+import { getDbPaths } from "@/lib/db";
+import { COVERS_DIR } from "@/lib/covers";
+
+function dirTotalBytes(dir: string): number {
+  if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) return 0;
+  let sum = 0;
+  for (const entry of fs.readdirSync(/*turbopackIgnore: true*/ dir, {
+    withFileTypes: true,
+  })) {
+    const full = path.join(dir, entry.name);
+    try {
+      if (entry.isDirectory()) sum += dirTotalBytes(full);
+      else if (entry.isFile()) sum += fs.statSync(/*turbopackIgnore: true*/ full).size;
+    } catch {
+      // ignore
+    }
+  }
+  return sum;
+}
 
 /** 列出 data/backups 下的全部历史备份（仅超管） */
 export async function GET() {
@@ -12,8 +31,27 @@ export async function GET() {
   if ("error" in auth) return auth.error;
 
   const dir = backupsDir();
+  const storageDir = process.env.APP_STORAGE_DIR
+    ? path.resolve(process.env.APP_STORAGE_DIR)
+    : path.join(process.cwd(), "storage");
+  const { dbPath } = getDbPaths();
+  let dbBytes = 0;
+  try {
+    if (fs.existsSync(/*turbopackIgnore: true*/ dbPath)) {
+      dbBytes = fs.statSync(/*turbopackIgnore: true*/ dbPath).size;
+    }
+  } catch {
+    // ignore
+  }
+  const diskUsage = {
+    dbBytes,
+    backupsBytes: dirTotalBytes(dir),
+    deliveryBytes: dirTotalBytes(path.join(storageDir, "delivery")),
+    coversBytes: dirTotalBytes(COVERS_DIR),
+  };
+
   if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) {
-    return NextResponse.json({ backups: [] });
+    return NextResponse.json({ backups: [], diskUsage });
   }
 
   const entries = fs.readdirSync(/*turbopackIgnore: true*/ dir);
@@ -30,7 +68,7 @@ export async function GET() {
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-  return NextResponse.json({ backups });
+  return NextResponse.json({ backups, diskUsage });
 }
 
 /** 使用 SQLite 在线备份 API 立即生成一份 WAL 安全的数据库备份（仅超管，自动按 BACKUP_KEEP 轮转） */

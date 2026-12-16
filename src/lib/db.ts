@@ -543,6 +543,15 @@ function migrate(db: Database.Database) {
       enabled INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
     );
+
+    -- —— IP 黑名单（防恶意刷接口/盗链）——
+    CREATE TABLE IF NOT EXISTS ip_blacklist (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ip TEXT NOT NULL UNIQUE,
+      reason TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
   `);
 
   // —— 补充索引：覆盖后台列表筛选与前台列表排序，避免全表扫 ——

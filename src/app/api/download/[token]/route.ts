@@ -18,6 +18,11 @@ import {
 } from "@/lib/grants";
 import { getClientIp } from "@/lib/rate-limit";
 import { getSettings } from "@/lib/settings";
+import {
+  acquireDownloadSlot,
+  isIpBlocked,
+  releaseDownloadSlot,
+} from "@/lib/ip-block";
 
 // 站内托管交付文件目录（不在 public 下，必须凭有效凭证才能取）
 const STORAGE_DIR = process.env.APP_STORAGE_DIR
@@ -245,6 +250,9 @@ export async function GET(
   const { token } = await params;
   const ip = getClientIp(req);
   const ua = (req.headers.get("user-agent") || "").slice(0, 300) || null;
+  if (isIpBlocked(ip)) {
+    return errorPage("访问受限", "当前 IP 已被管理员限制访问。", 403);
+  }
 
   const grant = findGrantByToken(token);
   if (!grant) {
@@ -375,6 +383,23 @@ export async function GET(
     const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
     const downloadName = resolveDownloadFilename(selectedFile.label, abs);
 
+    if (!acquireDownloadSlot(ip)) {
+      if (!isContinuation) releaseItemDownload(grant, itemKey);
+      return errorPage(
+        "并发下载过多",
+        "当前网络同时进行的下载连接过多（上限 4 个），请稍后再试或关闭多线程下载器。",
+        429
+      );
+    }
+
+    let slotReleased = false;
+    const freeSlot = () => {
+      if (!slotReleased) {
+        slotReleased = true;
+        releaseDownloadSlot(ip);
+      }
+    };
+
     try {
       if (parsedRange.kind === "valid") {
         const { start, end } = parsedRange.range;
@@ -383,6 +408,8 @@ export async function GET(
           start,
           end,
         });
+        nodeStream.once("close", freeSlot);
+        nodeStream.once("error", freeSlot);
         const stream = Readable.toWeb(nodeStream) as unknown as ReadableStream;
         return new NextResponse(stream, {
           status: 206,
@@ -400,6 +427,8 @@ export async function GET(
       }
 
       const nodeStream = fs.createReadStream(/*turbopackIgnore: true*/ abs);
+      nodeStream.once("close", freeSlot);
+      nodeStream.once("error", freeSlot);
       const stream = Readable.toWeb(nodeStream) as unknown as ReadableStream;
       return new NextResponse(stream, {
         status: 200,
@@ -415,6 +444,7 @@ export async function GET(
         },
       });
     } catch {
+      freeSlot();
       if (!isContinuation) releaseItemDownload(grant, itemKey);
       return errorPage("文件读取失败", "交付文件暂时不可读，请稍后重试。", 500);
     }

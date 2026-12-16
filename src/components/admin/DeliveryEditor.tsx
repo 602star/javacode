@@ -8,7 +8,9 @@ import {
   type DeliveryLinkItem,
 } from "@/lib/delivery";
 
-const MAX_DELIVERY_BYTES = 200 * 1024 * 1024;
+const MAX_DELIVERY_BYTES = 500 * 1024 * 1024;
+const CHUNK_THRESHOLD_BYTES = 10 * 1024 * 1024;
+const CHUNK_SIZE_BYTES = 5 * 1024 * 1024;
 
 const inputCls =
   "w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
@@ -79,6 +81,7 @@ export default function DeliveryEditor({
   const [saveAsShared, setSaveAsShared] = useState(false);
   const [dragging, setDragging] = useState(false);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const abortChunkRef = useRef<AbortController | null>(null);
 
   // 已有资源库复选面板
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -121,17 +124,82 @@ export default function DeliveryEditor({
     }
   }
 
+  async function uploadFileChunked(file: File) {
+    const totalChunks = Math.ceil(file.size / CHUNK_SIZE_BYTES);
+    const uploadId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const ac = new AbortController();
+    abortChunkRef.current = ac;
+
+    setUploading(true);
+    onUploadingChange?.(true);
+    setProgress({ percent: 0, loaded: 0, total: file.size });
+    onError("");
+
+    try {
+      for (let i = 0; i < totalChunks; i++) {
+        const start = i * CHUNK_SIZE_BYTES;
+        const end = Math.min(start + CHUNK_SIZE_BYTES, file.size);
+        const fd = new FormData();
+        fd.append("uploadId", uploadId);
+        fd.append("chunkIndex", String(i));
+        fd.append("totalChunks", String(totalChunks));
+        fd.append("fileName", file.name);
+        fd.append("projectId", projectId ?? "");
+        if (saveAsShared) fd.append("shared", "1");
+        fd.append("chunk", file.slice(start, end), file.name);
+
+        const res = await fetch("/api/admin/delivery-upload/chunk", {
+          method: "POST",
+          body: fd,
+          signal: ac.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          onError(data.error || `分片上传失败（HTTP ${res.status}）`);
+          return;
+        }
+        setProgress({
+          percent: Math.min(100, Math.round((end / file.size) * 100)),
+          loaded: end,
+          total: file.size,
+        });
+        if (data.completed && data.path) {
+          const item: DeliveryFileItem = {
+            label: data.name || defaultFileLabel(data.path),
+            path: data.path,
+            size: typeof data.size === "number" ? data.size : file.size,
+          };
+          onChange({ deliveryFiles: [...files, item] });
+        }
+      }
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError")) {
+        onError("网络错误，分片上传中断");
+      }
+    } finally {
+      abortChunkRef.current = null;
+      setUploading(false);
+      onUploadingChange?.(false);
+      setProgress(null);
+    }
+  }
+
   function uploadFile(file: File) {
     if (file.size === 0) {
       onError("交付文件内容为空");
       return;
     }
     if (file.size > MAX_DELIVERY_BYTES) {
-      onError("交付文件不能超过 200MB");
+      onError("交付文件不能超过 500MB");
       return;
     }
     if (files.length >= 20) {
       onError("单个项目最多绑定 20 个站内托管文件");
+      return;
+    }
+
+    if (file.size > CHUNK_THRESHOLD_BYTES) {
+      void uploadFileChunked(file);
       return;
     }
 
@@ -203,6 +271,7 @@ export default function DeliveryEditor({
 
   function cancelUpload() {
     if (xhrRef.current) xhrRef.current.abort();
+    if (abortChunkRef.current) abortChunkRef.current.abort();
   }
 
   function addLinkPreset(preset: string) {
@@ -265,7 +334,7 @@ export default function DeliveryEditor({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-semibold text-ink">
-              1. 站内托管文件（{files.length} 个，支持拖拽上传，单文件 ≤ 200MB）
+              1. 站内托管文件（{files.length} 个，支持拖拽与大文件分片上传，单文件 ≤ 500MB）
             </div>
             <button
               type="button"

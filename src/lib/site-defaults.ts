@@ -9,6 +9,9 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   announcement_enabled: "false",
   announcement_text: "",
   announcement_link: "",
+  // 站点维护模式（开启后前台展示维护页，/admin 后台仍可访问）
+  maintenance_enabled: "false",
+  maintenance_message: "系统正在升级维护中，预计很快恢复，请稍后再访问。",
   // 首页 Hero
   hero_badge: "原创 · 实战 · 可运行",
   hero_title: "优质原创计算机实战项目资源平台",
@@ -25,6 +28,7 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   wechat_qr: "",
   group_qr: "",
   contact_text: "扫码添加 / 进群",
+  floating_contact_enabled: "true",
   // 定制服务区
   custom_title: "项目定制服务",
   custom_desc:
@@ -135,6 +139,20 @@ export const SETTING_FIELDS: Array<{
     hint: "可填站内路径（如 /redeem）或 https:// 外链，留空则仅纯文字展示",
     group: "公告栏",
   },
+  {
+    key: "maintenance_enabled",
+    label: "开启前台维护模式",
+    type: "bool",
+    hint: "开启后前台访客将看到维护公告页，管理后台（/admin）不受影响仍可正常登录操作",
+    group: "公告栏",
+  },
+  {
+    key: "maintenance_message",
+    label: "维护公告文案",
+    type: "textarea",
+    hint: "维护模式开启时向前台访客展示的提示内容",
+    group: "公告栏",
+  },
 
   { key: "footer_desc", label: "页脚品牌说明", type: "textarea", group: "页脚" },
   { key: "footer_copyright", label: "版权后缀", hint: "如「仅供学习交流」", group: "页脚" },
@@ -144,6 +162,13 @@ export const SETTING_FIELDS: Array<{
   { key: "wechat_qr", label: "微信二维码", type: "image", group: "页脚" },
   { key: "group_qr", label: "粉丝群二维码", type: "image", group: "页脚" },
   { key: "contact_text", label: "二维码浮层提示文字", group: "页脚" },
+  {
+    key: "floating_contact_enabled",
+    label: "启用右下角悬浮客服按钮",
+    type: "bool",
+    hint: "开启后前台页面右下角展示快捷咨询/购码悬浮球，方便访客随时扫码联系",
+    group: "页脚",
+  },
 
   // —— 邮件发送（SMTP）——
   {

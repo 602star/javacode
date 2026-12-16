@@ -13,6 +13,12 @@ import {
   DIFFICULTY_LEVELS,
   type ProjectDetail,
 } from "./detail";
+import {
+  normalizeDeliveryFiles,
+  normalizeDeliveryLinks,
+  type DeliveryFileItem,
+  type DeliveryLinkItem,
+} from "./delivery";
 
 export const PROJECT_PACKAGE_SCHEMA_VERSION = 1;
 
@@ -31,6 +37,8 @@ export type ProjectPackageDelivery = {
   url?: string;
   code?: string;
   note?: string;
+  files?: DeliveryFileItem[];
+  links?: DeliveryLinkItem[];
   expireDays?: number; // -1 永久 / 0 跟随站点默认 / >0 天数
   maxDownloads?: number; // 0 = 不限
 };
@@ -44,10 +52,12 @@ export type ProjectPackageItem = {
   category?: string;
   tags?: string[];
   price?: string;
+  sortOrder?: number;
   cover?: string;
   gallery?: string[];
   videoId?: string;
   demoUrl?: string;
+  purchaseUrl?: string;
   status?: "published" | "draft";
   updatedAt?: string;
   delivery?: ProjectPackageDelivery;
@@ -340,12 +350,20 @@ export function validateProjectPackage(raw: unknown): ValidateResult {
       });
     }
 
-    // 演示 / 视频
+    // 演示 / 购买链接 / 视频
     const demoUrl = httpUrl(p.demoUrl);
     if (p.demoUrl && !demoUrl) {
       issues.push({
         path: `${at}.demoUrl`,
         message: "演示地址必须是 http/https，已忽略",
+        level: "warning",
+      });
+    }
+    const purchaseUrl = httpUrl(p.purchaseUrl);
+    if (p.purchaseUrl && !purchaseUrl) {
+      issues.push({
+        path: `${at}.purchaseUrl`,
+        message: "购买链接必须是 http/https，已忽略",
         level: "warning",
       });
     }
@@ -401,11 +419,19 @@ export function validateProjectPackage(raw: unknown): ValidateResult {
             level: "warning",
           });
         }
+        const normFiles = normalizeDeliveryFiles(d.files, file);
+        const normLinks = normalizeDeliveryLinks(
+          d.links,
+          url,
+          asStr(d.code).trim() || null
+        );
         delivery = {
-          file: file ?? undefined,
-          url: url ?? undefined,
-          code: asStr(d.code).trim() || undefined,
+          file: normFiles[0]?.path ?? file ?? undefined,
+          url: normLinks[0]?.url ?? url ?? undefined,
+          code: normLinks[0]?.code ?? (asStr(d.code).trim() || undefined),
           note: asStr(d.note).trim() || undefined,
+          ...(normFiles.length > 0 ? { files: normFiles } : {}),
+          ...(normLinks.length > 0 ? { links: normLinks } : {}),
           expireDays: expireDays(d.expireDays),
           maxDownloads: clampInt(d.maxDownloads, 0),
         };
@@ -445,10 +471,12 @@ export function validateProjectPackage(raw: unknown): ValidateResult {
       category,
       tags: strList(p.tags).slice(0, 30),
       price: asStr(p.price).trim() || undefined,
+      sortOrder: clampInt(p.sortOrder, 0),
       cover: cover ?? undefined,
       gallery,
       videoId: videoId ?? undefined,
       demoUrl: demoUrl ?? undefined,
+      purchaseUrl: purchaseUrl ?? undefined,
       status,
       updatedAt: updatedAt ?? undefined,
       delivery,

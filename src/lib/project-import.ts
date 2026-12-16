@@ -11,6 +11,12 @@ import { createCategory } from "./categories";
 import { createTag } from "./tags";
 import { detailToColumn } from "./detail";
 import {
+  deliveryFilesToColumn,
+  deliveryLinksToColumn,
+  normalizeDeliveryFiles,
+  normalizeDeliveryLinks,
+} from "./delivery";
+import {
   validateProjectPackage,
   type Issue,
   type ProjectPackageItem,
@@ -143,14 +149,23 @@ export function importProjectPackage(
 
     const insert = db.prepare(
       `INSERT INTO projects
-        (id, title, summary, cover, tags, category, views, price, video_id, status, updated_at,
-         delivery_url, delivery_code, delivery_note, delivery_file,
-         delivery_expire_days, delivery_max_downloads, demo_url, gallery, detail)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        (id, title, summary, cover, tags, category, views, price, sort_order, video_id, status, updated_at,
+         delivery_url, delivery_code, delivery_note, delivery_file, delivery_files, delivery_links,
+         delivery_expire_days, delivery_max_downloads, demo_url, purchase_url, gallery, detail)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     pkg.projects.forEach((p: ProjectPackageItem, i: number) => {
       const id = makeId(existingIds);
+      const normFiles = normalizeDeliveryFiles(
+        p.delivery?.files,
+        normalizeDeliveryFile(p.delivery?.file)
+      );
+      const normLinks = normalizeDeliveryLinks(
+        p.delivery?.links,
+        p.delivery?.url ?? null,
+        p.delivery?.code ?? null
+      );
       try {
         insert.run(
           id,
@@ -160,16 +175,20 @@ export function importProjectPackage(
           JSON.stringify(p.tags ?? []),
           p.category ?? "featured",
           p.price ?? null,
+          p.sortOrder ?? 0,
           p.videoId ?? null,
           p.status ?? "published",
           p.updatedAt ?? new Date().toISOString().slice(0, 10),
-          p.delivery?.url ?? null,
-          p.delivery?.code ?? null,
+          normLinks[0]?.url ?? p.delivery?.url ?? null,
+          normLinks[0]?.code ?? p.delivery?.code ?? null,
           p.delivery?.note ?? null,
-          normalizeDeliveryFile(p.delivery?.file),
+          normFiles[0]?.path ?? normalizeDeliveryFile(p.delivery?.file),
+          deliveryFilesToColumn(normFiles),
+          deliveryLinksToColumn(normLinks),
           p.delivery?.expireDays ?? 0,
           p.delivery?.maxDownloads ?? 0,
           p.demoUrl ?? null,
+          p.purchaseUrl ?? null,
           JSON.stringify(p.gallery ?? []),
           detailToColumn(p.detail)
         );

@@ -9,6 +9,7 @@ import {
   type Project,
 } from "@/lib/projects";
 import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
+import { isIpBlocked } from "@/lib/ip-block";
 import { grantCookieName } from "@/lib/crypto";
 import { isSecureRequest } from "@/lib/cookie-secure";
 import { sendMail } from "@/lib/mailer";
@@ -76,6 +77,12 @@ function deliveryPayload(
 
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
+  if (isIpBlocked(ip)) {
+    return NextResponse.json(
+      { ok: false, message: "当前 IP 已被限制访问，如有疑问请联系管理员" },
+      { status: 403 }
+    );
+  }
 
   const rl = checkRate(ip);
   if (!rl.ok) {
@@ -343,16 +350,68 @@ export async function POST(req: NextRequest) {
       delivery: deliveryPayload(proj, g, base),
     }));
 
+    // 套餐码核销邮件副本 + 管理员通知
+    let bundleMailStatus: "sent" | "failed" | "skipped" | "none" = "none";
+    if (email) {
+      const sections: string[] = [
+        `你已使用套餐兑换码「${code}」一次性解锁以下 ${bundleItems.length} 个项目：`,
+        "",
+      ];
+      for (const { project: proj, grant: g } of bundleGrants) {
+        sections.push(`【${proj.title}】`);
+        for (let i = 0; i < (proj.deliveryFiles ?? []).length; i++) {
+          const f = proj.deliveryFiles![i];
+          sections.push(
+            `  站内下载（${f.label}）：${base}/api/download/${g.token}?channel=file&index=${i}`
+          );
+        }
+        for (let i = 0; i < (proj.deliveryLinks ?? []).length; i++) {
+          const l = proj.deliveryLinks![i];
+          sections.push(
+            `  ${l.label}：${base}/api/download/${g.token}?channel=link&index=${i}${l.code ? `  提取码：${l.code}` : ""}`
+          );
+        }
+        if (proj.deliveryNote) sections.push(`  说明：${proj.deliveryNote}`);
+        sections.push("");
+      }
+      sections.push(
+        user
+          ? `跨设备查看：${base}/account`
+          : `提示：注册账号后可跨设备查看：${base}/register`
+      );
+      bundleMailStatus = await sendMail({
+        to: email,
+        subject: `【${settings.site_name}】套餐兑换成功（共 ${bundleItems.length} 个项目）`,
+        text: sections.join("\n"),
+      });
+    }
+    if (settings.notify_email) {
+      await sendMail({
+        to: settings.notify_email,
+        subject: `【${settings.site_name}】新套餐兑换：${bundleItems.map((x) => x.projectTitle).join("、")}`,
+        text: [
+          `套餐项目（${bundleItems.length} 项）：${bundleItems.map((x) => x.projectTitle).join("、")}`,
+          `兑换码：${code}`,
+          `用户：${user ? `${user.email}（ID ${user.id}）` : email || "未登录访客"}`,
+          `IP：${ip || "未知"}`,
+          `时间：${new Date().toLocaleString("zh-CN")}`,
+        ].join("\n"),
+      });
+    }
+
     return NextResponse.json({
       ok: true,
       isBundle: true,
-      message: `套餐兑换成功！已一次性解锁 ${bundleItems.length} 个项目`,
+      message:
+        bundleMailStatus === "sent"
+          ? `套餐兑换成功！已解锁 ${bundleItems.length} 个项目，交付信息已发送至你的邮箱`
+          : `套餐兑换成功！已一次性解锁 ${bundleItems.length} 个项目`,
       projectId: bundleItems[0]?.projectId,
       projectTitle: bundleItems.map((x) => x.projectTitle).join("、"),
       projectUrl: bundleItems[0]?.projectUrl ?? null,
       delivery: bundleItems[0]?.delivery ?? null,
       bundleItems,
-      mailStatus: "none",
+      mailStatus: bundleMailStatus,
       boundToAccount: Boolean(user),
     });
   }

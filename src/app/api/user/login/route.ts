@@ -5,6 +5,7 @@ import { signUserToken, USER_COOKIE, USER_SESSION_TTL_MS } from "@/lib/session";
 import { userCookieOptions } from "@/lib/user-auth";
 import { isSecureRequest } from "@/lib/cookie-secure";
 import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
+import { isIpBlocked } from "@/lib/ip-block";
 import { generateRequestId } from "@/lib/observability/config";
 import { recordLoginEvent } from "@/lib/observability/login-audit";
 import { httpMetrics } from "@/lib/observability/http-metrics";
@@ -21,6 +22,12 @@ export async function POST(req: NextRequest) {
   const requestId = req.headers.get("x-request-id") || generateRequestId();
   const ip = getClientIp(req);
   const ua = req.headers.get("user-agent");
+  if (isIpBlocked(ip)) {
+    return NextResponse.json(
+      { error: "当前 IP 已被限制访问" },
+      { status: 403, headers: { "X-Request-Id": requestId } }
+    );
+  }
 
   const track = (status: number, errorCode?: string, message?: string) => {
     httpMetrics.record({

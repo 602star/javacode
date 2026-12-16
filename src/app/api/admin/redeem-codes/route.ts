@@ -249,12 +249,17 @@ function parseIds(raw: unknown): number[] {
   return Array.from(unique).slice(0, 500);
 }
 
-/** 批量禁用 / 启用（恢复为 unused）兑换码 */
+/** 批量禁用 / 启用 / 修改备注 / 修改截止日期 */
 export async function PATCH(req: NextRequest) {
   const session = await requireAdmin();
   if (!session) return unauthorized();
 
-  let body: { ids?: unknown; action?: string };
+  let body: {
+    ids?: unknown;
+    action?: string;
+    note?: string | null;
+    expiresAt?: string | null;
+  };
   try {
     body = await req.json();
   } catch {
@@ -267,12 +272,54 @@ export async function PATCH(req: NextRequest) {
   }
 
   const action = body.action;
+  const db = getDb();
+  const placeholders = ids.map(() => "?").join(",");
+
+  if (action === "set_note") {
+    const note = String(body.note ?? "").trim().slice(0, 100) || null;
+    const r = db
+      .prepare(`UPDATE redeem_codes SET note = ? WHERE id IN (${placeholders})`)
+      .run(note, ...ids);
+    logAdmin(
+      session,
+      "code.bulk_note",
+      `${ids.length} 条`,
+      `批量修改备注为「${note ?? "（空）"}」，影响 ${r.changes} 条`,
+      getClientIp(req)
+    );
+    return NextResponse.json({ ok: true, affected: r.changes });
+  }
+
+  if (action === "set_expires") {
+    const rawExp = String(body.expiresAt ?? "").trim();
+    let expiresAt: string | null = null;
+    if (rawExp) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawExp)) {
+        expiresAt = `${rawExp} 23:59:59`;
+      } else {
+        return NextResponse.json(
+          { error: "日期格式应为 YYYY-MM-DD（留空表示永不过期）" },
+          { status: 400 }
+        );
+      }
+    }
+    const r = db
+      .prepare(`UPDATE redeem_codes SET expires_at = ? WHERE id IN (${placeholders})`)
+      .run(expiresAt, ...ids);
+    logAdmin(
+      session,
+      "code.bulk_expires",
+      `${ids.length} 条`,
+      `批量设置截止时间为「${expiresAt ?? "永久"}」，影响 ${r.changes} 条`,
+      getClientIp(req)
+    );
+    return NextResponse.json({ ok: true, affected: r.changes });
+  }
+
   if (action !== "disable" && action !== "enable") {
     return NextResponse.json({ error: "未知批量操作" }, { status: 400 });
   }
 
-  const db = getDb();
-  const placeholders = ids.map(() => "?").join(",");
   const nextStatus = action === "disable" ? "disabled" : "unused";
   const r =
     action === "disable"

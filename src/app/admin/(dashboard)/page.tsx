@@ -65,8 +65,7 @@ export default function Dashboard() {
         (SELECT COUNT(*) FROM users) AS users,
         (SELECT COUNT(*) FROM access_grants g
           WHERE g.revoked = 0
-            AND (g.expires_at IS NULL OR g.expires_at > datetime('now','localtime'))
-            AND (g.max_downloads = 0 OR g.download_count < g.max_downloads)) AS activeGrants,
+            AND (g.expires_at IS NULL OR g.expires_at > datetime('now','localtime'))) AS activeGrants,
         (SELECT COUNT(*) FROM access_grants WHERE revoked = 1) AS revokedGrants,
         (SELECT COUNT(*) FROM download_logs WHERE result = 'success') AS downloads,
         (SELECT COUNT(*) FROM download_logs WHERE result = 'denied') AS deniedDownloads,

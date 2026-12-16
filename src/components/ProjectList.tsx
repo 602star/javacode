@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ProjectCardData } from "@/lib/projects";
 import { SORT_OPTIONS } from "@/lib/constants";
@@ -11,6 +12,12 @@ const PAGE_SIZE = 12;
 const DIFFICULTIES = ["入门", "进阶", "高级"] as const;
 const JDK_ORDER = ["JDK 8", "JDK 11", "JDK 17", "JDK 21"] as const;
 const SB_ORDER = ["Spring Boot 2", "Spring Boot 3", "Spring Boot 4"] as const;
+
+function parsePriceNum(v?: string): number {
+  if (!v) return Number.POSITIVE_INFINITY;
+  const m = String(v).match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : Number.POSITIVE_INFINITY;
+}
 
 export default function ProjectList({
   projects,
@@ -35,6 +42,8 @@ export default function ProjectList({
     .filter(Boolean);
   const initialQ = searchParams.get("q") || "";
   const initialSort = searchParams.get("sort") || "latest";
+  const initialDemo = searchParams.get("demo") === "1";
+  const initialVideo = searchParams.get("video") === "1";
 
   const [tag, setTag] = useState(initialTag);
   const [cat, setCat] = useState(initialCat);
@@ -42,9 +51,13 @@ export default function ProjectList({
   const [jdk, setJdk] = useState(initialJdk);
   const [sb, setSb] = useState(initialSb);
   const [selectedInfra, setSelectedInfra] = useState<string[]>(initialInfra);
+  const [onlyDemo, setOnlyDemo] = useState(initialDemo);
+  const [onlyVideo, setOnlyVideo] = useState(initialVideo);
   const [query, setQuery] = useState(initialQ);
   const [sort, setSort] = useState(initialSort);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 分类（仅展示当前有项目的分类）
@@ -141,6 +154,8 @@ export default function ProjectList({
       ) {
         continue;
       }
+      if (onlyDemo && !p.hasDemo) continue;
+      if (onlyVideo && !p.hasVideo) continue;
 
       const score = hasQuery ? scoreProjectSearch(p, query) : 1;
       if (score <= 0) continue;
@@ -149,6 +164,18 @@ export default function ProjectList({
 
     if (sort === "hot") {
       scored.sort((a, b) => b.project.views - a.project.views);
+    } else if (sort === "price_asc") {
+      scored.sort(
+        (a, b) => parsePriceNum(a.project.price) - parsePriceNum(b.project.price)
+      );
+    } else if (sort === "price_desc") {
+      scored.sort((a, b) => {
+        const pa = parsePriceNum(a.project.price);
+        const pb = parsePriceNum(b.project.price);
+        const va = Number.isFinite(pa) ? pa : -1;
+        const vb = Number.isFinite(pb) ? pb : -1;
+        return vb - va;
+      });
     } else if (hasQuery) {
       // 有搜索词时优先按相关性排序，同分再按置顶权重与更新时间
       scored.sort((a, b) => {
@@ -169,7 +196,19 @@ export default function ProjectList({
     }
 
     return scored.map((s) => s.project);
-  }, [cat, diff, tag, jdk, sb, selectedInfra, query, sort, projects]);
+  }, [
+    cat,
+    diff,
+    tag,
+    jdk,
+    sb,
+    selectedInfra,
+    onlyDemo,
+    onlyVideo,
+    query,
+    sort,
+    projects,
+  ]);
 
   const visibleProjects = filtered.slice(0, visibleCount);
   const hasMore = filtered.length > visibleCount;
@@ -181,6 +220,8 @@ export default function ProjectList({
       jdk ||
       sb ||
       selectedInfra.length > 0 ||
+      onlyDemo ||
+      onlyVideo ||
       query.trim()
   );
 
@@ -191,6 +232,8 @@ export default function ProjectList({
     setJdk("");
     setSb("");
     setSelectedInfra([]);
+    setOnlyDemo(false);
+    setOnlyVideo(false);
     setQuery("");
     setVisibleCount(PAGE_SIZE);
     updateParams({
@@ -200,9 +243,27 @@ export default function ProjectList({
       jdk: { value: "", omitWhen: "" },
       sb: { value: "", omitWhen: "" },
       infra: { value: "", omitWhen: "" },
+      demo: { value: "", omitWhen: "" },
+      video: { value: "", omitWhen: "" },
       q: { value: "", omitWhen: "" },
     });
   };
+
+  const toggleCompare = (id: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 3) return prev;
+      return [...prev, id];
+    });
+  };
+
+  const compareProjects = useMemo(
+    () =>
+      compareIds
+        .map((id) => projects.find((p) => p.id === id))
+        .filter((p): p is ProjectCardData => Boolean(p)),
+    [compareIds, projects]
+  );
 
   return (
     <section id="projects" className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
@@ -473,9 +534,43 @@ export default function ProjectList({
         </div>
       )}
 
-      {/* 结果统计 */}
-      <div className="mb-6 flex items-center justify-between text-sm text-muted">
-        <span>共 {filtered.length} 个项目</span>
+      {/* 结果统计 + 演示快捷筛选 */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+        <div className="flex flex-wrap items-center gap-2">
+          <span>共 {filtered.length} 个项目</span>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !onlyDemo;
+              setOnlyDemo(next);
+              setVisibleCount(PAGE_SIZE);
+              updateParams({ demo: { value: next ? "1" : "", omitWhen: "" } });
+            }}
+            className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+              onlyDemo
+                ? "border-primary bg-primary-soft font-medium text-primary"
+                : "border-line bg-surface text-ink-soft hover:border-primary hover:text-primary"
+            }`}
+          >
+            🔗 有在线演示
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !onlyVideo;
+              setOnlyVideo(next);
+              setVisibleCount(PAGE_SIZE);
+              updateParams({ video: { value: next ? "1" : "", omitWhen: "" } });
+            }}
+            className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+              onlyVideo
+                ? "border-primary bg-primary-soft font-medium text-primary"
+                : "border-line bg-surface text-ink-soft hover:border-primary hover:text-primary"
+            }`}
+          >
+            ▶ 有演示视频
+          </button>
+        </div>
         {hasActiveFilters && (
           <button
             type="button"
@@ -491,14 +586,157 @@ export default function ProjectList({
       {visibleProjects.length > 0 ? (
         <>
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {visibleProjects.map((p) => (
-              <ProjectCard
-                key={p.id}
-                project={p}
-                categoryLabels={categoryLabels}
-              />
-            ))}
+            {visibleProjects.map((p) => {
+              const inCompare = compareIds.includes(p.id);
+              return (
+                <div key={p.id} className="relative flex flex-col">
+                  <ProjectCard project={p} categoryLabels={categoryLabels} />
+                  <button
+                    type="button"
+                    onClick={() => toggleCompare(p.id)}
+                    disabled={!inCompare && compareIds.length >= 3}
+                    className={`mt-1.5 self-end rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-35 ${
+                      inCompare
+                        ? "border-primary bg-primary-soft text-primary"
+                        : "border-line bg-surface text-muted hover:border-primary hover:text-primary"
+                    }`}
+                  >
+                    {inCompare ? "✓ 已加入对比" : "+ 加入对比"}
+                  </button>
+                </div>
+              );
+            })}
           </div>
+
+          {/* 底部对比浮条 */}
+          {compareProjects.length > 0 && (
+            <div className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-primary/40 bg-surface px-4 py-2 text-xs shadow-xl">
+              <span className="font-medium text-ink">
+                已选对比 ({compareProjects.length}/3)
+              </span>
+              <button
+                type="button"
+                disabled={compareProjects.length < 2}
+                onClick={() => setCompareOpen(true)}
+                className="rounded-full bg-primary px-3.5 py-1 font-semibold text-white hover:bg-primary-hover disabled:opacity-40"
+              >
+                开始横向对比
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompareIds([])}
+                className="text-muted hover:text-ink"
+              >
+                清空
+              </button>
+            </div>
+          )}
+
+          {/* 项目横向对比弹窗 */}
+          {compareOpen && compareProjects.length >= 2 && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+              onClick={() => setCompareOpen(false)}
+            >
+              <div
+                className="max-h-[85vh] w-full max-w-4xl overflow-auto rounded-2xl border border-line bg-surface p-6 shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-lg font-semibold text-ink">
+                    ⚖️ 项目横向选型对比
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setCompareOpen(false)}
+                    className="rounded-lg p-1.5 text-muted hover:bg-bg hover:text-ink"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <table className="mt-4 w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-line">
+                      <th className="w-28 py-2.5 font-medium text-muted">对比项</th>
+                      {compareProjects.map((p) => (
+                        <th key={p.id} className="px-3 py-2.5 font-semibold text-ink">
+                          <Link
+                            href={`/project/${p.id}`}
+                            className="text-sm text-primary hover:underline"
+                          >
+                            {p.title}
+                          </Link>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line text-ink-soft">
+                    <tr>
+                      <td className="py-2.5 font-medium text-muted">价格</td>
+                      {compareProjects.map((p) => (
+                        <td key={p.id} className="px-3 py-2.5 font-bold text-primary">
+                          {p.price || "咨询"}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 font-medium text-muted">难度等级</td>
+                      {compareProjects.map((p) => (
+                        <td key={p.id} className="px-3 py-2.5">
+                          {p.difficulty || "—"}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 font-medium text-muted">Java / SpringBoot</td>
+                      {compareProjects.map((p) => (
+                        <td key={p.id} className="px-3 py-2.5">
+                          {[...(p.javaVersions ?? []), ...(p.springBootVersions ?? [])].join(" · ") || "—"}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 font-medium text-muted">基础设施/中间件</td>
+                      {compareProjects.map((p) => (
+                        <td key={p.id} className="px-3 py-2.5">
+                          {(p.infra ?? []).join("、") || "—"}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 font-medium text-muted">演示支持</td>
+                      {compareProjects.map((p) => (
+                        <td key={p.id} className="px-3 py-2.5">
+                          {[
+                            p.hasDemo ? "🔗 在线演示" : "",
+                            p.hasVideo ? "▶ 视频演示" : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" / ") || "—"}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 font-medium text-muted">技术标签</td>
+                      {compareProjects.map((p) => (
+                        <td key={p.id} className="px-3 py-2.5">
+                          {p.tags.join(" · ") || "—"}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 font-medium text-muted">热度 / 更新</td>
+                      {compareProjects.map((p) => (
+                        <td key={p.id} className="px-3 py-2.5">
+                          {p.views.toLocaleString()} 浏览 · {p.updatedAt}
+                        </td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {hasMore && (
             <div className="mt-10 text-center">

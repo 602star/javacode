@@ -35,18 +35,29 @@ export async function GET(req: NextRequest) {
     args.push(`%${q}%`, `%${q}%`, `%${q}%`);
   }
 
-  // 状态筛选（与前端展示口径保持一致）
+  // 状态筛选（多文件独立计次口径：存在至少一个文件/渠道达上限才计入「次数受限」）
+  const hasExhaustedItemExpr = `
+    g.max_downloads > 0 AND (
+      EXISTS (
+        SELECT 1 FROM grant_item_downloads gid
+         WHERE gid.grant_id = g.id AND gid.download_count >= g.max_downloads
+      )
+      OR (
+        NOT EXISTS (SELECT 1 FROM grant_item_downloads gid0 WHERE gid0.grant_id = g.id)
+        AND g.download_count >= g.max_downloads
+      )
+    )
+  `;
+
   if (status === "revoked") {
     where += " AND g.revoked = 1";
   } else if (status === "expired") {
     where +=
       " AND g.revoked = 0 AND g.expires_at IS NOT NULL AND g.expires_at <= datetime('now','localtime')";
   } else if (status === "exhausted") {
-    where +=
-      " AND g.revoked = 0 AND g.max_downloads > 0 AND g.download_count >= g.max_downloads";
+    where += ` AND g.revoked = 0 AND (${hasExhaustedItemExpr})`;
   } else if (status === "active") {
-    where +=
-      " AND g.revoked = 0 AND (g.expires_at IS NULL OR g.expires_at > datetime('now','localtime')) AND (g.max_downloads = 0 OR g.download_count < g.max_downloads)";
+    where += ` AND g.revoked = 0 AND (g.expires_at IS NULL OR g.expires_at > datetime('now','localtime')) AND NOT (${hasExhaustedItemExpr})`;
   }
 
   const base =
@@ -68,7 +79,7 @@ export async function GET(req: NextRequest) {
               CASE
                 WHEN g.revoked = 1 THEN 'revoked'
                 WHEN g.expires_at IS NOT NULL AND g.expires_at <= datetime('now','localtime') THEN 'expired'
-                WHEN g.max_downloads > 0 AND g.download_count >= g.max_downloads THEN 'exhausted'
+                WHEN ${hasExhaustedItemExpr} THEN 'exhausted'
                 ELSE 'active'
               END AS status
        ${base} ${where}

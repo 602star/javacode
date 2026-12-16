@@ -44,28 +44,43 @@ export async function GET(
     return NextResponse.json({ error: "用户不存在" }, { status: 404 });
   }
 
-  // 兑换记录：按邮箱关联（兑换时用户可能尚未注册）
+  // 兑换记录：按邮箱关联并带出项目标题
   const redeems = db
     .prepare(
-      `SELECT id, code, project_id, ip, result, created_at
-       FROM redeem_logs WHERE email = ? ORDER BY id DESC LIMIT ?`
+      `SELECT r.id, r.code, r.project_id, p.title AS project_title, r.ip, r.result, r.created_at
+         FROM redeem_logs r
+         LEFT JOIN projects p ON p.id = r.project_id
+        WHERE r.email = ? ORDER BY r.id DESC LIMIT ?`
     )
     .all(user.email, PER_SECTION);
 
-  // 下载记录
+  // 下载记录（含渠道与下载项）
   const downloads = db
     .prepare(
-      `SELECT id, project_id, ip, user_agent, result, created_at
-       FROM download_logs WHERE user_id = ? ORDER BY id DESC LIMIT ?`
+      `SELECT d.id, d.project_id, p.title AS project_title, d.channel, d.item_label, d.ip, d.user_agent, d.result, d.created_at
+         FROM download_logs d
+         LEFT JOIN projects p ON p.id = d.project_id
+        WHERE d.user_id = ? ORDER BY d.id DESC LIMIT ?`
     )
     .all(userId, PER_SECTION);
 
-  // 交付凭证
+  // 交付凭证（带项目标题与多文件独立计次状态）
   const grants = db
     .prepare(
-      `SELECT id, project_id, code, max_downloads, download_count,
-              expires_at, revoked, created_at, last_download_at
-       FROM access_grants WHERE user_id = ? ORDER BY id DESC LIMIT ?`
+      `SELECT g.id, g.project_id, p.title AS project_title, g.code, g.max_downloads, g.download_count,
+              g.expires_at, g.revoked, g.created_at, g.last_download_at,
+              CASE
+                WHEN g.revoked = 1 THEN 'revoked'
+                WHEN g.expires_at IS NOT NULL AND g.expires_at <= datetime('now','localtime') THEN 'expired'
+                WHEN g.max_downloads > 0 AND (
+                  EXISTS (SELECT 1 FROM grant_item_downloads gid WHERE gid.grant_id = g.id AND gid.download_count >= g.max_downloads)
+                  OR (NOT EXISTS (SELECT 1 FROM grant_item_downloads gid0 WHERE gid0.grant_id = g.id) AND g.download_count >= g.max_downloads)
+                ) THEN 'exhausted'
+                ELSE 'active'
+              END AS status
+         FROM access_grants g
+         LEFT JOIN projects p ON p.id = g.project_id
+        WHERE g.user_id = ? ORDER BY g.id DESC LIMIT ?`
     )
     .all(userId, PER_SECTION);
 

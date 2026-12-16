@@ -28,6 +28,14 @@ const {
 } = await import("../src/lib/grants");
 const { listFaqs } = await import("../src/lib/faqs");
 const { renderEmailHtml } = await import("../src/lib/mailer");
+const { exportProjectPackage } = await import("../src/lib/project-export");
+const { getDeliveryPreviewSummary } = await import("../src/lib/projects");
+const {
+  isIpBlocked,
+  invalidateIpBlacklistCache,
+  acquireDownloadSlot,
+  releaseDownloadSlot,
+} = await import("../src/lib/ip-block");
 const {
   getProjectById,
   getProjectByIdAnyStatus,
@@ -531,5 +539,73 @@ describe("项目上架/下架数据隔离与已购用户售后保障", () => {
     );
     assert.ok(html.includes('href="https://example.com/dl"'));
     assert.ok(html.includes(">ab12</code>"));
+  });
+
+  it("JSON 导入导出支持多文件、多外链、购买链接与排序权重往返零丢失，且未解锁预览脱敏", () => {
+    const imported = importProjectPackage({
+      schemaVersion: 1,
+      categories: [{ slug: "featured", label: "精选" }],
+      tags: ["SpringBoot"],
+      projects: [
+        {
+          title: "往返测试项目",
+          summary: "验证多渠道交付与购买链接往返",
+          category: "featured",
+          tags: ["SpringBoot"],
+          sortOrder: 88,
+          purchaseUrl: "https://shop.example.com/item/1",
+          delivery: {
+            files: [
+              { label: "核心源码", path: "delivery/rt/src.zip", size: 2048 },
+              { label: "通用手册", path: "delivery/shared/manual.pdf", size: 1024 },
+            ],
+            links: [
+              { label: "百度网盘", url: "https://pan.baidu.com/s/rt1", code: "x9y8" },
+              { label: "夸克网盘", url: "https://pan.quark.cn/s/rt2" },
+            ],
+            note: "含部署文档",
+          },
+        },
+      ],
+    });
+    assert.equal(imported.ok, true);
+    const createdId = imported.items[0]?.id;
+    assert.ok(createdId);
+
+    const exported = exportProjectPackage({ ids: [createdId] });
+    assert.equal(exported.projects.length, 1);
+    const item = exported.projects[0];
+    assert.equal(item.purchaseUrl, "https://shop.example.com/item/1");
+    assert.equal(item.sortOrder, 88);
+    assert.equal(item.delivery?.files?.length, 2);
+    assert.equal(item.delivery?.links?.length, 2);
+
+    // 未解锁预览只含文件名/大小/网盘名，不含真实路径或链接
+    const preview = getDeliveryPreviewSummary(createdId);
+    assert.equal(preview.files.length, 2);
+    assert.equal(preview.files[0].label, "核心源码");
+    assert.equal(preview.linkLabels.length, 2);
+    assert.equal("path" in preview.files[0], false);
+  });
+
+  it("IP 黑名单与单 IP 并发下载槽位保护生效", () => {
+    const db = getDb();
+    assert.equal(isIpBlocked("198.51.100.99"), false);
+    db.prepare("INSERT INTO ip_blacklist (ip, reason) VALUES (?, ?)").run(
+      "198.51.100.99",
+      "测试拉黑"
+    );
+    invalidateIpBlacklistCache();
+    assert.equal(isIpBlocked("198.51.100.99"), true);
+
+    const ip = "198.51.100.77";
+    assert.equal(acquireDownloadSlot(ip), true);
+    assert.equal(acquireDownloadSlot(ip), true);
+    assert.equal(acquireDownloadSlot(ip), true);
+    assert.equal(acquireDownloadSlot(ip), true);
+    assert.equal(acquireDownloadSlot(ip), false); // 第 5 并发被拦
+    releaseDownloadSlot(ip);
+    assert.equal(acquireDownloadSlot(ip), true);
+    for (let i = 0; i < 4; i++) releaseDownloadSlot(ip);
   });
 });
