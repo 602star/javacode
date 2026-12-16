@@ -4,7 +4,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
-import { getDbPaths } from "@/lib/db";
+import { getDb, getDbPaths, resetDb } from "@/lib/db";
 import { createDbBackup } from "@/lib/backup";
 import { invalidateIpBlacklistCache } from "@/lib/ip-block";
 import { requireSuper } from "@/lib/auth";
@@ -107,6 +107,9 @@ export async function POST(
     const pre = await createDbBackup("pre-restore");
     // 使用 SQLite 在线 backup API 从历史备份覆写到当前主库
     await backupDb.backup(getDbPaths().dbPath);
+    // 重置单例连接并立即触发 getDb()，确保较早版本的备份自动补跑最新增量迁移
+    resetDb();
+    getDb();
     invalidateIpBlacklistCache();
     revalidatePath("/", "layout");
 

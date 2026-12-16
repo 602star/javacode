@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import dns from "node:dns/promises";
+import net from "node:net";
 import { getDb } from "./db";
 import { normalizeDeliveryLinks } from "./delivery";
 import { getSetting } from "./settings";
@@ -28,52 +30,125 @@ const DEAD_TEXT_PATTERNS = [
   /该分享已过期/,
 ];
 
-function isPublicHttpUrl(raw: string): boolean {
+function isPrivateIp(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase();
+  // 处理 IPv4-mapped IPv6（如 ::ffff:127.0.0.1）
+  const mapped = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  if (net.isIPv4(mapped)) {
+    const parts = mapped.split(".").map(Number);
+    if (parts.length !== 4) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+  if (net.isIPv6(ip)) {
+    if (ip === "::" || ip === "::1") return true;
+    if (ip.startsWith("fe80:") || ip.startsWith("fc") || ip.startsWith("fd")) {
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+async function isPublicHttpUrl(raw: string): Promise<boolean> {
   try {
     const u = new URL(raw);
     if (u.protocol !== "http:" && u.protocol !== "https:") return false;
-    const h = u.hostname.toLowerCase();
-    if (
-      h === "localhost" ||
-      h === "127.0.0.1" ||
-      h === "::1" ||
-      h.endsWith(".local") ||
-      /^10\./.test(h) ||
-      /^192\.168\./.test(h) ||
-      /^169\.254\./.test(h) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
-    ) {
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!h || h === "localhost" || h.endsWith(".local") || h.endsWith(".internal")) {
       return false;
     }
-    return true;
+    if (net.isIP(h)) {
+      return !isPrivateIp(h);
+    }
+    const addrs = await dns.lookup(h, { all: true });
+    if (!addrs.length) return false;
+    return addrs.every((a) => !isPrivateIp(a.address));
   } catch {
     return false;
   }
 }
 
-async function probeUrl(url: string): Promise<{ ok: boolean; status: number | null; reason: string }> {
-  if (!isPublicHttpUrl(url)) {
-    return { ok: false, status: null, reason: "非公网 http/https 地址，已跳过" };
+async function readTextLimited(res: Response, maxBytes = 65536): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const remain = maxBytes - total;
+      if (value.byteLength > remain) {
+        chunks.push(value.subarray(0, remain));
+        total += remain;
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
   }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(merged);
+}
+
+const MAX_REDIRECTS = 5;
+
+async function probeUrl(url: string): Promise<{ ok: boolean; status: number | null; reason: string }> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 8000);
   try {
-    const res = await fetch(url, {
-      method: "GET",
-      redirect: "follow",
-      signal: ac.signal,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (compatible; CodeniceLinkChecker/1.0; +https://codenice.local)",
-        Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
-      },
-    });
+    let currentUrl = url;
+    let res: Response | null = null;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      if (!(await isPublicHttpUrl(currentUrl))) {
+        return { ok: false, status: null, reason: "非公网 http/https 地址，已拦截" };
+      }
+      res = await fetch(currentUrl, {
+        method: "GET",
+        redirect: "manual",
+        signal: ac.signal,
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (compatible; CodeniceLinkChecker/1.0; +https://codenice.local)",
+          Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+        },
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get("location");
+        res.body?.cancel().catch(() => {});
+        if (!loc) break;
+        if (hop === MAX_REDIRECTS) {
+          return { ok: false, status: res.status, reason: "重定向次数过多" };
+        }
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+      break;
+    }
+    if (!res) {
+      return { ok: false, status: null, reason: "未收到响应" };
+    }
     if (res.status >= 400) {
+      res.body?.cancel().catch(() => {});
       return { ok: false, status: res.status, reason: `HTTP ${res.status}` };
     }
     const ct = (res.headers.get("content-type") || "").toLowerCase();
     if (ct.includes("text/html") || ct.includes("text/plain")) {
-      const text = (await res.text()).slice(0, 40000);
+      const text = await readTextLimited(res, 65536);
       for (const re of DEAD_TEXT_PATTERNS) {
         if (re.test(text)) {
           return {
@@ -83,6 +158,8 @@ async function probeUrl(url: string): Promise<{ ok: boolean; status: number | nu
           };
         }
       }
+    } else {
+      res.body?.cancel().catch(() => {});
     }
     return { ok: true, status: res.status, reason: "正常" };
   } catch (e) {

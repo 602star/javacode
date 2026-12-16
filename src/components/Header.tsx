@@ -3,6 +3,7 @@ import UserMenu from "@/components/UserMenu";
 import MobileNav from "@/components/MobileNav";
 import ThemeToggle from "@/components/ThemeToggle";
 import { getSettings } from "@/lib/settings";
+import { getUserSession } from "@/lib/user-auth";
 
 const NAV = [
   { label: "精选项目", href: "/#projects" },
@@ -10,8 +11,9 @@ const NAV = [
   { label: "兑换码", href: "/redeem" },
 ];
 
-export default function Header() {
+export default async function Header() {
   const s = getSettings();
+  const user = await getUserSession();
 
   return (
     <header className="sticky top-0 z-50 border-b border-line/70 bg-bg/80 backdrop-blur-md">
@@ -49,7 +51,11 @@ export default function Header() {
           >
             兑换项目
           </Link>
-          <MobileNav items={NAV} />
+          <MobileNav
+            items={NAV}
+            loggedIn={Boolean(user)}
+            userLabel={user ? user.nickname || user.email : undefined}
+          />
         </div>
       </div>
     </header>

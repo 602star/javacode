@@ -1,14 +1,19 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import RedeemForm from "@/components/RedeemForm";
+import RedeemLookup from "@/components/RedeemLookup";
 import FaqSection from "@/components/FaqSection";
 import { getUserSession } from "@/lib/user-auth";
 import { listFaqs } from "@/lib/faqs";
+import { getSettings } from "@/lib/settings";
 
-export const metadata: Metadata = {
-  title: "兑换码兑换 - 青戈技术小栈",
-  description: "使用购买到的兑换码，兑换对应项目源码。",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const s = getSettings();
+  return {
+    title: `兑换码兑换 - ${s.site_name}`,
+    description: "使用购买到的兑换码，兑换对应项目源码。",
+  };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +44,8 @@ export default async function RedeemPage({
           initialCode={initialCode}
         />
       </div>
+
+      <RedeemLookup />
 
       <div className="mt-8 text-center">
         <Link

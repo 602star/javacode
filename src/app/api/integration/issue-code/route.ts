@@ -116,78 +116,76 @@ export async function POST(req: NextRequest) {
 
   const base = getSiteUrl(req.nextUrl.origin);
 
-  // 幂等检查：相同 orderNo 直接返回之前发出的码
-  if (orderNo) {
-    const existing = db
-      .prepare(
-        "SELECT code FROM redeem_codes WHERE issued_order_no = ? ORDER BY id ASC"
-      )
-      .all(orderNo) as Array<{ code: string }>;
-    if (existing.length > 0) {
-      const codes = existing.map((r) => r.code);
-      return NextResponse.json({
-        ok: true,
-        idempotent: true,
-        codes,
-        redeemLinks: codes.map((c) => `${base}/redeem?code=${encodeURIComponent(c)}`),
-      });
-    }
-  }
-
   const issueTag = orderNo ? `[API:${channel}:${orderNo}]` : `[API:${channel}]`;
 
-  const result = db.transaction((): { ok: true; codes: string[] } | { ok: false; available: number } => {
-    // 优先领取未发出（issued_order_no IS NULL）、未使用、未过期的存量码
-    const picked = db
-      .prepare(
-        `SELECT id, code, note
-           FROM redeem_codes
-          WHERE project_id = ?
-            AND status = 'unused'
-            AND issued_order_no IS NULL
-            AND (expires_at IS NULL OR expires_at > datetime('now','localtime'))
-          ORDER BY id ASC
-          LIMIT ?`
-      )
-      .all(projectId, count) as Array<{ id: number; code: string; note: string | null }>;
-
-    const codes: string[] = [];
-    const markStmt = db.prepare(
-      "UPDATE redeem_codes SET issued_order_no = ?, note = ? WHERE id = ?"
-    );
-    for (const r of picked) {
-      const nextNote = r.note ? `${r.note} ${issueTag}`.slice(0, 100) : issueTag;
-      markStmt.run(orderNo || `api-${Date.now()}-${r.id}`, nextNote, r.id);
-      codes.push(r.code);
-    }
-
-    const deficit = count - codes.length;
-    if (deficit > 0) {
-      if (!autoGenerate) {
-        // 触发事务回滚
-        throw Object.assign(new Error("OUT_OF_STOCK"), { available: codes.length });
+  const result = db.transaction(
+    ():
+      | { ok: true; codes: string[]; idempotent: boolean }
+      | { ok: false; available: number } => {
+      // 幂等检查放在事务内首位，避免并发重试导致重复发码
+      if (orderNo) {
+        const existing = db
+          .prepare(
+            "SELECT code FROM redeem_codes WHERE issued_order_no = ? ORDER BY id ASC"
+          )
+          .all(orderNo) as Array<{ code: string }>;
+        if (existing.length > 0) {
+          return { ok: true, codes: existing.map((r) => r.code), idempotent: true };
+        }
       }
-      const insertStmt = db.prepare(
-        `INSERT OR IGNORE INTO redeem_codes
-           (code, project_id, code_type, note, issued_order_no)
-         VALUES (?, ?, ?, ?, ?)`
+
+      // 优先领取未发出（issued_order_no IS NULL）、未使用、未过期的存量码
+      const picked = db
+        .prepare(
+          `SELECT id, code, note
+             FROM redeem_codes
+            WHERE project_id = ?
+              AND status = 'unused'
+              AND issued_order_no IS NULL
+              AND (expires_at IS NULL OR expires_at > datetime('now','localtime'))
+            ORDER BY id ASC
+            LIMIT ?`
+        )
+        .all(projectId, count) as Array<{ id: number; code: string; note: string | null }>;
+
+      const codes: string[] = [];
+      const markStmt = db.prepare(
+        "UPDATE redeem_codes SET issued_order_no = ?, note = ? WHERE id = ?"
       );
-      let attempts = 0;
-      while (codes.length < count && attempts < deficit * 5) {
-        attempts += 1;
-        const code = `${prefix}-${randomSegment()}-${randomSegment()}-${randomSegment()}`;
-        const info = insertStmt.run(
-          code,
-          projectId,
-          isAny ? "any" : "single",
-          issueTag,
-          orderNo || `api-${Date.now()}-${attempts}`
-        );
-        if (info.changes > 0) codes.push(code);
+      for (const r of picked) {
+        const nextNote = r.note ? `${r.note} ${issueTag}`.slice(0, 100) : issueTag;
+        markStmt.run(orderNo || `api-${Date.now()}-${r.id}`, nextNote, r.id);
+        codes.push(r.code);
       }
+
+      const deficit = count - codes.length;
+      if (deficit > 0) {
+        if (!autoGenerate) {
+          // 触发事务回滚
+          throw Object.assign(new Error("OUT_OF_STOCK"), { available: codes.length });
+        }
+        const insertStmt = db.prepare(
+          `INSERT OR IGNORE INTO redeem_codes
+             (code, project_id, code_type, note, issued_order_no)
+           VALUES (?, ?, ?, ?, ?)`
+        );
+        let attempts = 0;
+        while (codes.length < count && attempts < deficit * 5) {
+          attempts += 1;
+          const code = `${prefix}-${randomSegment()}-${randomSegment()}-${randomSegment()}`;
+          const info = insertStmt.run(
+            code,
+            projectId,
+            isAny ? "any" : "single",
+            issueTag,
+            orderNo || `api-${Date.now()}-${attempts}`
+          );
+          if (info.changes > 0) codes.push(code);
+        }
+      }
+      return { ok: true, codes, idempotent: false };
     }
-    return { ok: true, codes };
-  });
+  );
 
   try {
     const out = result();
@@ -199,7 +197,7 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({
       ok: true,
-      idempotent: false,
+      idempotent: out.idempotent,
       codes: out.codes,
       redeemLinks: out.codes.map(
         (c) => `${base}/redeem?code=${encodeURIComponent(c)}`

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ProjectCardData } from "@/lib/projects";
@@ -137,6 +137,15 @@ export default function ProjectList({
     setVisibleCount(PAGE_SIZE);
     updateParams({ infra: { value: next.join(","), omitWhen: "" } });
   };
+
+  useEffect(() => {
+    if (!compareOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCompareOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [compareOpen]);
 
   const filtered = useMemo(() => {
     const hasQuery = Boolean(query.trim());
@@ -608,9 +617,9 @@ export default function ProjectList({
             })}
           </div>
 
-          {/* 底部对比浮条 */}
+          {/* 底部对比浮条（移动端上移避开右下角悬浮客服按钮） */}
           {compareProjects.length > 0 && (
-            <div className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-primary/40 bg-surface px-4 py-2 text-xs shadow-xl">
+            <div className="fixed bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-primary/40 bg-surface px-4 py-2 text-xs shadow-xl sm:bottom-5">
               <span className="font-medium text-ink">
                 已选对比 ({compareProjects.length}/3)
               </span>
@@ -654,7 +663,8 @@ export default function ProjectList({
                     ✕
                   </button>
                 </div>
-                <table className="mt-4 w-full text-left text-xs">
+                <div className="mt-4 overflow-x-auto">
+                <table className="w-full min-w-[520px] text-left text-xs">
                   <thead>
                     <tr className="border-b border-line">
                       <th className="w-28 py-2.5 font-medium text-muted">对比项</th>
@@ -734,6 +744,7 @@ export default function ProjectList({
                     </tr>
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           )}

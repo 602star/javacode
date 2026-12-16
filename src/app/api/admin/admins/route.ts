@@ -34,7 +34,12 @@ export async function POST(req: NextRequest) {
 
   const username = String(body.username ?? "").trim();
   const password = String(body.password ?? "");
-  const role = body.role === "super" ? "super" : "admin";
+  const role =
+    body.role === "super"
+      ? "super"
+      : body.role === "support"
+        ? "support"
+        : "admin";
 
   if (!username) {
     return NextResponse.json({ error: "用户名不能为空" }, { status: 400 });
@@ -62,7 +67,11 @@ export async function POST(req: NextRequest) {
     session,
     "admin.create",
     username,
-    role === "super" ? "创建超级管理员" : "创建管理员",
+    role === "super"
+      ? "创建超级管理员"
+      : role === "support"
+        ? "创建售后客服"
+        : "创建管理员",
     getClientIp(req)
   );
   return NextResponse.json({ ok: true });

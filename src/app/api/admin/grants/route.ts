@@ -31,8 +31,8 @@ export async function GET(req: NextRequest) {
   const args: Array<string | number> = [];
 
   if (q) {
-    where += " AND (p.title LIKE ? OR u.email LIKE ? OR g.code LIKE ?)";
-    args.push(`%${q}%`, `%${q}%`, `%${q}%`);
+    where += " AND (p.title LIKE ? OR u.email LIKE ? OR g.email LIKE ? OR g.code LIKE ?)";
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
 
   // 状态筛选（多文件独立计次口径：存在至少一个文件/渠道达上限才计入「次数受限」）
@@ -73,9 +73,9 @@ export async function GET(req: NextRequest) {
     .prepare(
       `SELECT g.id, g.token, g.project_id, g.code, g.source, g.created_at,
               g.expires_at, g.max_downloads, g.download_count, g.revoked,
-              g.last_download_at,
+              g.last_download_at, g.email AS guest_email,
               p.title AS project_title,
-              u.email AS user_email, u.id AS user_id,
+              COALESCE(u.email, g.email) AS user_email, u.id AS user_id,
               CASE
                 WHEN g.revoked = 1 THEN 'revoked'
                 WHEN g.expires_at IS NOT NULL AND g.expires_at <= datetime('now','localtime') THEN 'expired'

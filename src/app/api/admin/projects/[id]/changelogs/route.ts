@@ -83,26 +83,35 @@ export async function POST(
 
     const settings = getSettings();
     const base = getSiteUrl(req.nextUrl.origin);
-    for (const r of recipients) {
-      if (!r.email) continue;
-      await sendMail({
-        to: r.email,
-        subject: `【${settings.site_name}】你已购的项目「${project.title}」已更新至 ${version}`,
-        text: [
-          `你此前兑换的项目「${project.title}」发布了新版本 ${version}：`,
-          "",
-          content,
-          "",
-          `登录「我的兑换」即可获取最新交付内容：${base}/account`,
-          `项目详情页：${base}/project/${project.id}`,
-        ].join("\n"),
-      });
-      notified += 1;
-    }
+    const subject = `【${settings.site_name}】你已购的项目「${project.title}」已更新至 ${version}`;
+    const text = [
+      `你此前兑换的项目「${project.title}」发布了新版本 ${version}：`,
+      "",
+      content,
+      "",
+      `登录「我的兑换」即可获取最新交付内容：${base}/account`,
+      `项目详情页：${base}/project/${project.id}`,
+    ].join("\n");
+
+    const validEmails = recipients.map((r) => r.email).filter(Boolean);
+    notified = validEmails.length;
     db.prepare("UPDATE project_changelogs SET notified_count = ? WHERE id = ?").run(
       notified,
       changelogId
     );
+
+    // 异步分批发送（每批 5 封），避免大销量项目同步群发阻塞请求导致 504 超时与重复重试
+    if (validEmails.length > 0) {
+      setImmediate(async () => {
+        const BATCH = 5;
+        for (let i = 0; i < validEmails.length; i += BATCH) {
+          const slice = validEmails.slice(i, i + BATCH);
+          await Promise.allSettled(
+            slice.map((to) => sendMail({ to, subject, text }))
+          );
+        }
+      });
+    }
   }
 
   logAdmin(

@@ -117,15 +117,15 @@ export async function PATCH(
   }
 
   // —— 调整角色 ——
-  if (body.role === "super" || body.role === "admin") {
-    if (targetId === session.id && body.role === "admin") {
+  if (body.role === "super" || body.role === "admin" || body.role === "support") {
+    if (targetId === session.id && body.role !== "super") {
       return NextResponse.json(
         { error: "不能把自己降级，请让其他超级管理员操作" },
         { status: 400 }
       );
     }
     if (
-      body.role === "admin" &&
+      body.role !== "super" &&
       target.role === "super" &&
       activeSuperCount(db) <= 1
     ) {
@@ -135,13 +135,17 @@ export async function PATCH(
       );
     }
     db.prepare("UPDATE admins SET role = ? WHERE id = ?").run(body.role, targetId);
+    const roleLabel =
+      body.role === "super"
+        ? "超级管理员"
+        : body.role === "support"
+          ? "售后客服"
+          : "普通管理员";
     logAdmin(
       session,
       "admin.role_change",
       target.username,
-      `「${target.username}」角色改为 ${
-        body.role === "super" ? "超级管理员" : "普通管理员"
-      }`,
+      `「${target.username}」角色改为 ${roleLabel}`,
       ip
     );
     return NextResponse.json({ ok: true });

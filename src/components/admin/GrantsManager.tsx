@@ -112,16 +112,34 @@ export default function GrantsManager({
   );
 
   async function handleRenewal(r: RenewalRow, decision: "approve" | "reject") {
-    const label = decision === "approve" ? "同意（延长 30 天并重置次数）" : "拒绝";
-    if (!confirm(`确定${label}「${r.project_title ?? r.project_id}」的续期申请？`)) {
-      return;
+    let days = 30;
+    let adminNote: string | undefined;
+    if (decision === "approve") {
+      const input = prompt(
+        `同意「${r.project_title ?? r.project_id}」的续期申请，请输入延长天数（默认 30 天，同时重置下载次数）：`,
+        "30"
+      );
+      if (input === null) return;
+      const parsed = Math.floor(Number(input.trim()));
+      if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 3650) {
+        alert("请输入 1 ~ 3650 之间的正整数天数");
+        return;
+      }
+      days = parsed;
+    } else {
+      const reason = prompt(
+        `确定拒绝「${r.project_title ?? r.project_id}」的续期申请？可填写拒绝理由（将展示给买家并邮件通知）：`,
+        ""
+      );
+      if (reason === null) return;
+      adminNote = reason.trim() || undefined;
     }
     setHandlingRenewalId(r.id);
     try {
       const res = await fetch(`/api/admin/renewals/${r.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision, days: 30 }),
+        body: JSON.stringify({ decision, days, adminNote }),
       });
       if (res.ok) {
         loadRenewals();

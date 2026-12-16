@@ -23,6 +23,8 @@ export async function GET(req: NextRequest) {
   const db = getDb();
   const projectId = req.nextUrl.searchParams.get("projectId") || "";
   const status = req.nextUrl.searchParams.get("status") || "";
+  const issued = req.nextUrl.searchParams.get("issued") || "";
+  const q = (req.nextUrl.searchParams.get("q") || "").trim();
 
   let sql = `
     SELECT c.id, c.code, c.code_type, c.project_id, p.title AS project_title,
@@ -33,12 +35,23 @@ export async function GET(req: NextRequest) {
     WHERE 1=1`;
   const args: string[] = [];
   if (projectId) {
-    sql += " AND c.project_id = ?";
-    args.push(projectId);
+    sql +=
+      " AND (c.project_id = ? OR (c.code_type = 'bundle' AND c.bundle_project_ids LIKE ?))";
+    args.push(projectId, `%"${projectId}"%`);
   }
   if (status) {
     sql += " AND c.status = ?";
     args.push(status);
+  }
+  if (issued === "unissued") {
+    sql += " AND c.issued_order_no IS NULL";
+  } else if (issued === "issued") {
+    sql += " AND c.issued_order_no IS NOT NULL";
+  }
+  if (q) {
+    sql +=
+      " AND (c.code LIKE ? OR p.title LIKE ? OR c.note LIKE ? OR c.issued_order_no LIKE ?)";
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
   sql += " ORDER BY c.id DESC";
 

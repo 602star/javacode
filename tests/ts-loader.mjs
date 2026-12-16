@@ -8,7 +8,13 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 registerHooks({
   resolve(specifier, context, nextResolve) {
     let target = specifier;
-    if (specifier.startsWith("@/")) {
+    if (
+      specifier === "next/server" ||
+      specifier === "next/headers" ||
+      specifier === "next/cache"
+    ) {
+      target = `${specifier}.js`;
+    } else if (specifier.startsWith("@/")) {
       target = pathToFileURL(path.join(rootDir, "src", specifier.slice(2))).href;
     } else if (
       (specifier.startsWith("./") || specifier.startsWith("../")) &&

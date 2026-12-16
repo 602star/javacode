@@ -4,9 +4,19 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-export default function AuthForm({ mode }: { mode: "login" | "register" }) {
+export default function AuthForm({
+  mode,
+  nextUrl,
+}: {
+  mode: "login" | "register";
+  nextUrl?: string;
+}) {
   const router = useRouter();
   const isRegister = mode === "register";
+  const safeNext =
+    nextUrl && nextUrl.startsWith("/") && !nextUrl.startsWith("//")
+      ? nextUrl
+      : "/account";
 
   // 用 ref 读取真实 DOM 值：浏览器自动填充不会派发 input 事件，
   // 只看 state 会让提交按钮一直处于不可用状态。
@@ -41,7 +51,7 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        router.push("/account");
+        router.push(safeNext);
         router.refresh();
       } else {
         setError(data.error || "操作失败，请重试");
@@ -143,14 +153,20 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
         {isRegister ? (
           <>
             已有账号？
-            <Link href="/login" className="text-primary hover:underline">
+            <Link
+              href={nextUrl ? `/login?next=${encodeURIComponent(safeNext)}` : "/login"}
+              className="text-primary hover:underline"
+            >
               去登录
             </Link>
           </>
         ) : (
           <>
             还没有账号？
-            <Link href="/register" className="text-primary hover:underline">
+            <Link
+              href={nextUrl ? `/register?next=${encodeURIComponent(safeNext)}` : "/register"}
+              className="text-primary hover:underline"
+            >
               注册
             </Link>
           </>

@@ -159,15 +159,23 @@ export default function ProjectsManager({
 
   const isDirty = formOpen && JSON.stringify(form) !== initialSnapshot;
 
+  const DRAFT_KEY = editingId ? `cn_proj_draft_${editingId}` : "cn_proj_draft_new";
+
   useEffect(() => {
     if (!isDirty) return;
+    // 自动暂存草稿到 localStorage，防止编辑长表单时会话过期或误关页面丢稿
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(form));
+    } catch {
+      // ignore quota errors
+    }
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [isDirty]);
+  }, [isDirty, DRAFT_KEY, form]);
 
   function closeModal() {
     if (deliveryUploading && !confirm("交付文件仍在上传中，确定中止上传并关闭吗？")) {
@@ -814,6 +822,101 @@ export default function ProjectsManager({
               </button>
             )}
           </div>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={async () => {
+              const price = prompt("输入批量设置的价格（如 ¥199，留空清除价格）：", "¥");
+              if (price === null) return;
+              setBulkBusy(true);
+              try {
+                const res = await fetch("/api/admin/projects", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ ids: selectedIds, action: "set_price", price }),
+                });
+                if (res.ok) {
+                  setSelectedIds([]);
+                  load();
+                } else {
+                  alert((await res.json().catch(() => ({}))).error || "批量改价失败");
+                }
+              } finally {
+                setBulkBusy(false);
+              }
+            }}
+            className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
+          >
+            批量改价
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={async () => {
+              const days = prompt("输入下载有效期（天，0=永不过期，留空=跟随站点默认）：", "30");
+              if (days === null) return;
+              const max = prompt("输入单文件/渠道下载上限（次，0=不限，留空=跟随站点默认）：", "5");
+              if (max === null) return;
+              setBulkBusy(true);
+              try {
+                const res = await fetch("/api/admin/projects", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    ids: selectedIds,
+                    action: "set_delivery_limits",
+                    deliveryExpireDays: days.trim() === "" ? null : Number(days),
+                    deliveryMaxDownloads: max.trim() === "" ? null : Number(max),
+                  }),
+                });
+                if (res.ok) {
+                  setSelectedIds([]);
+                  load();
+                } else {
+                  alert((await res.json().catch(() => ({}))).error || "设置失败");
+                }
+              } finally {
+                setBulkBusy(false);
+              }
+            }}
+            className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
+          >
+            批量改限次
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={async () => {
+              const publishAt = prompt(
+                "输入定时上架时间（格式 YYYY-MM-DD HH:MM:SS，留空=立即上架）：",
+                ""
+              );
+              if (publishAt === null) return;
+              setBulkBusy(true);
+              try {
+                const res = await fetch("/api/admin/projects", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    ids: selectedIds,
+                    action: "set_publish_at",
+                    publishAt: publishAt.trim() || null,
+                  }),
+                });
+                if (res.ok) {
+                  setSelectedIds([]);
+                  load();
+                } else {
+                  alert((await res.json().catch(() => ({}))).error || "设置失败");
+                }
+              } finally {
+                setBulkBusy(false);
+              }
+            }}
+            className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
+          >
+            定时上架
+          </button>
           <button
             type="button"
             onClick={() => setSelectedIds([])}

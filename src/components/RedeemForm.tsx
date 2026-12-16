@@ -109,7 +109,10 @@ export default function RedeemForm({
             id="code"
             type="text"
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(e) => {
+              setCode(e.target.value);
+              setSelectedProjectId("");
+            }}
             placeholder="例如 CN-XXXX-XXXX-XXXX"
             className="w-full rounded-lg border border-line bg-surface px-4 py-3 text-ink placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
@@ -147,9 +150,11 @@ export default function RedeemForm({
           className={`mt-4 rounded-lg border px-4 py-3 text-sm ${
             result.ok
               ? "border-success/30 bg-success/10 text-success"
-              : result.duplicateWarning
-                ? "border-amber-300 bg-amber-50 text-amber-800"
-                : "border-red-300 bg-red-50 text-red-600"
+              : result.needsProjectSelect
+                ? "border-primary/30 bg-primary-soft/40 text-ink"
+                : result.duplicateWarning
+                  ? "border-amber-300 bg-amber-50 text-amber-800"
+                  : "border-red-300 bg-red-50 text-red-600"
           }`}
         >
           {result.message}
@@ -232,35 +237,101 @@ export default function RedeemForm({
                       项目页 →
                     </Link>
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {(item.delivery?.files ?? []).map((f, i) =>
-                      f.downloadUrl ? (
-                        <a
-                          key={`${f.label}-${i}`}
-                          href={f.downloadUrl}
-                          className="rounded-md bg-success px-2.5 py-1 text-xs font-semibold text-white hover:opacity-90"
-                        >
-                          ⬇ {f.label}
-                        </a>
-                      ) : null
+                  <div className="mt-2 space-y-1.5">
+                    {(item.delivery?.files ?? []).length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {(item.delivery?.files ?? []).map((f, i) =>
+                          f.downloadUrl ? (
+                            <a
+                              key={`${f.label}-${i}`}
+                              href={f.downloadUrl}
+                              className="rounded-md bg-success px-2.5 py-1 text-xs font-semibold text-white hover:opacity-90"
+                            >
+                              ⬇ {f.label}
+                              {f.size ? ` (${formatFileSize(f.size)})` : ""}
+                            </a>
+                          ) : null
+                        )}
+                      </div>
                     )}
-                    {(item.delivery?.links ?? []).map((l, i) =>
-                      l.downloadUrl ? (
-                        <a
-                          key={`${l.label}-${i}`}
-                          href={l.downloadUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-white hover:bg-primary-hover"
-                        >
-                          🔗 {l.label}
-                          {l.code ? `（码: ${l.code}）` : ""}
-                        </a>
-                      ) : null
+                    {(item.delivery?.links ?? []).map((l, i) => (
+                      <div
+                        key={`${l.label}-${i}`}
+                        className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-bg px-2 py-1.5 text-xs"
+                      >
+                        {l.downloadUrl && (
+                          <a
+                            href={l.downloadUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded bg-primary px-2 py-0.5 font-semibold text-white hover:bg-primary-hover"
+                          >
+                            🔗 {l.label}
+                          </a>
+                        )}
+                        {l.code && (
+                          <span className="inline-flex items-center gap-1">
+                            <span>提取码：</span>
+                            <span className="font-mono font-semibold text-ink">
+                              {l.code}
+                            </span>
+                            <CopyButton text={l.code} />
+                          </span>
+                        )}
+                        {l.note && <span className="text-muted">{l.note}</span>}
+                      </div>
+                    ))}
+                    {(item.delivery?.expiresAt ||
+                      (item.delivery?.maxDownloads ?? 0) > 0) && (
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
+                        {item.delivery?.expiresAt && (
+                          <span>有效期至 {item.delivery.expiresAt}</span>
+                        )}
+                        {(item.delivery?.maxDownloads ?? 0) > 0 && (
+                          <span>
+                            每文件/渠道限下载 {item.delivery?.maxDownloads} 次
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {item.delivery?.note && (
+                      <div className="whitespace-pre-line text-xs text-muted">
+                        {item.delivery.note}
+                      </div>
                     )}
                   </div>
                 </div>
               ))}
+
+              {result.mailStatus === "sent" && (
+                <div className="text-xs">交付信息已发送至你的邮箱。</div>
+              )}
+              {result.mailStatus === "skipped" && (
+                <div className="text-xs">
+                  邮件服务未配置，交付信息仅在此页展示。
+                </div>
+              )}
+              {result.mailStatus === "failed" && (
+                <div className="text-xs">
+                  邮件发送失败，请直接使用上方交付信息。
+                </div>
+              )}
+              {result.boundToAccount ? (
+                <div className="text-xs text-success">
+                  已绑定到你的账号，可在
+                  <Link href="/account" className="mx-0.5 underline">
+                    我的兑换
+                  </Link>
+                  跨设备查看。
+                </div>
+              ) : (
+                <div className="text-xs">
+                  <Link href="/register" className="underline">
+                    注册账号
+                  </Link>
+                  后兑换记录可跨设备找回，不怕清缓存。
+                </div>
+              )}
             </div>
           )}
 

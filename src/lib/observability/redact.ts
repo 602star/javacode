@@ -14,6 +14,7 @@ const SENSITIVE_QS_RE =
   /([?&](?:token|access_token|password|passwd|pwd|secret|key|device_key|api_key|authorization|code)=)([^&#\s]+)/gi;
 
 const BEARER_RE = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
+const DOWNLOAD_TOKEN_PATH_RE = /(\/api\/download\/)[a-f0-9]{24,}/gi;
 
 const REDACTED = "[REDACTED]";
 const MAX_DEPTH = 6;
@@ -23,6 +24,7 @@ const MAX_ARRAY_LEN = 50;
 export function redactString(input: string, maxLen = MAX_STR_LEN): string {
   let out = input.replace(SENSITIVE_QS_RE, `$1${REDACTED}`);
   out = out.replace(BEARER_RE, `$1${REDACTED}`);
+  out = out.replace(DOWNLOAD_TOKEN_PATH_RE, `$1${REDACTED}`);
   if (out.length > maxLen) {
     return `${out.slice(0, maxLen)}…(truncated)`;
   }

@@ -142,10 +142,14 @@ export function withDelivery(row: ProjectRow): Project {
  * 仅供已通过核销 / 凭证校验的调用方使用（详情页解锁后、兑换接口）。
  * 常规页面渲染一律用 getProjectById()，避免交付信息进入 RSC 载荷。
  */
+// 定时上架守卫：已发布且未设未来 publish_at（或已到点）才对前台公开
+const PUBLIC_PUBLISHED_WHERE =
+  "status = 'published' AND (publish_at IS NULL OR publish_at = '' OR publish_at <= datetime('now','localtime'))";
+
 export function getProjectForDelivery(id: string): Project | undefined {
   const db = getDb();
   const row = db
-    .prepare("SELECT * FROM projects WHERE id = ? AND status = 'published'")
+    .prepare(`SELECT * FROM projects WHERE id = ? AND ${PUBLIC_PUBLISHED_WHERE}`)
     .get(id) as ProjectRow | undefined;
   return row ? withDelivery(row) : undefined;
 }
@@ -270,13 +274,13 @@ function rowToCard(row: CardRow): ProjectCardData {
   };
 }
 
-// 前台：只读已发布项目（卡片字段，供列表 / sitemap / 标签聚合使用）
+// 前台：只读已发布且已到上架时间的项目（卡片字段，供列表 / sitemap / 标签聚合使用）
 export function getProjects(): ProjectCardData[] {
   const db = getDb();
   const rows = db
     .prepare(
       `SELECT ${CARD_COLUMNS} FROM projects
-        WHERE status = 'published'
+        WHERE ${PUBLIC_PUBLISHED_WHERE}
         ORDER BY sort_order DESC, updated_at DESC`
     )
     .all() as Partial<ProjectRow>[];
@@ -301,6 +305,7 @@ export function getRelatedProjects(
     .prepare(
       `SELECT ${CARD_COLUMNS} FROM projects p
         WHERE p.status = 'published'
+          AND (p.publish_at IS NULL OR p.publish_at = '' OR p.publish_at <= datetime('now','localtime'))
           AND p.id <> ?
           AND EXISTS (
             SELECT 1 FROM json_each(p.tags) je
@@ -313,11 +318,11 @@ export function getRelatedProjects(
   return rows.map(rowToCard);
 }
 
-// 按 id 查找已发布项目（公开投影，不含交付字段）
+// 按 id 查找已发布且已到上架时间的项目（公开投影，不含交付字段）
 export function getProjectById(id: string): Project | undefined {
   const db = getDb();
   const row = db
-    .prepare("SELECT * FROM projects WHERE id = ? AND status = 'published'")
+    .prepare(`SELECT * FROM projects WHERE id = ? AND ${PUBLIC_PUBLISHED_WHERE}`)
     .get(id) as ProjectRow | undefined;
   return row ? rowToProject(row) : undefined;
 }

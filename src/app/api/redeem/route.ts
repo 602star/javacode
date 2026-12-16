@@ -153,29 +153,62 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // —— 已使用的兑换码：登录用户若已持有该项目凭证，友好放行 ——
+  // —— 已使用的兑换码：登录用户若已持有该码对应的凭证，友好放行（兼容单项目与套餐多项目） ——
   if (row.status !== "unused") {
     if (user) {
-      const existing = findUserGrantForProject(user.id, row.project_id);
+      const ownedByCode = db
+        .prepare(
+          `SELECT * FROM access_grants
+            WHERE user_id = ? AND code = ?
+            ORDER BY id ASC`
+        )
+        .all(user.id, code) as GrantRow[];
+
+      if (ownedByCode.length > 1 || (row.code_type === "bundle" && ownedByCode.length > 0)) {
+        const bundleItems = ownedByCode.map((g) => {
+          const project = getProjectForDeliveryAnyStatus(g.project_id);
+          const st = checkGrantState(g, { ignoreDownloadLimit: true });
+          return {
+            projectId: g.project_id,
+            projectTitle: project?.title ?? g.project_id,
+            projectUrl:
+              project?.status === "published" ? `/project/${g.project_id}` : "/account",
+            delivery: st.ok ? deliveryPayload(project, g, base) : null,
+          };
+        });
+        return NextResponse.json({
+          ok: true,
+          alreadyOwned: true,
+          isBundle: true,
+          message: `你此前已兑换过该套餐码（共 ${bundleItems.length} 个项目），可直接下载`,
+          bundleItems,
+          boundToAccount: true,
+          mailStatus: "none",
+        });
+      }
+
+      const existing =
+        ownedByCode[0] ?? findUserGrantForProject(user.id, row.project_id);
       if (existing) {
         // 已持有凭证 → 即使项目已下架，仍保障已购老用户找回交付内容（含提取码/说明）
-        const project = getProjectForDeliveryAnyStatus(row.project_id);
-        const state = checkGrantState(existing);
+        const project = getProjectForDeliveryAnyStatus(existing.project_id);
+        const state = checkGrantState(existing, { ignoreDownloadLimit: true });
         return NextResponse.json({
           ok: true,
           alreadyOwned: true,
           message: state.ok
             ? `你此前已兑换过「${project?.title ?? "该项目"}」，可直接下载`
             : `你此前已兑换过，但当前凭证${state.message}`,
-          projectId: row.project_id,
+          projectId: existing.project_id,
           projectTitle: project?.title ?? "未知项目",
           projectUrl:
             project?.status === "published"
-              ? `/project/${row.project_id}`
+              ? `/project/${existing.project_id}`
               : null,
           delivery: state.ok
             ? deliveryPayload(project, existing, base)
             : null,
+          boundToAccount: true,
           mailStatus: "none",
         });
       }
@@ -270,9 +303,13 @@ export async function POST(req: NextRequest) {
     if (bundleIds.length === 0) bundleIds = [row.project_id];
 
     const bundleProjects: Project[] = [];
+    const skippedBundleIds: string[] = [];
     for (const pid of bundleIds) {
       const p = getProjectForDeliveryAnyStatus(pid);
-      if (!p || p.status !== "published" || !hasDelivery(p)) continue;
+      if (!p || p.status !== "published" || !hasDelivery(p)) {
+        skippedBundleIds.push(pid);
+        continue;
+      }
       bundleProjects.push(p);
     }
     if (bundleProjects.length === 0) {
@@ -290,7 +327,9 @@ export async function POST(req: NextRequest) {
               SET status = 'used',
                   redeemed_at = datetime('now','localtime'),
                   redeemed_ip = ?
-            WHERE code = ? AND status = 'unused'`
+            WHERE code = ?
+              AND status = 'unused'
+              AND (expires_at IS NULL OR expires_at > datetime('now','localtime'))`
         )
         .run(ip, code);
       if (res.changes === 0) return null;
@@ -399,18 +438,24 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const skippedHint =
+      skippedBundleIds.length > 0
+        ? `（另有 ${skippedBundleIds.length} 个项目已下架或暂未配置交付，如有疑问请联系客服）`
+        : "";
+
     return NextResponse.json({
       ok: true,
       isBundle: true,
       message:
         bundleMailStatus === "sent"
-          ? `套餐兑换成功！已解锁 ${bundleItems.length} 个项目，交付信息已发送至你的邮箱`
-          : `套餐兑换成功！已一次性解锁 ${bundleItems.length} 个项目`,
+          ? `套餐兑换成功！已解锁 ${bundleItems.length} 个项目，交付信息已发送至你的邮箱${skippedHint}`
+          : `套餐兑换成功！已一次性解锁 ${bundleItems.length} 个项目${skippedHint}`,
       projectId: bundleItems[0]?.projectId,
       projectTitle: bundleItems.map((x) => x.projectTitle).join("、"),
       projectUrl: bundleItems[0]?.projectUrl ?? null,
       delivery: bundleItems[0]?.delivery ?? null,
       bundleItems,
+      skippedCount: skippedBundleIds.length,
       mailStatus: bundleMailStatus,
       boundToAccount: Boolean(user),
     });
@@ -470,7 +515,9 @@ export async function POST(req: NextRequest) {
                 project_id = ?,
                 redeemed_at = datetime('now','localtime'),
                 redeemed_ip = ?
-          WHERE code = ? AND status = 'unused'`
+          WHERE code = ?
+            AND status = 'unused'
+            AND (expires_at IS NULL OR expires_at > datetime('now','localtime'))`
       )
       .run(row.project_id, ip, code);
 

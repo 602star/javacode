@@ -15,13 +15,6 @@ function lastNDays(n: number): string[] {
   return out;
 }
 
-// 从 "¥99" / "99元" 这类文本里取出金额
-function parsePrice(v: string | null): number {
-  if (!v) return 0;
-  const m = String(v).match(/(\d+(?:\.\d+)?)/);
-  return m ? Number(m[1]) : 0;
-}
-
 export default function Dashboard() {
   const db = getDb();
 
@@ -77,27 +70,34 @@ export default function Dashboard() {
     )
     .get() as Stats;
 
-  // 收入估算：优先使用凭证落库时的成交价快照，历史记录回退项目当前标价
-  const grantRevRows = db
+  // 收入估算：下推为 SQL 聚合，优先使用成交价快照，历史记录回退项目标价，避免全量拉入内存
+  const revRow = db
     .prepare(
-      `SELECT g.price_snapshot AS snap, p.price AS price
+      `SELECT ROUND(COALESCE(SUM(
+                COALESCE(
+                  g.price_snapshot,
+                  CAST(REPLACE(REPLACE(COALESCE(p.price, '0'), '¥', ''), '￥', '') AS REAL),
+                  0
+                )
+              ), 0), 2) AS total
          FROM access_grants g
          LEFT JOIN projects p ON p.id = g.project_id
         WHERE g.revoked = 0 AND g.source IN ('redeem', 'manual')`
     )
-    .all() as Array<{ snap: number | null; price: string | null }>;
-  const revenue = grantRevRows.reduce(
-    (sum, r) => sum + (r.snap !== null && r.snap !== undefined ? Number(r.snap) : parsePrice(r.price)),
-    0
-  );
+    .get() as { total: number } | undefined;
+  const revenue = Number(revRow?.total ?? 0);
 
-  // 单项目转化漏斗 Top 8（浏览 → 收藏 → 兑换，含可用码库存）
+  // 单项目转化漏斗 Top 8（浏览 → 收藏 → 兑换，含未发卡且未过期的可用码库存）
   const funnelRows = db
     .prepare(
       `SELECT p.id, p.title, p.views, p.price,
               (SELECT COUNT(*) FROM user_favorites f WHERE f.project_id = p.id) AS favs,
               (SELECT COUNT(*) FROM access_grants g WHERE g.project_id = p.id AND g.revoked = 0) AS grants,
-              (SELECT COUNT(*) FROM redeem_codes rc WHERE rc.project_id = p.id AND rc.status = 'unused') AS stock
+              (SELECT COUNT(*) FROM redeem_codes rc
+                WHERE rc.project_id = p.id
+                  AND rc.status = 'unused'
+                  AND rc.issued_order_no IS NULL
+                  AND (rc.expires_at IS NULL OR rc.expires_at > datetime('now','localtime'))) AS stock
          FROM projects p
         WHERE p.status = 'published'
         ORDER BY grants DESC, p.views DESC

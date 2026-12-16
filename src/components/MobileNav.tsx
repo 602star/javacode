@@ -2,11 +2,16 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import LogoutButton from "@/components/LogoutButton";
 
 export default function MobileNav({
   items,
+  loggedIn = false,
+  userLabel,
 }: {
   items: Array<{ label: string; href: string }>;
+  loggedIn?: boolean;
+  userLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -35,6 +40,45 @@ export default function MobileNav({
                 {item.label}
               </Link>
             ))}
+
+            <div className="my-1.5 border-t border-line" />
+
+            {loggedIn ? (
+              <>
+                {userLabel && (
+                  <div className="px-3 py-1 text-xs text-muted truncate">
+                    已登录：{userLabel}
+                  </div>
+                )}
+                <Link
+                  href="/account"
+                  onClick={() => setOpen(false)}
+                  className="rounded-lg px-3 py-2.5 text-sm font-semibold text-primary transition-colors hover:bg-primary-soft"
+                >
+                  我的兑换
+                </Link>
+                <div className="px-3 py-1.5" onClick={() => setOpen(false)}>
+                  <LogoutButton className="text-sm text-muted hover:text-red-600" />
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 pt-1">
+                <Link
+                  href="/login"
+                  onClick={() => setOpen(false)}
+                  className="flex-1 rounded-lg border border-line px-3 py-2 text-center text-sm font-medium text-ink hover:border-primary hover:text-primary"
+                >
+                  登录
+                </Link>
+                <Link
+                  href="/register"
+                  onClick={() => setOpen(false)}
+                  className="flex-1 rounded-lg bg-primary px-3 py-2 text-center text-sm font-semibold text-white hover:bg-primary-hover"
+                >
+                  注册
+                </Link>
+              </div>
+            )}
           </nav>
         </div>
       )}

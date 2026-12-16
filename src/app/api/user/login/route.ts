@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyUserLogin, touchUserLogin } from "@/lib/users";
-import { claimGrantsByEmail, claimGrantsFromCookies } from "@/lib/grants";
+import { claimGrantsFromCookies } from "@/lib/grants";
 import { signUserToken, USER_COOKIE, USER_SESSION_TTL_MS } from "@/lib/session";
 import { userCookieOptions } from "@/lib/user-auth";
 import { isSecureRequest } from "@/lib/cookie-secure";
@@ -87,9 +87,9 @@ export async function POST(req: NextRequest) {
   }
 
   touchUserLogin(user.id);
-  const claimedGrants =
-    claimGrantsFromCookies(user.id, req.cookies.getAll()) +
-    claimGrantsByEmail(user.id, user.email);
+  // 仅归集本机浏览器 Cookie 中的未绑定凭证；
+  // 未经邮箱所有权验证前，禁止按邮箱自动归集访客凭证，防止他人用买家邮箱注册后劫持已购资源。
+  const claimedGrants = claimGrantsFromCookies(user.id, req.cookies.getAll());
   recordLoginEvent({
     actorType: "user",
     userId: user.id,

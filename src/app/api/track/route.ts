@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { createRateLimiter, getClientIp } from "@/lib/rate-limit";
+import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { getUserSession } from "@/lib/user-auth";
 import {
   extractCountryCode,
@@ -8,8 +8,12 @@ import {
   recordTrafficPageView,
 } from "@/lib/observability/traffic";
 
-// 埋点限流：放宽但仍设上限，避免脚本刷爆数据库既拖慢 DB 又污染统计
-const checkRate = createRateLimiter(120, 60 * 1000);
+// 埋点限流：单 IP + 全站兜底，避免脚本轮换假 IP 刷爆数据库
+const checkRate = createGuardedLimiter({
+  perIpMax: 120,
+  windowMs: 60 * 1000,
+  globalMax: 3000,
+});
 
 // 前台访问埋点：记录每次页面浏览（跳过后台/接口/静态资源）
 export async function POST(req: NextRequest) {

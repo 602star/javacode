@@ -15,6 +15,7 @@ export async function GET(req: NextRequest) {
   const db = getDb();
   const projectId = req.nextUrl.searchParams.get("projectId") || "";
   const status = req.nextUrl.searchParams.get("status") || "";
+  const issued = req.nextUrl.searchParams.get("issued") || "";
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
   const pageSize = Math.min(
@@ -29,12 +30,19 @@ export async function GET(req: NextRequest) {
   let baseWhere = "WHERE 1=1";
   const baseArgs: string[] = [];
   if (projectId) {
-    baseWhere += " AND c.project_id = ?";
-    baseArgs.push(projectId);
+    baseWhere +=
+      " AND (c.project_id = ? OR (c.code_type = 'bundle' AND c.bundle_project_ids LIKE ?))";
+    baseArgs.push(projectId, `%"${projectId}"%`);
+  }
+  if (issued === "unissued") {
+    baseWhere += " AND c.issued_order_no IS NULL";
+  } else if (issued === "issued") {
+    baseWhere += " AND c.issued_order_no IS NOT NULL";
   }
   if (q) {
-    baseWhere += " AND (c.code LIKE ? OR p.title LIKE ? OR c.note LIKE ?)";
-    baseArgs.push(`%${q}%`, `%${q}%`, `%${q}%`);
+    baseWhere +=
+      " AND (c.code LIKE ? OR p.title LIKE ? OR c.note LIKE ? OR c.issued_order_no LIKE ?)";
+    baseArgs.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
 
   let where = baseWhere;

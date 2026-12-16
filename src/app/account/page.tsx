@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getUserSession } from "@/lib/user-auth";
-import { listGrantsByUser, checkGrantState } from "@/lib/grants";
+import {
+  listGrantsByUser,
+  checkGrantState,
+  listItemDownloadCounts,
+} from "@/lib/grants";
 import { listFavoriteProjects } from "@/lib/favorites";
+import { getSettings } from "@/lib/settings";
 import {
   formatFileSize,
   normalizeDeliveryFiles,
@@ -12,12 +17,17 @@ import LogoutButton from "@/components/LogoutButton";
 import AccountSettings from "@/components/AccountSettings";
 import CopyButton from "@/components/CopyButton";
 import RenewalRequestButton from "@/components/RenewalRequestButton";
+import IssueReportButton from "@/components/IssueReportButton";
+import FavoriteButton from "@/components/FavoriteButton";
 import { getDb } from "@/lib/db";
 
-export const metadata: Metadata = {
-  title: "我的兑换 - 青戈技术小栈",
-  description: "查看已兑换的项目与下载凭证。",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const s = getSettings();
+  return {
+    title: `我的兑换 - ${s.site_name}`,
+    description: "查看已兑换的项目与下载凭证。",
+  };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +85,42 @@ export default async function AccountPage({
 
   const grants = listGrantsByUser(user.id);
   const favorites = listFavoriteProjects(user.id);
+  const itemCountsMap = listItemDownloadCounts(grants.map((g) => g.id));
+  const matchedRenewGrant = renewToken
+    ? grants.find((g) => g.token === renewToken)
+    : undefined;
+
+  // 查询用户自己的续期申请记录（按 grant_id 归集最新状态）
+  const renewalStatusMap = new Map<
+    number,
+    { status: string; admin_note: string | null; created_at: string }
+  >();
+  if (grants.length > 0) {
+    const gids = grants.map((g) => g.id);
+    const placeholders = gids.map(() => "?").join(",");
+    const rRows = getDb()
+      .prepare(
+        `SELECT grant_id, status, admin_note, created_at
+           FROM grant_renewal_requests
+          WHERE grant_id IN (${placeholders})
+          ORDER BY id DESC`
+      )
+      .all(...gids) as Array<{
+      grant_id: number;
+      status: string;
+      admin_note: string | null;
+      created_at: string;
+    }>;
+    for (const r of rRows) {
+      if (!renewalStatusMap.has(r.grant_id)) {
+        renewalStatusMap.set(r.grant_id, {
+          status: r.status,
+          admin_note: r.admin_note,
+          created_at: r.created_at,
+        });
+      }
+    }
+  }
 
   // 查询已购项目的最新更新日志（用于高亮「有新版」徽标）
   const latestChangelogMap = new Map<
@@ -131,6 +177,21 @@ export default async function AccountPage({
 
       <AccountSettings initialNickname={user.nickname} />
 
+      {/* 已登录用户点击了未绑定账号的访客凭证续期链接时，仍提供直接续期表单 */}
+      {renewToken && !matchedRenewGrant && (
+        <div className="mt-6 rounded-2xl border border-primary/30 bg-surface p-5 shadow-sm">
+          <h2 className="font-display text-base font-semibold text-ink">
+            提交下载凭证续期 / 重置次数申请
+          </h2>
+          <p className="mt-1 text-xs text-muted">
+            检测到你打开了一个未绑定当前账号的凭证续期链接，可直接提交申请给管理员处理。
+          </p>
+          <div className="mt-3">
+            <RenewalRequestButton token={renewToken} defaultOpen />
+          </div>
+        </div>
+      )}
+
       {grants.length === 0 ? (
         <div className="mt-10 rounded-2xl border border-dashed border-line-strong py-16 text-center">
           <div className="font-display text-4xl text-muted">📦</div>
@@ -145,7 +206,7 @@ export default async function AccountPage({
       ) : (
         <div className="mt-8 space-y-4">
           {grants.map((g) => {
-            const state = checkGrantState(g, { ignoreDownloadLimit: true });
+            const baseState = checkGrantState(g, { ignoreDownloadLimit: true });
             const latestLog = latestChangelogMap.get(g.project_id);
             const hasNewVersion = Boolean(
               latestLog && latestLog.created_at > g.created_at
@@ -161,6 +222,39 @@ export default async function AccountPage({
               g.project_delivery_code
             );
             const hasChannels = files.length > 0 || links.length > 0;
+            const itemCounts = itemCountsMap.get(g.id);
+            const getItemUsed = (itemKey: string) => {
+              if (itemCounts && itemCounts.has(itemKey)) {
+                return itemCounts.get(itemKey) ?? 0;
+              }
+              return files.length + links.length <= 1 ? g.download_count : 0;
+            };
+            const allChannelsExhausted =
+              baseState.ok &&
+              g.max_downloads > 0 &&
+              (hasChannels
+                ? [
+                    ...files.map((f) => getItemUsed(`file:${f.path}`)),
+                    ...links.map((l) => getItemUsed(`link:${l.url}`)),
+                  ].every((c) => c >= g.max_downloads)
+                : g.download_count >= g.max_downloads);
+            const anyChannelExhausted =
+              baseState.ok &&
+              g.max_downloads > 0 &&
+              (hasChannels
+                ? [
+                    ...files.map((f) => getItemUsed(`file:${f.path}`)),
+                    ...links.map((l) => getItemUsed(`link:${l.url}`)),
+                  ].some((c) => c >= g.max_downloads)
+                : g.download_count >= g.max_downloads);
+            const state = allChannelsExhausted
+              ? ({
+                  ok: false,
+                  reason: "exhausted",
+                  message: `各下载渠道均已达到上限（每项 ${g.max_downloads} 次）`,
+                } as const)
+              : baseState;
+            const latestRenewal = renewalStatusMap.get(g.id);
             const hasDeliveryDetail = Boolean(
               state.ok &&
                 g.project_status &&
@@ -222,8 +316,35 @@ export default async function AccountPage({
                       </span>
                     )}
                     {hasNewVersion && latestLog && (
-                      <span className="shrink-0 rounded-md bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary">
-                        🆕 有新版 {latestLog.version}
+                      isPublished ? (
+                        <Link
+                          href={`/project/${g.project_id}#changelog`}
+                          className="shrink-0 rounded-md bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary hover:bg-primary hover:text-white"
+                        >
+                          🆕 有新版 {latestLog.version}
+                        </Link>
+                      ) : (
+                        <span className="shrink-0 rounded-md bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary">
+                          🆕 有新版 {latestLog.version}
+                        </span>
+                      )
+                    )}
+                    {latestRenewal && (
+                      <span
+                        className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${
+                          latestRenewal.status === "pending"
+                            ? "bg-amber-100 text-amber-800"
+                            : latestRenewal.status === "approved"
+                              ? "bg-success/10 text-success"
+                              : "bg-red-100 text-red-700"
+                        }`}
+                        title={latestRenewal.admin_note || undefined}
+                      >
+                        {latestRenewal.status === "pending"
+                          ? "⏳ 续期审批中"
+                          : latestRenewal.status === "approved"
+                            ? "✅ 续期已通过"
+                            : `❌ 续期已驳回${latestRenewal.admin_note ? `：${latestRenewal.admin_note}` : ""}`}
                       </span>
                     )}
                   </div>
@@ -234,7 +355,9 @@ export default async function AccountPage({
                     {g.expires_at && <span>有效期至 {g.expires_at}</span>}
                     {g.max_downloads > 0 && (
                       <span>
-                        下载 {g.download_count}/{g.max_downloads}
+                        {files.length + links.length > 1
+                          ? `每项限 ${g.max_downloads} 次（累计已下 ${g.download_count} 次）`
+                          : `下载 ${g.download_count}/${g.max_downloads}`}
                       </span>
                     )}
                   </div>
@@ -322,9 +445,17 @@ export default async function AccountPage({
                       )}
                     </div>
                   )}
-                  {state.ok && renewToken === g.token && (
+                  {state.ok && (renewToken === g.token || anyChannelExhausted) && (
                     <div className="mt-2">
-                      <RenewalRequestButton grantId={g.id} defaultOpen />
+                      {anyChannelExhausted && (
+                        <p className="mb-1 text-xs text-amber-700">
+                          部分文件/渠道下载次数已用完，可提交申请重置次数。
+                        </p>
+                      )}
+                      <RenewalRequestButton
+                        grantId={g.id}
+                        defaultOpen={renewToken === g.token}
+                      />
                     </div>
                   )}
                 </div>
@@ -352,6 +483,7 @@ export default async function AccountPage({
                       项目页
                     </Link>
                   )}
+                  {!g.revoked && <IssueReportButton grantId={g.id} />}
                 </div>
               </div>
             );
@@ -412,8 +544,14 @@ export default async function AccountPage({
                   <p className="mt-1 line-clamp-2 text-xs text-ink-soft">
                     {f.summary}
                   </p>
-                  <div className="mt-auto pt-3 text-[11px] text-muted">
-                    收藏于 {f.created_at.slice(0, 10)}
+                  <div className="mt-auto flex items-center justify-between gap-2 pt-3 text-[11px] text-muted">
+                    <span>收藏于 {f.created_at.slice(0, 10)}</span>
+                    <FavoriteButton
+                      projectId={f.project_id}
+                      initialFavorited
+                      loggedIn
+                      compact
+                    />
                   </div>
                 </div>
               </Link>

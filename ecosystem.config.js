@@ -27,7 +27,7 @@ module.exports = {
       env: {
         NODE_ENV: "production",
         PORT: "3789",
-        // 生产环境务必设置，否则重启后登录状态与下载凭证失效
+        // 生产环境推荐显式设置；留空时会自动生成并持久化至 data/.session-secret（重启不失效）
         // ADMIN_SESSION_SECRET: "请填入 32 字节随机串",
       },
 

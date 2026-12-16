@@ -155,11 +155,54 @@ function parseRangeHeader(
   return { kind: "valid", range: { start, end } };
 }
 
-/** 判断是否为最近一次合法下载的续传分片（非 0 起始字节、凭证未撤销未过期、在续传窗口内） */
+const MAX_RESUME_SEGMENTS = 64;
+
+type ResumeTracker = {
+  windowStart: number;
+  segments: number;
+  bytes: number;
+};
+
+// 内存态记录续传窗口内的分片次数与字节数，防止通过 Range: bytes=1- 无限白嫖
+const resumeTrackers = new Map<string, ResumeTracker>();
+
+function consumeResumeAllowance(
+  grantId: number,
+  itemKey: string,
+  ip: string | null,
+  chunkBytes: number,
+  fileSize: number
+): boolean {
+  const now = Date.now();
+  // 定期清理过期桶
+  if (resumeTrackers.size > 500) {
+    for (const [k, v] of resumeTrackers) {
+      if (now - v.windowStart > RESUME_GRACE_MS) resumeTrackers.delete(k);
+    }
+  }
+  const key = `${grantId}:${itemKey}:${ip ?? "unknown"}`;
+  const existing = resumeTrackers.get(key);
+  const maxBytes = Math.max(fileSize * 2.5, 64 * 1024 * 1024);
+  if (!existing || now - existing.windowStart > RESUME_GRACE_MS) {
+    if (chunkBytes > maxBytes) return false;
+    resumeTrackers.set(key, { windowStart: now, segments: 1, bytes: chunkBytes });
+    return true;
+  }
+  if (existing.segments + 1 > MAX_RESUME_SEGMENTS) return false;
+  if (existing.bytes + chunkBytes > maxBytes) return false;
+  existing.segments += 1;
+  existing.bytes += chunkBytes;
+  return true;
+}
+
+/** 判断是否为最近一次合法下载的续传分片（非 0 起始字节、同 IP、未撤销未过期、在续传窗口且未超额度） */
 function isValidContinuation(
   grant: GrantRow,
   itemKey: string,
-  startByte: number
+  startByte: number,
+  ip: string | null,
+  chunkBytes: number,
+  fileSize: number
 ): boolean {
   if (startByte <= 0) return false;
   if (grant.revoked) return false;
@@ -176,7 +219,23 @@ function isValidContinuation(
   // SQLite localtime 格式 "YYYY-MM-DD HH:MM:SS" 转为本地 Date
   const lastMs = Date.parse(lastAt.replace(" ", "T"));
   if (!Number.isFinite(lastMs)) return false;
-  return Date.now() - lastMs <= RESUME_GRACE_MS;
+  if (Date.now() - lastMs > RESUME_GRACE_MS) return false;
+
+  // 必须与最近一次成功下载来自同一 IP，防止拿到链接后换 IP 用 Range: bytes=1- 绕过限次
+  if (ip) {
+    const recent = getDb()
+      .prepare(
+        `SELECT ip FROM download_logs
+          WHERE grant_id = ? AND result = 'success'
+          ORDER BY id DESC LIMIT 1`
+      )
+      .get(grant.id) as { ip: string | null } | undefined;
+    if (!recent || (recent.ip && recent.ip !== ip)) {
+      return false;
+    }
+  }
+
+  return consumeResumeAllowance(grant.id, itemKey, ip, chunkBytes, fileSize);
 }
 
 function resolveHostedFile(deliveryFile: string): string | null {
@@ -192,6 +251,8 @@ export async function HEAD(
   { params }: { params: Promise<{ token: string }> }
 ) {
   const { token } = await params;
+  const ip = getClientIp(req);
+  if (isIpBlocked(ip)) return new NextResponse(null, { status: 403 });
   const grant = findGrantByToken(token);
   if (!grant) return new NextResponse(null, { status: 404 });
 
@@ -352,7 +413,14 @@ export async function GET(
     const itemKey = `file:${selectedFile.path}`;
     const isContinuation =
       parsedRange.kind === "valid" &&
-      isValidContinuation(grant, itemKey, parsedRange.range.start);
+      isValidContinuation(
+        grant,
+        itemKey,
+        parsedRange.range.start,
+        ip,
+        parsedRange.range.end - parsedRange.range.start + 1,
+        stat.size
+      );
 
     if (!isContinuation) {
       // 先原子占用该文件的下载名额再串流（多文件独立计次，并发安全）

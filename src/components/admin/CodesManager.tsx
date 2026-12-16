@@ -16,6 +16,7 @@ type CodeRow = {
   status: string;
   note?: string | null;
   expires_at?: string | null;
+  issued_order_no?: string | null;
   redeemed_at: string | null;
   redeemed_ip: string | null;
   created_at: string;
@@ -62,6 +63,7 @@ export default function CodesManager({
 
   // 列表筛选
   const [statusFilter, setStatusFilter] = useState(initialStatus);
+  const [issuedFilter, setIssuedFilter] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
   const [q, setQ] = useState(initialQuery);
   const [query, setQuery] = useState(initialQuery);
@@ -100,6 +102,7 @@ export default function CodesManager({
     async () => {
       const params = new URLSearchParams();
       if (statusFilter) params.set("status", statusFilter);
+      if (issuedFilter) params.set("issued", issuedFilter);
       if (projectFilter) params.set("projectId", projectFilter);
       if (query) params.set("q", query);
       params.set("page", String(page));
@@ -107,7 +110,7 @@ export default function CodesManager({
       const res = await fetch(`/api/admin/redeem-codes?${params.toString()}`);
       return await res.json();
     },
-    [statusFilter, projectFilter, query, page],
+    [statusFilter, issuedFilter, projectFilter, query, page],
     (data: { codes?: unknown[]; total?: number; summary?: Summary }) => {
       setCodes((data.codes as CodeRow[]) || []);
       setTotal(data.total || 0);
@@ -349,7 +352,9 @@ export default function CodesManager({
   async function handleExport() {
     const params = new URLSearchParams();
     if (statusFilter) params.set("status", statusFilter);
+    if (issuedFilter) params.set("issued", issuedFilter);
     if (projectFilter) params.set("projectId", projectFilter);
+    if (query) params.set("q", query);
     const res = await fetch(
       `/api/admin/redeem-codes/export?${params.toString()}`
     );
@@ -371,7 +376,7 @@ export default function CodesManager({
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
   const selectedGenProject = projects.find((p) => p.id === genProject);
   const selectedImpProject = projects.find((p) => p.id === impProject);
-  const hasFilters = Boolean(statusFilter || projectFilter || query);
+  const hasFilters = Boolean(statusFilter || issuedFilter || projectFilter || query);
 
   const statCards = [
     { key: "", label: "全部兑换码", value: summary.total, tone: "text-ink" },
@@ -523,6 +528,20 @@ export default function CodesManager({
             className="w-64 sm:w-72"
           />
 
+          <select
+            value={issuedFilter}
+            onChange={(e) => {
+              setIssuedFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="按发卡状态筛选"
+            className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
+          >
+            <option value="">全部发卡状态</option>
+            <option value="unissued">仅未发卡库存</option>
+            <option value="issued">已通过 API 发出</option>
+          </select>
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -534,7 +553,7 @@ export default function CodesManager({
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="搜索兑换码 / 备注 / 项目..."
+              placeholder="搜索兑换码 / 订单号 / 备注..."
               aria-label="搜索兑换码"
               className="w-48 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none sm:w-56"
             />
@@ -551,6 +570,7 @@ export default function CodesManager({
               type="button"
               onClick={() => {
                 setStatusFilter("");
+                setIssuedFilter("");
                 setProjectFilter("");
                 setQ("");
                 setQuery("");
@@ -779,6 +799,14 @@ export default function CodesManager({
                         {expired && (
                           <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-700">
                             已过期
+                          </span>
+                        )}
+                        {c.issued_order_no && (
+                          <span
+                            className="rounded-md bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-blue-700"
+                            title={`已通过发卡 API 发出，订单号：${c.issued_order_no}`}
+                          >
+                            已发卡:{c.issued_order_no.slice(0, 14)}
                           </span>
                         )}
                       </div>

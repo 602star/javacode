@@ -114,60 +114,110 @@ export async function PUT(req: NextRequest) {
   const session = await requireAdmin();
   if (!session) return unauthorized();
 
-  let form: FormData;
-  try {
-    form = await req.formData();
-  } catch {
-    return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
-  }
+  const contentType = req.headers.get("content-type") || "";
+  let targetPath = "";
+  let newSize = 0;
 
-  const targetPath = normalizeDeliveryPath(form.get("targetPath"));
-  const file = form.get("file");
-  if (!targetPath || !(file instanceof File)) {
-    return NextResponse.json({ error: "缺少目标路径或替换文件" }, { status: 400 });
-  }
-
-  const abs = resolveSafeDeliveryAbs(targetPath);
-  if (!abs || !fs.existsSync(/*turbopackIgnore: true*/ abs)) {
-    return NextResponse.json({ error: "目标文件不存在" }, { status: 404 });
-  }
-
-  if (file.size === 0) {
-    return NextResponse.json({ error: "替换文件为空" }, { status: 400 });
-  }
-  if (file.size > MAX_BYTES) {
-    return NextResponse.json({ error: "文件不能超过 200MB" }, { status: 400 });
-  }
-
-  const targetExt = path.extname(abs).toLowerCase();
-  const newExt = path.extname(file.name || "").toLowerCase();
-  if (newExt && !ALLOWED_EXT.has(newExt)) {
-    return NextResponse.json({ error: `不支持的文件类型：${newExt}` }, { status: 400 });
-  }
-  if (targetExt && newExt && targetExt !== newExt) {
-    return NextResponse.json(
-      { error: `原地替换需保持相同文件格式（当前为 ${targetExt}，上传为 ${newExt}）` },
-      { status: 400 }
-    );
-  }
-
-  const tmpPath = `${abs}.tmp-${Date.now()}`;
-  try {
-    const buf = Buffer.from(await file.arrayBuffer());
-    fs.writeFileSync(/*turbopackIgnore: true*/ tmpPath, buf);
-    fs.renameSync(/*turbopackIgnore: true*/ tmpPath, /*turbopackIgnore: true*/ abs);
-  } catch (e) {
+  if (contentType.includes("application/json")) {
+    // 大文件（最大 500MB）分片上传完成后，直接原子替换目标路径
+    let body: { targetPath?: string; uploadedPath?: string };
     try {
-      if (fs.existsSync(/*turbopackIgnore: true*/ tmpPath)) {
-        fs.unlinkSync(/*turbopackIgnore: true*/ tmpPath);
-      }
+      body = await req.json();
     } catch {
-      // ignore
+      return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
     }
-    return NextResponse.json(
-      { error: `覆盖写入失败：${e instanceof Error ? e.message : String(e)}` },
-      { status: 500 }
-    );
+    targetPath = normalizeDeliveryPath(body.targetPath) ?? "";
+    const uploadedPath = normalizeDeliveryPath(body.uploadedPath);
+    if (!targetPath || !uploadedPath || targetPath === uploadedPath) {
+      return NextResponse.json({ error: "缺少有效的目标路径或已上传文件路径" }, { status: 400 });
+    }
+    const targetAbs = resolveSafeDeliveryAbs(targetPath);
+    const srcAbs = resolveSafeDeliveryAbs(uploadedPath);
+    if (!targetAbs || !fs.existsSync(/*turbopackIgnore: true*/ targetAbs)) {
+      return NextResponse.json({ error: "目标文件不存在" }, { status: 404 });
+    }
+    if (!srcAbs || !fs.existsSync(/*turbopackIgnore: true*/ srcAbs)) {
+      return NextResponse.json({ error: "已上传的替换文件不存在" }, { status: 404 });
+    }
+    const targetExt = path.extname(targetAbs).toLowerCase();
+    const srcExt = path.extname(srcAbs).toLowerCase();
+    if (targetExt && srcExt && targetExt !== srcExt) {
+      try {
+        fs.unlinkSync(/*turbopackIgnore: true*/ srcAbs);
+      } catch {
+        // ignore
+      }
+      return NextResponse.json(
+        { error: `原地替换需保持相同文件格式（当前为 ${targetExt}，上传为 ${srcExt}）` },
+        { status: 400 }
+      );
+    }
+    try {
+      newSize = fs.statSync(/*turbopackIgnore: true*/ srcAbs).size;
+      fs.renameSync(/*turbopackIgnore: true*/ srcAbs, /*turbopackIgnore: true*/ targetAbs);
+    } catch (e) {
+      return NextResponse.json(
+        { error: `覆盖写入失败：${e instanceof Error ? e.message : String(e)}` },
+        { status: 500 }
+      );
+    }
+  } else {
+    let form: FormData;
+    try {
+      form = await req.formData();
+    } catch {
+      return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
+    }
+
+    targetPath = normalizeDeliveryPath(form.get("targetPath")) ?? "";
+    const file = form.get("file");
+    if (!targetPath || !(file instanceof File)) {
+      return NextResponse.json({ error: "缺少目标路径或替换文件" }, { status: 400 });
+    }
+
+    const abs = resolveSafeDeliveryAbs(targetPath);
+    if (!abs || !fs.existsSync(/*turbopackIgnore: true*/ abs)) {
+      return NextResponse.json({ error: "目标文件不存在" }, { status: 404 });
+    }
+
+    if (file.size === 0) {
+      return NextResponse.json({ error: "替换文件为空" }, { status: 400 });
+    }
+    if (file.size > MAX_BYTES) {
+      return NextResponse.json({ error: "单次直传不能超过 200MB，请使用分片替换" }, { status: 400 });
+    }
+
+    const targetExt = path.extname(abs).toLowerCase();
+    const newExt = path.extname(file.name || "").toLowerCase();
+    if (newExt && !ALLOWED_EXT.has(newExt)) {
+      return NextResponse.json({ error: `不支持的文件类型：${newExt}` }, { status: 400 });
+    }
+    if (targetExt && newExt && targetExt !== newExt) {
+      return NextResponse.json(
+        { error: `原地替换需保持相同文件格式（当前为 ${targetExt}，上传为 ${newExt}）` },
+        { status: 400 }
+      );
+    }
+
+    const tmpPath = `${abs}.tmp-${Date.now()}`;
+    try {
+      const buf = Buffer.from(await file.arrayBuffer());
+      fs.writeFileSync(/*turbopackIgnore: true*/ tmpPath, buf);
+      fs.renameSync(/*turbopackIgnore: true*/ tmpPath, /*turbopackIgnore: true*/ abs);
+      newSize = file.size;
+    } catch (e) {
+      try {
+        if (fs.existsSync(/*turbopackIgnore: true*/ tmpPath)) {
+          fs.unlinkSync(/*turbopackIgnore: true*/ tmpPath);
+        }
+      } catch {
+        // ignore
+      }
+      return NextResponse.json(
+        { error: `覆盖写入失败：${e instanceof Error ? e.message : String(e)}` },
+        { status: 500 }
+      );
+    }
   }
 
   // 同步刷新所有引用该路径的项目的 delivery_files 中的文件大小
@@ -189,7 +239,7 @@ export async function PUT(req: NextRequest) {
       const next = list.map((item) => {
         if (item.path === targetPath) {
           hit = true;
-          return { ...item, size: file.size };
+          return { ...item, size: newSize };
         }
         return item;
       });
@@ -204,14 +254,14 @@ export async function PUT(req: NextRequest) {
     session,
     "resource.replace",
     targetPath,
-    `原地替换交付文件（新大小 ${file.size} bytes，同步 ${updatedProjects} 个项目）`,
+    `原地替换交付文件（新大小 ${newSize} bytes，同步 ${updatedProjects} 个项目）`,
     getClientIp(req)
   );
 
   return NextResponse.json({
     ok: true,
     path: targetPath,
-    size: file.size,
+    size: newSize,
     updatedProjects,
   });
 }

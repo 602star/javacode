@@ -6,7 +6,7 @@ import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
 // 不应回传给前端的敏感字段：返回占位符，表示"已设置"但不泄露内容
-const SECRET_KEYS = ["smtp_pass"] as const;
+const SECRET_KEYS = ["smtp_pass", "issue_api_secret", "bark_device_key"] as const;
 const SECRET_PLACEHOLDER = "__SET__";
 
 function maskSecrets(s: Record<string, string>): Record<string, string> {

@@ -35,34 +35,74 @@ export default function ResourcesManager() {
     }
   );
 
+  async function uploadChunked(file: File, shared = false): Promise<{ path: string; name?: string }> {
+    const CHUNK_SIZE = 5 * 1024 * 1024;
+    const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+    const uploadId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    let lastData: { path?: string; name?: string; error?: string } = {};
+    for (let i = 0; i < totalChunks; i++) {
+      const start = i * CHUNK_SIZE;
+      const blob = file.slice(start, Math.min(file.size, start + CHUNK_SIZE));
+      const fd = new FormData();
+      fd.append("uploadId", uploadId);
+      fd.append("chunkIndex", String(i));
+      fd.append("totalChunks", String(totalChunks));
+      fd.append("fileName", file.name);
+      fd.append("totalSize", String(file.size));
+      if (shared) fd.append("shared", "1");
+      fd.append("chunk", blob, file.name);
+      const res = await fetch("/api/admin/delivery-upload/chunk", {
+        method: "POST",
+        body: fd,
+      });
+      lastData = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(lastData.error || `第 ${i + 1}/${totalChunks} 分片上传失败`);
+      }
+    }
+    if (!lastData.path) {
+      throw new Error("分片合并未返回文件路径");
+    }
+    return { path: lastData.path, name: lastData.name };
+  }
+
   async function uploadShared(file: File) {
     if (file.size === 0) return;
-    if (file.size > 200 * 1024 * 1024) {
-      setNotice({ ok: false, text: "单文件不能超过 200MB" });
+    if (file.size > 500 * 1024 * 1024) {
+      setNotice({ ok: false, text: "单文件不能超过 500MB" });
       return;
     }
     setUploading(true);
     setNotice(null);
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("shared", "1");
-      const res = await fetch("/api/admin/delivery-upload", {
-        method: "POST",
-        body: fd,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
+      if (file.size > 20 * 1024 * 1024) {
+        const uploaded = await uploadChunked(file, true);
         setNotice({
           ok: true,
-          text: `已上传通用共享资源「${data.name || file.name}」，可在任意项目的交付设置中复选。`,
+          text: `已分片上传通用共享资源「${uploaded.name || file.name}」，可在任意项目的交付设置中复选。`,
         });
         load();
       } else {
-        setNotice({ ok: false, text: data.error || "上传失败" });
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("shared", "1");
+        const res = await fetch("/api/admin/delivery-upload", {
+          method: "POST",
+          body: fd,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          setNotice({
+            ok: true,
+            text: `已上传通用共享资源「${data.name || file.name}」，可在任意项目的交付设置中复选。`,
+          });
+          load();
+        } else {
+          setNotice({ ok: false, text: data.error || "上传失败" });
+        }
       }
-    } catch {
-      setNotice({ ok: false, text: "网络错误，上传失败" });
+    } catch (e) {
+      setNotice({ ok: false, text: e instanceof Error ? e.message : "网络错误，上传失败" });
     } finally {
       setUploading(false);
     }
@@ -77,16 +117,30 @@ export default function ResourcesManager() {
     const targetPath = pendingReplaceTarget.current;
     pendingReplaceTarget.current = null;
     if (!targetPath) return;
+    if (file.size > 500 * 1024 * 1024) {
+      setNotice({ ok: false, text: "替换文件不能超过 500MB" });
+      return;
+    }
     setReplacingPath(targetPath);
     setNotice(null);
     try {
-      const fd = new FormData();
-      fd.append("targetPath", targetPath);
-      fd.append("file", file);
-      const res = await fetch("/api/admin/delivery-files", {
-        method: "PUT",
-        body: fd,
-      });
+      let res: Response;
+      if (file.size > 20 * 1024 * 1024) {
+        const uploaded = await uploadChunked(file, false);
+        res = await fetch("/api/admin/delivery-files", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ targetPath, uploadedPath: uploaded.path }),
+        });
+      } else {
+        const fd = new FormData();
+        fd.append("targetPath", targetPath);
+        fd.append("file", file);
+        res = await fetch("/api/admin/delivery-files", {
+          method: "PUT",
+          body: fd,
+        });
+      }
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setNotice({
@@ -97,8 +151,8 @@ export default function ResourcesManager() {
       } else {
         setNotice({ ok: false, text: data.error || "替换失败" });
       }
-    } catch {
-      setNotice({ ok: false, text: "网络错误，替换失败" });
+    } catch (e) {
+      setNotice({ ok: false, text: e instanceof Error ? e.message : "网络错误，替换失败" });
     } finally {
       setReplacingPath(null);
     }

@@ -442,8 +442,46 @@ export function claimGrantsByEmail(userId: number, email: string): number {
 }
 
 export type ClaimCodeResult =
-  | { ok: true; alreadyOwned?: boolean; projectId: string; message: string }
+  | {
+      ok: true;
+      alreadyOwned?: boolean;
+      projectId: string;
+      claimedCount?: number;
+      message: string;
+    }
   | { ok: false; error: string };
+
+/**
+ * 批量读取多条凭证下各文件/渠道的独立下载次数。
+ * 返回 Map<grantId, Map<itemKey, downloadCount>>。
+ */
+export function listItemDownloadCounts(
+  grantIds: number[]
+): Map<number, Map<string, number>> {
+  const out = new Map<number, Map<string, number>>();
+  if (grantIds.length === 0) return out;
+  const placeholders = grantIds.map(() => "?").join(",");
+  const rows = getDb()
+    .prepare(
+      `SELECT grant_id, item_key, download_count
+         FROM grant_item_downloads
+        WHERE grant_id IN (${placeholders})`
+    )
+    .all(...grantIds) as Array<{
+    grant_id: number;
+    item_key: string;
+    download_count: number;
+  }>;
+  for (const r of rows) {
+    let m = out.get(r.grant_id);
+    if (!m) {
+      m = new Map<string, number>();
+      out.set(r.grant_id, m);
+    }
+    m.set(r.item_key, r.download_count);
+  }
+  return out;
+}
 
 /**
  * 登录用户凭已核销的兑换码认领未绑定账号的历史凭证。
@@ -456,46 +494,64 @@ export function claimGrantByCode(
   if (!code) return { ok: false, error: "请输入兑换码" };
 
   const db = getDb();
-  const grant = db
+  const grants = db
     .prepare(
       `SELECT * FROM access_grants
         WHERE code = ?
-        ORDER BY id DESC LIMIT 1`
+        ORDER BY id DESC`
     )
-    .get(code) as GrantRow | undefined;
+    .all(code) as GrantRow[];
 
-  if (!grant) {
+  if (grants.length === 0) {
     return {
       ok: false,
       error: "未找到该兑换码对应的凭证（若尚未兑换，请前往兑换页直接兑换）",
     };
   }
-  if (grant.user_id === userId) {
-    return {
-      ok: true,
-      alreadyOwned: true,
-      projectId: grant.project_id,
-      message: "该兑换码的凭证已在你的账号名下",
-    };
-  }
-  if (grant.user_id !== null) {
-    return {
-      ok: false,
-      error: "该兑换码已绑定其他账号，无法重复认领",
-    };
+
+  const unbound = grants.filter((g) => g.user_id === null);
+  const ownedByMe = grants.filter((g) => g.user_id === userId);
+  const ownedByOther = grants.filter(
+    (g) => g.user_id !== null && g.user_id !== userId
+  );
+
+  if (unbound.length === 0) {
+    if (ownedByMe.length > 0) {
+      return {
+        ok: true,
+        alreadyOwned: true,
+        projectId: ownedByMe[0].project_id,
+        claimedCount: 0,
+        message: "该兑换码的凭证已在你的账号名下",
+      };
+    }
+    if (ownedByOther.length > 0) {
+      return {
+        ok: false,
+        error: "该兑换码已绑定其他账号，无法重复认领",
+      };
+    }
   }
 
-  const r = db
-    .prepare(
-      "UPDATE access_grants SET user_id = ? WHERE id = ? AND user_id IS NULL"
-    )
-    .run(userId, grant.id);
-  if (r.changes === 0) {
+  const claimedCount = db.transaction(() => {
+    const r = db
+      .prepare(
+        "UPDATE access_grants SET user_id = ? WHERE code = ? AND user_id IS NULL"
+      )
+      .run(userId, code);
+    return r.changes;
+  })();
+
+  if (claimedCount === 0) {
     return { ok: false, error: "该凭证已被其他账号认领" };
   }
   return {
     ok: true,
-    projectId: grant.project_id,
-    message: "认领成功，凭证已绑定到你的账号",
+    projectId: unbound[0].project_id,
+    claimedCount,
+    message:
+      claimedCount > 1
+        ? `认领成功！套餐内的 ${claimedCount} 个项目凭证已全部绑定到你的账号`
+        : "认领成功，凭证已绑定到你的账号",
   };
 }

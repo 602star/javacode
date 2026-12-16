@@ -167,6 +167,11 @@ export async function DELETE(
   db.transaction(() => {
     db.prepare("UPDATE access_grants SET revoked = 1 WHERE project_id = ?").run(id);
     db.prepare("DELETE FROM redeem_codes WHERE project_id = ?").run(id);
+    db.prepare("DELETE FROM project_changelogs WHERE project_id = ?").run(id);
+    db.prepare("DELETE FROM user_favorites WHERE project_id = ?").run(id);
+    db.prepare("DELETE FROM grant_renewal_requests WHERE project_id = ?").run(id);
+    db.prepare("DELETE FROM project_reviews WHERE project_id = ?").run(id);
+    db.prepare("DELETE FROM delivery_issue_reports WHERE project_id = ?").run(id);
     db.prepare("DELETE FROM projects WHERE id = ?").run(id);
   })();
 

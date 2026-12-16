@@ -48,6 +48,8 @@ export function runRetentionCleanup(): string {
     deliveries: batchDeleteByRowId("obs_notification_deliveries", "created_at", isoDaysAgo(alertDays)),
     visitors: batchDeleteByRowId("obs_visitor_seen", "last_seen_at", isoDaysAgo(90)),
     traffic_buckets: batchDeleteByRowId("obs_traffic_buckets", "bucket_at", isoDaysAgo(365)),
+    page_views: batchDeleteByRowId("page_views", "created_at", isoDaysAgo(90).replace("T", " ").slice(0, 19)),
+    expired_reset_tokens: batchDeleteByRowId("password_reset_tokens", "expires_at", isoDaysAgo(7).replace("T", " ").slice(0, 19)),
   };
 
   const total = Object.values(stats).reduce((a, b) => a + b, 0);

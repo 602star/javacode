@@ -38,6 +38,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "请输入正确的邮箱地址" }, { status: 400 });
   }
 
+  const settings = getSettings();
+  if (!settings.smtp_host?.trim() || !settings.smtp_user?.trim()) {
+    return NextResponse.json(
+      {
+        error:
+          "当前站点尚未配置邮件发送服务，暂不支持自助发送重置邮件，请联系站点客服协助重置密码。",
+      },
+      { status: 503 }
+    );
+  }
+
   // 无论邮箱是否存在都返回一致的成功提示，避免暴露已注册邮箱
   const genericMsg =
     "如果该邮箱已在本站注册，重置密码链接已发送至你的邮箱（30 分钟内有效），请注意查收垃圾箱。";
@@ -45,7 +56,6 @@ export async function POST(req: NextRequest) {
   const user = findUserByEmail(email);
   if (user && user.status === "active") {
     const { token, expiresAt } = createPasswordResetToken(user.id, 30);
-    const settings = getSettings();
     const base = getSiteUrl(req.nextUrl.origin);
     const resetUrl = `${base}/reset-password?token=${encodeURIComponent(token)}`;
 

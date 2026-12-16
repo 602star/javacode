@@ -19,6 +19,20 @@ export function getDbPaths() {
 
 let _db: Database.Database | null = null;
 
+/**
+ * 关闭并重置单例数据库连接（用于在线恢复旧版备份后强制重新打开并补跑增量迁移）。
+ */
+export function resetDb(): void {
+  if (_db) {
+    try {
+      _db.close();
+    } catch {
+      // ignore close errors
+    }
+    _db = null;
+  }
+}
+
 export function getDb(): Database.Database {
   if (_db) return _db;
   if (!fs.existsSync(DATA_DIR)) {
@@ -552,7 +566,41 @@ function migrate(db: Database.Database) {
       created_by TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
     );
+
+    -- —— 已购用户真实评价 ——
+    CREATE TABLE IF NOT EXISTS project_reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      user_id INTEGER NOT NULL,
+      grant_id INTEGER NOT NULL,
+      rating INTEGER NOT NULL CHECK(rating >= 1 AND rating <= 5),
+      content TEXT NOT NULL,
+      author_name TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'published',
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+      UNIQUE(project_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_project_reviews_project ON project_reviews(project_id, status, id DESC);
+
+    -- —— 已购用户反馈（失效链接/运行报错上报）——
+    CREATE TABLE IF NOT EXISTS delivery_issue_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      grant_id INTEGER NOT NULL,
+      project_id TEXT NOT NULL,
+      user_id INTEGER,
+      email TEXT,
+      issue_type TEXT NOT NULL DEFAULT 'broken_link',
+      description TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      admin_note TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+      handled_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_delivery_issues_status ON delivery_issue_reports(status, id DESC);
   `);
+
+  // 定时上架时间（选填，到点自动对外展示）
+  ensureColumn(db, "projects", "publish_at", "publish_at TEXT");
 
   // —— 补充索引：覆盖后台列表筛选与前台列表排序，避免全表扫 ——
   // 必须放在上面的 ensureColumn 之后：这些索引依赖增量补齐的列。
@@ -562,16 +610,23 @@ function migrate(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_projects_sort_updated ON projects(status, sort_order DESC, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_projects_updated ON projects(updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_projects_category ON projects(category);
+    -- 收藏转化漏斗按项目统计
+    CREATE INDEX IF NOT EXISTS idx_user_favorites_project ON user_favorites(project_id);
     -- 用户画像按邮箱关联兑换记录
     CREATE INDEX IF NOT EXISTS idx_redeem_logs_email ON redeem_logs(email);
-    -- 后台兑换码 / 凭证列表按项目筛选
+    -- 后台兑换码 / 凭证列表按项目与状态筛选、发卡幂等查单
     CREATE INDEX IF NOT EXISTS idx_redeem_codes_project ON redeem_codes(project_id);
-    -- 后台记录 / 下载列表按结果筛选
+    CREATE INDEX IF NOT EXISTS idx_redeem_codes_proj_status ON redeem_codes(project_id, status);
+    CREATE INDEX IF NOT EXISTS idx_redeem_codes_order_no ON redeem_codes(issued_order_no);
+    -- 后台记录 / 下载列表按结果筛选与风控聚合
     CREATE INDEX IF NOT EXISTS idx_redeem_logs_result ON redeem_logs(result);
     CREATE INDEX IF NOT EXISTS idx_download_logs_result ON download_logs(result);
     CREATE INDEX IF NOT EXISTS idx_download_logs_project ON download_logs(project_id);
-    -- 后台凭证列表按撤销 / 过期筛选
+    CREATE INDEX IF NOT EXISTS idx_download_logs_result_time_grant ON download_logs(result, created_at, grant_id);
+    -- 后台凭证列表按撤销 / 过期 / 邮箱筛选
     CREATE INDEX IF NOT EXISTS idx_grants_revoked_expires ON access_grants(revoked, expires_at);
+    CREATE INDEX IF NOT EXISTS idx_access_grants_email ON access_grants(email);
+    CREATE INDEX IF NOT EXISTS idx_renewal_grant ON grant_renewal_requests(grant_id, id DESC);
     -- 后台审计日志按级别筛选
     CREATE INDEX IF NOT EXISTS idx_admin_logs_level ON admin_logs(level);
   `);

@@ -56,17 +56,25 @@ export async function PATCH(
     return NextResponse.json({ ok: true });
   }
 
-  // 延长有效期
+  // 延长有效期（基于 max(当前时间, 原过期时间) 累加，避免缩短剩余有效期，且严格拦截 NaN）
   if (action === "extend") {
-    const days = Math.max(1, Math.min(Number(body.days ?? 30), 3650));
+    const rawDays = Number(body.days ?? 30);
+    if (!Number.isFinite(rawDays) || rawDays <= 0) {
+      return NextResponse.json({ error: "延期天数必须为正整数" }, { status: 400 });
+    }
+    const days = Math.max(1, Math.min(Math.floor(rawDays), 3650));
     getDb()
       .prepare(
         `UPDATE access_grants
-            SET expires_at = datetime('now','localtime', ?),
+            SET expires_at = CASE
+                  WHEN expires_at IS NOT NULL AND expires_at > datetime('now','localtime')
+                    THEN datetime(expires_at, ?)
+                  ELSE datetime('now','localtime', ?)
+                END,
                 revoked = 0
           WHERE id = ?`
       )
-      .run(`+${days} days`, grantId);
+      .run(`+${days} days`, `+${days} days`, grantId);
     logAdmin(
       session,
       "grant.extend",

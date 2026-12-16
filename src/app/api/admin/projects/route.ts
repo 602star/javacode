@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/lib/db";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireAdmin, requireOperator, unauthorized } from "@/lib/auth";
 import { normalizeDetail } from "@/lib/detail";
 import { parseProjectInput } from "@/lib/project-input";
 import {
@@ -29,12 +29,26 @@ export async function GET() {
     .prepare(
       `SELECT p.*,
               (SELECT COUNT(*) FROM redeem_codes rc
-                WHERE rc.project_id = p.id AND rc.status = 'unused') AS unused_codes_count,
+                WHERE rc.project_id = p.id
+                  AND rc.status = 'unused'
+                  AND rc.issued_order_no IS NULL
+                  AND (rc.expires_at IS NULL OR rc.expires_at > datetime('now','localtime'))) AS unused_codes_count,
               (SELECT COUNT(*) FROM access_grants g
                 WHERE g.project_id = p.id
                   AND g.revoked = 0
                   AND (g.expires_at IS NULL OR g.expires_at > datetime('now','localtime'))
-                  AND (g.max_downloads = 0 OR g.download_count < g.max_downloads)) AS active_grants_count
+                  AND NOT (
+                    g.max_downloads > 0 AND (
+                      EXISTS (
+                        SELECT 1 FROM grant_item_downloads gid
+                         WHERE gid.grant_id = g.id AND gid.download_count >= g.max_downloads
+                      )
+                      OR (
+                        NOT EXISTS (SELECT 1 FROM grant_item_downloads gid0 WHERE gid0.grant_id = g.id)
+                        AND g.download_count >= g.max_downloads
+                      )
+                    )
+                  )) AS active_grants_count
          FROM projects p
         ORDER BY p.sort_order DESC, p.updated_at DESC`
     )
@@ -125,12 +139,21 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ ok: true, id });
 }
 
-/** 批量操作项目：批量上架 / 下架 / 修改分类 */
+/** 批量操作项目：批量上架 / 下架 / 修改分类 / 改价 / 改交付限制 / 定时上架 */
 export async function PATCH(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
-  let body: { ids?: unknown; action?: string; category?: string };
+  let body: {
+    ids?: unknown;
+    action?: string;
+    category?: string;
+    price?: string;
+    deliveryExpireDays?: number | null;
+    deliveryMaxDownloads?: number | null;
+    publishAt?: string | null;
+  };
   try {
     body = await req.json();
   } catch {
@@ -168,6 +191,66 @@ export async function PATCH(req: NextRequest) {
     );
     revalidatePath("/");
     revalidatePath("/sitemap.xml");
+    return NextResponse.json({ ok: true, affected: r.changes });
+  }
+
+  if (action === "set_price") {
+    const price = String(body.price ?? "").trim().slice(0, 32) || null;
+    const r = db
+      .prepare(`UPDATE projects SET price = ? WHERE id IN (${placeholders})`)
+      .run(price, ...ids);
+    logAdmin(
+      session,
+      "project.bulk_price",
+      `${ids.length} 个项目`,
+      `批量改价为 ${price ?? "免费/面议"}，影响 ${r.changes} 个项目`,
+      getClientIp(req)
+    );
+    revalidatePath("/");
+    return NextResponse.json({ ok: true, affected: r.changes });
+  }
+
+  if (action === "set_delivery_limits") {
+    const expireDays =
+      body.deliveryExpireDays === null || body.deliveryExpireDays === undefined
+        ? null
+        : Math.max(0, Math.min(Math.floor(Number(body.deliveryExpireDays) || 0), 3650));
+    const maxDownloads =
+      body.deliveryMaxDownloads === null || body.deliveryMaxDownloads === undefined
+        ? null
+        : Math.max(0, Math.min(Math.floor(Number(body.deliveryMaxDownloads) || 0), 10000));
+    const r = db
+      .prepare(
+        `UPDATE projects
+            SET delivery_expire_days = ?, delivery_max_downloads = ?
+          WHERE id IN (${placeholders})`
+      )
+      .run(expireDays, maxDownloads, ...ids);
+    logAdmin(
+      session,
+      "project.bulk_delivery_limits",
+      `${ids.length} 个项目`,
+      `批量改交付限制（有效期 ${expireDays ?? "默认"} 天 / 限次 ${maxDownloads ?? "默认"} 次）`,
+      getClientIp(req)
+    );
+    return NextResponse.json({ ok: true, affected: r.changes });
+  }
+
+  if (action === "set_publish_at") {
+    const publishAt = String(body.publishAt ?? "").trim().slice(0, 32) || null;
+    const r = db
+      .prepare(
+        `UPDATE projects SET publish_at = ?, status = 'published' WHERE id IN (${placeholders})`
+      )
+      .run(publishAt, ...ids);
+    logAdmin(
+      session,
+      "project.bulk_publish_at",
+      `${ids.length} 个项目`,
+      `批量设置定时上架：${publishAt ?? "立即上架"}`,
+      getClientIp(req)
+    );
+    revalidatePath("/");
     return NextResponse.json({ ok: true, affected: r.changes });
   }
 

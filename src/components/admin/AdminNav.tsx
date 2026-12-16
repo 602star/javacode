@@ -8,10 +8,11 @@ import AdminQuickSearch from "@/components/admin/AdminQuickSearch";
 
 const NAV = [
   { href: "/admin", label: "仪表盘", icon: "📊" },
-  { href: "/admin/projects", label: "项目管理", icon: "📦" },
-  { href: "/admin/resources", label: "交付资源库", icon: "🗂️" },
-  { href: "/admin/taxonomy", label: "分类与标签", icon: "🏷️" },
-  { href: "/admin/redeem-codes", label: "兑换码", icon: "🎟️" },
+  { href: "/admin/projects", label: "项目管理", icon: "📦", operatorOnly: true },
+  { href: "/admin/resources", label: "交付资源库", icon: "🗂️", operatorOnly: true },
+  { href: "/admin/taxonomy", label: "分类与标签", icon: "🏷️", operatorOnly: true },
+  { href: "/admin/redeem-codes", label: "兑换码", icon: "🎟️", operatorOnly: true },
+  { href: "/admin/finance", label: "财务对账", icon: "💰", operatorOnly: true },
   { href: "/admin/records", label: "兑换记录", icon: "📋" },
   { href: "/admin/grants", label: "交付凭证", icon: "🔑" },
   { href: "/admin/downloads", label: "下载记录", icon: "⬇️" },
@@ -32,17 +33,23 @@ export default function AdminNav({
   role = "admin",
   siteName = "管理后台",
   logoText = "青",
+  pendingRenewals = 0,
 }: {
   username: string;
-  role?: "super" | "admin";
+  role?: "super" | "admin" | "support";
   siteName?: string;
   logoText?: string;
+  pendingRenewals?: number;
 }) {
   const pathname = usePathname();
   const router = useRouter();
   const [drawerOpen, setDrawerOpen] = useState(false);
-  // 超管能看到全部菜单；普通管理员隐藏敏感入口
-  const items = NAV.filter((i) => !i.superOnly || role === "super");
+  // 超管能看到全部菜单；普通管理员隐藏超管入口；售后客服仅看售后相关菜单
+  const items = NAV.filter((i) => {
+    if (i.superOnly && role !== "super") return false;
+    if (i.operatorOnly && role === "support") return false;
+    return true;
+  });
 
   async function logout() {
     await fetch("/api/admin/logout", { method: "POST" });
@@ -60,7 +67,12 @@ export default function AdminNav({
           <div className="leading-tight">
             <div className="text-sm font-semibold text-ink">管理后台</div>
             <div className="text-xs text-muted">
-              {username} · {role === "super" ? "超级管理员" : "管理员"}
+              {username} ·{" "}
+              {role === "super"
+                ? "超级管理员"
+                : role === "support"
+                  ? "售后客服"
+                  : "管理员"}
             </div>
             <div className="text-xs text-muted">{siteName}</div>
           </div>
@@ -95,7 +107,12 @@ export default function AdminNav({
               }`}
             >
               <span>{item.icon}</span>
-              {item.label}
+              <span className="flex-1">{item.label}</span>
+              {item.href === "/admin/grants" && pendingRenewals > 0 && (
+                <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                  {pendingRenewals > 99 ? "99+" : pendingRenewals}
+                </span>
+              )}
             </Link>
           );
         })}

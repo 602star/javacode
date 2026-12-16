@@ -23,6 +23,7 @@ import { getUserSession } from "@/lib/user-auth";
 import { isProjectFavorited } from "@/lib/favorites";
 import { getCategoryLabels } from "@/lib/categories";
 import { getSettings } from "@/lib/settings";
+import { getSiteUrl } from "@/lib/site-url";
 import { getDb } from "@/lib/db";
 import ProjectCover from "@/components/ProjectCover";
 import ProjectCard from "@/components/ProjectCard";
@@ -33,6 +34,8 @@ import FavoriteButton from "@/components/FavoriteButton";
 import PurchaseGuideModal from "@/components/PurchaseGuideModal";
 import ShareLinkButton from "@/components/ShareLinkButton";
 import CopyButton from "@/components/CopyButton";
+import RenewalRequestButton from "@/components/RenewalRequestButton";
+import ProjectReviews, { type ReviewItem } from "@/components/ProjectReviews";
 import JsonLd from "@/components/JsonLd";
 
 export const dynamic = "force-dynamic";
@@ -43,10 +46,11 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await params;
+  const siteName = getSettings().site_name;
   const project = getProjectById(id);
   if (project) {
     return {
-      title: `${project.title} - 青戈技术小栈`,
+      title: `${project.title} - ${siteName}`,
       description: project.summary,
     };
   }
@@ -55,12 +59,12 @@ export async function generateMetadata({
     const draft = getProjectByIdAnyStatus(id);
     if (draft) {
       return {
-        title: `[草稿预览] ${draft.title} - 青戈技术小栈`,
+        title: `[草稿预览] ${draft.title} - ${siteName}`,
         description: draft.summary,
       };
     }
   }
-  return { title: "项目不存在" };
+  return { title: `项目不存在 - ${siteName}` };
 }
 
 // 交付区块：已解锁显示多渠道限时下载入口（站内托管 + 多外链网盘），未解锁提示兑换 / 登录找回
@@ -111,7 +115,15 @@ function DeliveryBlock({
           <span>🔒</span> 交付内容未解锁
         </div>
         {notice ? (
-          <p className="mt-1 text-xs text-amber-700">{notice}</p>
+          <div className="mt-1 space-y-2">
+            <p className="text-xs text-amber-700">{notice}</p>
+            {grant && !grant.revoked && (
+              <RenewalRequestButton
+                grantId={loggedIn ? grant.id : undefined}
+                token={!loggedIn ? grant.token : undefined}
+              />
+            )}
+          </div>
         ) : (
           <p className="mt-1 text-xs text-ink-soft">
             使用兑换码兑换后，即可在此查看下载地址与提取码。
@@ -332,7 +344,9 @@ export default async function ProjectPage({
     ? getDeliveryPreviewSummary(project.id)
     : undefined;
   const notice =
-    grant && state && !state.ok ? `${state.message}，请联系管理员重新发放。` : null;
+    grant && state && !state.ok
+      ? `${state.message}，可在线申请续期或联系管理员重新发放。`
+      : null;
 
   const related = getRelatedProjects(project.id, project.tags, 3);
   const favorited = user ? isProjectFavorited(user.id, project.id) : false;
@@ -351,6 +365,17 @@ export default async function ProjectPage({
     content: string;
     created_at: string;
   }>;
+  const reviews = getDb()
+    .prepare(
+      `SELECT id, rating, content, author_name, created_at
+         FROM project_reviews
+        WHERE project_id = ? AND status = 'published'
+        ORDER BY id DESC LIMIT 20`
+    )
+    .all(project.id) as ReviewItem[];
+  const canReview = Boolean(
+    user && grant && grant.user_id === user.id && !grant.revoked
+  );
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
@@ -365,7 +390,18 @@ export default async function ProjectPage({
             ? { keywords: project.tags.join(",") }
             : {}),
           ...(project.gallery.length > 0 || project.cover
-            ? { image: project.gallery.length > 0 ? project.gallery : [project.cover] }
+            ? {
+                image: (project.gallery.length > 0
+                  ? project.gallery
+                  : [project.cover]
+                )
+                  .filter((img): img is string => Boolean(img))
+                  .map((img) =>
+                    /^https?:\/\//i.test(img)
+                      ? img
+                      : `${getSiteUrl()}${img.startsWith("/") ? img : `/${img}`}`
+                  ),
+              }
             : {}),
           ...(project.price
             ? {
@@ -428,12 +464,13 @@ export default async function ProjectPage({
 
           <div className="mt-6 flex flex-wrap gap-2">
             {project.tags.map((t) => (
-              <span
+              <Link
                 key={t}
-                className="rounded-md bg-primary-soft px-3 py-1 text-sm font-medium text-primary"
+                href={`/?tag=${encodeURIComponent(t)}#projects`}
+                className="rounded-md bg-primary-soft px-3 py-1 text-sm font-medium text-primary transition-colors hover:bg-primary hover:text-white"
               >
                 {t}
-              </span>
+              </Link>
             ))}
           </div>
 
@@ -522,7 +559,10 @@ export default async function ProjectPage({
 
       {/* 项目更新日志（Changelog） */}
       {changelogs.length > 0 && (
-        <section className="mt-12 rounded-2xl border border-line bg-surface p-6">
+        <section
+          id="changelog"
+          className="mt-12 scroll-mt-20 rounded-2xl border border-line bg-surface p-6"
+        >
           <h2 className="font-display text-xl font-semibold text-ink">
             📝 更新记录（Changelog）
           </h2>
@@ -548,6 +588,13 @@ export default async function ProjectPage({
           </div>
         </section>
       )}
+
+      {/* 已购买家真实评价 */}
+      <ProjectReviews
+        projectId={project.id}
+        reviews={reviews}
+        canReview={canReview}
+      />
 
       {/* 相关项目 */}
       {related.length > 0 && (

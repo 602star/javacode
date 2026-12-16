@@ -6,7 +6,7 @@ import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 type AdminRow = {
   id: number;
   username: string;
-  role: "super" | "admin";
+  role: "super" | "admin" | "support";
   status: "active" | "disabled";
   created_at: string;
   last_login_at: string | null;
@@ -20,7 +20,7 @@ export default function AdminsManager({ me }: { me: number }) {
   const [admins, setAdmins] = useState<AdminRow[]>([]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<"super" | "admin">("admin");
+  const [role, setRole] = useState<"super" | "admin" | "support">("admin");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -163,10 +163,13 @@ export default function AdminsManager({ me }: { me: number }) {
               <select
                 id="adm-role"
                 value={role}
-                onChange={(e) => setRole(e.target.value as "super" | "admin")}
+                onChange={(e) =>
+                  setRole(e.target.value as "super" | "admin" | "support")
+                }
                 className={inputCls}
               >
                 <option value="admin">普通管理员（日常运营）</option>
+                <option value="support">售后客服（仅查单/审续期/补发凭证）</option>
                 <option value="super">超级管理员（全部权限）</option>
               </select>
             </div>
@@ -208,6 +211,11 @@ export default function AdminsManager({ me }: { me: number }) {
                           {a.role === "super" && (
                             <span className="rounded bg-primary-soft px-1.5 py-0.5 text-xs font-medium text-primary">
                               超管
+                            </span>
+                          )}
+                          {a.role === "support" && (
+                            <span className="rounded bg-blue-50 px-1.5 py-0.5 text-xs font-medium text-blue-700">
+                              售后客服
                             </span>
                           )}
                           {isMe && (
