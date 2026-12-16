@@ -18,16 +18,26 @@ export default async function AdminDashboardLayout({
 
   const s = getSettings();
   let pendingRenewals = 0;
+  let pendingIssues = 0;
   try {
+    const db = getDb();
     pendingRenewals = (
-      getDb()
+      db
         .prepare(
           "SELECT COUNT(*) AS c FROM grant_renewal_requests WHERE status = 'pending'"
         )
         .get() as { c: number }
     ).c;
+    pendingIssues = (
+      db
+        .prepare(
+          "SELECT COUNT(*) AS c FROM delivery_issue_reports WHERE status = 'open'"
+        )
+        .get() as { c: number }
+    ).c;
   } catch {
     pendingRenewals = 0;
+    pendingIssues = 0;
   }
 
   return (
@@ -38,6 +48,7 @@ export default async function AdminDashboardLayout({
         siteName={s.site_name}
         logoText={s.site_logo_text || "青"}
         pendingRenewals={pendingRenewals}
+        pendingIssues={pendingIssues}
       />
       <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
     </div>

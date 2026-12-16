@@ -16,6 +16,8 @@ export type ParsedProject = {
   tags: string;
   category: string;
   price: string | null;
+  promoPrice: string | null;
+  promoEndsAt: string | null;
   sortOrder: number;
   videoId: string | null;
   status: string;
@@ -72,6 +74,23 @@ const isoDateOrNull = (v: unknown): string | null => {
   const s = trimOrNull(v);
   if (!s) return null;
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+};
+
+// 日期时间（如限时特价截止时间）：支持 YYYY-MM-DD HH:mm[:ss] 或 YYYY-MM-DDTHH:mm[:ss]
+const dateTimeOrNull = (v: unknown): string | null => {
+  const s = trimOrNull(v);
+  if (!s) return null;
+  const normalized = s.replace("T", " ");
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(normalized)) {
+    return `${normalized}:00`;
+  }
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(normalized)) {
+    return normalized;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
+    return `${normalized} 23:59:59`;
+  }
+  return null;
 };
 
 // 有效期：-1 = 永久有效，0 = 跟随站点默认，>0 = 指定天数
@@ -131,6 +150,8 @@ export function parseProjectInput(
       ),
       category,
       price: trimOrNull(body.price),
+      promoPrice: trimOrNull(body.promoPrice),
+      promoEndsAt: dateTimeOrNull(body.promoEndsAt),
       sortOrder: nonNegativeInt(body.sortOrder, 0),
       videoId: normalizeVideoInput(body.videoId),
       status: status === "draft" ? "draft" : "published",

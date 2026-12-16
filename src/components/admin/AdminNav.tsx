@@ -15,6 +15,8 @@ const NAV = [
   { href: "/admin/finance", label: "财务对账", icon: "💰", operatorOnly: true },
   { href: "/admin/records", label: "兑换记录", icon: "📋" },
   { href: "/admin/grants", label: "交付凭证", icon: "🔑" },
+  { href: "/admin/issues", label: "售后工单", icon: "🛠️" },
+  { href: "/admin/reviews", label: "评价管理", icon: "⭐" },
   { href: "/admin/downloads", label: "下载记录", icon: "⬇️" },
   { href: "/admin/users", label: "用户管理", icon: "👥" },
   { href: "/admin/emails", label: "邮件发件箱", icon: "✉️" },
@@ -34,12 +36,14 @@ export default function AdminNav({
   siteName = "管理后台",
   logoText = "青",
   pendingRenewals = 0,
+  pendingIssues = 0,
 }: {
   username: string;
   role?: "super" | "admin" | "support";
   siteName?: string;
   logoText?: string;
   pendingRenewals?: number;
+  pendingIssues?: number;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -111,6 +115,11 @@ export default function AdminNav({
               {item.href === "/admin/grants" && pendingRenewals > 0 && (
                 <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                   {pendingRenewals > 99 ? "99+" : pendingRenewals}
+                </span>
+              )}
+              {item.href === "/admin/issues" && pendingIssues > 0 && (
+                <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                  {pendingIssues > 99 ? "99+" : pendingIssues}
                 </span>
               )}
             </Link>

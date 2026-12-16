@@ -11,6 +11,7 @@ type Detail = {
     email: string;
     nickname: string | null;
     status: string;
+    admin_note: string | null;
     created_at: string;
     last_login_at: string | null;
   };
@@ -47,11 +48,54 @@ type Detail = {
     created_at: string;
     last_download_at: string | null;
   }>;
-  counts: { redeems: number; downloads: number; grants: number };
-  truncated: { redeems: boolean; downloads: boolean; grants: boolean };
+  favorites: Array<{
+    project_id: string;
+    project_title: string | null;
+    price: string | null;
+    project_status: string | null;
+    created_at: string;
+  }>;
+  reviews: Array<{
+    id: number;
+    project_id: string;
+    project_title: string | null;
+    rating: number;
+    content: string;
+    status: string;
+    admin_reply: string | null;
+    created_at: string;
+  }>;
+  issues: Array<{
+    id: number;
+    grant_id: number;
+    project_id: string;
+    project_title: string | null;
+    issue_type: string;
+    description: string;
+    status: string;
+    admin_note: string | null;
+    created_at: string;
+    handled_at: string | null;
+  }>;
+  counts: {
+    redeems: number;
+    downloads: number;
+    grants: number;
+    favorites: number;
+    reviews: number;
+    issues: number;
+  };
+  truncated: {
+    redeems: boolean;
+    downloads: boolean;
+    grants: boolean;
+    favorites: boolean;
+    reviews: boolean;
+    issues: boolean;
+  };
 };
 
-type Tab = "redeems" | "downloads" | "grants";
+type Tab = "redeems" | "downloads" | "grants" | "favorites" | "reviews" | "issues";
 
 const RESULT_LABEL: Record<string, string> = {
   ok: "成功",
@@ -76,6 +120,9 @@ export default function UserDetail({ id }: { id: number }) {
   const [tab, setTab] = useState<Tab>("redeems");
   const [tempPwd, setTempPwd] = useState<string | null>(null);
   const [resettingPwd, setResettingPwd] = useState(false);
+  const [noteInput, setNoteInput] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
+  const [noteMsg, setNoteMsg] = useState<string | null>(null);
 
   const { loading, refresh } = useFetchOnMount(
     async () => {
@@ -84,8 +131,31 @@ export default function UserDetail({ id }: { id: number }) {
       return await res.json();
     },
     [id],
-    (d: Detail) => setData(d)
+    (d: Detail) => {
+      setData(d);
+      setNoteInput(d.user.admin_note || "");
+    }
   );
+
+  async function saveAdminNote() {
+    setSavingNote(true);
+    setNoteMsg(null);
+    try {
+      const res = await fetch(`/api/admin/users/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "update_note", adminNote: noteInput }),
+      });
+      if (res.ok) {
+        setNoteMsg("已保存内部备注");
+        refresh();
+      } else {
+        setNoteMsg("保存失败");
+      }
+    } finally {
+      setSavingNote(false);
+    }
+  }
 
   async function actGrant(
     grantId: number,
@@ -179,6 +249,9 @@ export default function UserDetail({ id }: { id: number }) {
     { key: "redeems", label: "兑换记录", count: counts.redeems },
     { key: "downloads", label: "下载记录", count: counts.downloads },
     { key: "grants", label: "交付凭证", count: counts.grants },
+    { key: "favorites", label: "收藏列表", count: counts.favorites },
+    { key: "reviews", label: "评价记录", count: counts.reviews },
+    { key: "issues", label: "售后反馈", count: counts.issues },
   ];
 
   return (
@@ -260,8 +333,35 @@ export default function UserDetail({ id }: { id: number }) {
         ))}
       </div>
 
+      {/* —— 客服内部备注（仅后台可见） —— */}
+      <div className="mt-4 rounded-xl border border-line bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-semibold text-ink">
+            📝 客服内部备注（仅管理员/客服可见）
+          </div>
+          {noteMsg && <span className="text-xs text-success">{noteMsg}</span>}
+        </div>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+          <textarea
+            rows={2}
+            value={noteInput}
+            onChange={(e) => setNoteInput(e.target.value)}
+            placeholder="例如：老客户 / VIP / 2026毕设定制意向 / 曾补发过一次网盘链接..."
+            className="flex-1 rounded-lg border border-line bg-bg px-3 py-2 text-xs text-ink outline-none focus:border-primary"
+          />
+          <button
+            type="button"
+            disabled={savingNote}
+            onClick={saveAdminNote}
+            className="shrink-0 self-end rounded-lg bg-primary px-4 py-2 text-xs font-medium text-white hover:bg-primary/90 disabled:opacity-40"
+          >
+            {savingNote ? "保存中..." : "保存备注"}
+          </button>
+        </div>
+      </div>
+
       {/* —— Tab —— */}
-      <div role="tablist" className="mt-6 flex gap-1 border-b border-line">
+      <div role="tablist" className="mt-6 flex flex-wrap gap-1 border-b border-line">
         {tabs.map((t) => (
           <button
             key={t.key}
@@ -495,6 +595,170 @@ export default function UserDetail({ id }: { id: number }) {
                         </tr>
                       );
                     })
+                  )}
+                </tbody>
+              </>
+            )}
+
+            {tab === "favorites" && (
+              <>
+                <thead className="bg-bg text-left text-xs text-muted">
+                  <tr>
+                    <th className="px-4 py-2.5 font-medium">收藏时间</th>
+                    <th className="px-4 py-2.5 font-medium">项目</th>
+                    <th className="px-4 py-2.5 font-medium">参考价</th>
+                    <th className="px-4 py-2.5 font-medium">项目状态</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {data.favorites.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-6 text-center text-muted">
+                        暂无收藏记录
+                      </td>
+                    </tr>
+                  ) : (
+                    data.favorites.map((f) => (
+                      <tr key={f.project_id} className="hover:bg-bg">
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
+                          {f.created_at}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Link
+                            href={`/project/${f.project_id}`}
+                            target="_blank"
+                            className="text-primary hover:underline"
+                          >
+                            {f.project_title || f.project_id}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-2.5 text-xs text-ink-soft">
+                          {f.price || "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-xs text-muted">
+                          {f.project_status === "published" ? "已上架" : f.project_status || "—"}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </>
+            )}
+
+            {tab === "reviews" && (
+              <>
+                <thead className="bg-bg text-left text-xs text-muted">
+                  <tr>
+                    <th className="px-4 py-2.5 font-medium">时间</th>
+                    <th className="px-4 py-2.5 font-medium">项目</th>
+                    <th className="px-4 py-2.5 font-medium">评分</th>
+                    <th className="px-4 py-2.5 font-medium">评价内容</th>
+                    <th className="px-4 py-2.5 font-medium">状态</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {data.reviews.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-muted">
+                        暂无评价记录
+                      </td>
+                    </tr>
+                  ) : (
+                    data.reviews.map((r) => (
+                      <tr key={r.id} className="hover:bg-bg">
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
+                          {r.created_at}
+                        </td>
+                        <td className="px-4 py-2.5 text-ink-soft">
+                          {r.project_title || r.project_id}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-amber-500">
+                          {"★".repeat(r.rating)}
+                        </td>
+                        <td className="max-w-md px-4 py-2.5 text-xs text-ink-soft">
+                          <div>{r.content}</div>
+                          {r.admin_reply && (
+                            <div className="mt-1 text-primary">
+                              官方回复：{r.admin_reply}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-xs">
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-medium ${
+                              r.status === "published"
+                                ? "bg-success/10 text-success"
+                                : "bg-line text-muted"
+                            }`}
+                          >
+                            {r.status === "published" ? "展示中" : "已隐藏"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </>
+            )}
+
+            {tab === "issues" && (
+              <>
+                <thead className="bg-bg text-left text-xs text-muted">
+                  <tr>
+                    <th className="px-4 py-2.5 font-medium">时间</th>
+                    <th className="px-4 py-2.5 font-medium">项目</th>
+                    <th className="px-4 py-2.5 font-medium">类型</th>
+                    <th className="px-4 py-2.5 font-medium">反馈与处理</th>
+                    <th className="px-4 py-2.5 font-medium">状态</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {data.issues.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-muted">
+                        暂无售后反馈
+                      </td>
+                    </tr>
+                  ) : (
+                    data.issues.map((it) => (
+                      <tr key={it.id} className="hover:bg-bg">
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
+                          {it.created_at}
+                        </td>
+                        <td className="px-4 py-2.5 text-ink-soft">
+                          {it.project_title || it.project_id}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
+                          {it.issue_type}
+                        </td>
+                        <td className="max-w-md px-4 py-2.5 text-xs text-ink-soft">
+                          <div>{it.description}</div>
+                          {it.admin_note && (
+                            <div className="mt-1 text-primary">
+                              处理备注：{it.admin_note}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-xs">
+                          <Link
+                            href="/admin/issues"
+                            className={`rounded px-1.5 py-0.5 font-medium ${
+                              it.status === "open"
+                                ? "bg-red-100 text-red-700"
+                                : it.status === "resolved"
+                                  ? "bg-success/10 text-success"
+                                  : "bg-line text-muted"
+                            }`}
+                          >
+                            {it.status === "open"
+                              ? "待处理"
+                              : it.status === "resolved"
+                                ? "已解决"
+                                : "已关闭"}
+                          </Link>
+                        </td>
+                      </tr>
+                    ))
                   )}
                 </tbody>
               </>

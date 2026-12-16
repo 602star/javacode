@@ -96,10 +96,10 @@ export async function POST(req: NextRequest) {
   try {
     db.prepare(
       `INSERT INTO projects
-        (id, title, summary, cover, tags, category, views, price, sort_order, video_id, status, updated_at,
+        (id, title, summary, cover, tags, category, views, price, promo_price, promo_ends_at, sort_order, video_id, status, updated_at,
          delivery_url, delivery_code, delivery_note, delivery_file, delivery_files, delivery_links,
          delivery_expire_days, delivery_max_downloads, demo_url, purchase_url, gallery, detail)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       d.title,
@@ -108,6 +108,8 @@ export async function POST(req: NextRequest) {
       d.tags,
       d.category,
       d.price,
+      d.promoPrice,
+      d.promoEndsAt,
       d.sortOrder,
       d.videoId,
       d.status,

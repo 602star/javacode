@@ -597,10 +597,55 @@ function migrate(db: Database.Database) {
       handled_at TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_delivery_issues_status ON delivery_issue_reports(status, id DESC);
+
+    -- —— 邮件模板库（用于营销群发与快捷通知）——
+    CREATE TABLE IF NOT EXISTS email_templates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
   `);
 
   // 定时上架时间（选填，到点自动对外展示）
   ensureColumn(db, "projects", "publish_at", "publish_at TEXT");
+  // 限时特价与截止时间（选填，到点自动恢复原价）
+  ensureColumn(db, "projects", "promo_price", "promo_price TEXT");
+  ensureColumn(db, "projects", "promo_ends_at", "promo_ends_at TEXT");
+  // 用户客服内部备注
+  ensureColumn(db, "users", "admin_note", "admin_note TEXT");
+  // 评价官方回复
+  ensureColumn(db, "project_reviews", "admin_reply", "admin_reply TEXT");
+  ensureColumn(db, "project_reviews", "admin_reply_at", "admin_reply_at TEXT");
+  // 工单处理人
+  ensureColumn(db, "delivery_issue_reports", "handled_by", "handled_by TEXT");
+
+  // 预置 3 个常用邮件模板（仅在空表时写入）
+  const tplCount = (
+    db.prepare("SELECT COUNT(*) AS c FROM email_templates").get() as { c: number }
+  ).c;
+  if (tplCount === 0) {
+    const insTpl = db.prepare(
+      "INSERT INTO email_templates (name, subject, body) VALUES (?, ?, ?)"
+    );
+    insTpl.run(
+      "项目版本更新通知",
+      "【{{siteName}}】你兑换的项目「{{projectTitle}}」已更新",
+      "你好 {{nickname}}：\n\n你之前在 {{siteName}} 兑换的项目「{{projectTitle}}」已发布新版本，修复了若干问题并补充了资料。\n\n请登录「我的兑换」使用原有凭证重新下载最新版资源。\n\n如有部署或运行问题，欢迎随时在「我的兑换」中提交反馈。"
+    );
+    insTpl.run(
+      "毕业季 / 节日限时特惠",
+      "【{{siteName}}】限时特惠活动开启，精选项目直降！",
+      "你好 {{nickname}}：\n\n{{siteName}} 限时特惠活动现已开启，多款热门全栈/毕设源码项目限时直降。\n\n欢迎前往站点首页查看特价项目，感谢你的长期支持！"
+    );
+    insTpl.run(
+      "售后满意度回访",
+      "【{{siteName}}】使用体验回访：{{projectTitle}}",
+      "你好 {{nickname}}：\n\n感谢你兑换「{{projectTitle}}」。项目在本地部署运行还顺利吗？\n\n如果一切顺利，欢迎在项目详情页留下你的真实评价；若遇到任何链接或环境问题，可随时在「我的兑换」点击反馈，我们会尽快协助处理。"
+    );
+  }
 
   // —— 补充索引：覆盖后台列表筛选与前台列表排序，避免全表扫 ——
   // 必须放在上面的 ensureColumn 之后：这些索引依赖增量补齐的列。

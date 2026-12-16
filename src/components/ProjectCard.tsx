@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ProjectCardData } from "@/lib/projects";
+import { resolveProjectPrice } from "@/lib/promo";
 import ProjectCover from "@/components/ProjectCover";
 
 const categoryBadge = (slug: string, labels?: Record<string, string>) => {
@@ -17,6 +18,7 @@ export default function ProjectCard({
   categoryLabels?: Record<string, string>;
 }) {
   const badge = categoryBadge(project.category, categoryLabels);
+  const priceInfo = resolveProjectPrice(project);
 
   return (
     <Link
@@ -30,9 +32,23 @@ export default function ProjectCard({
         >
           {badge.label}
         </span>
-        {project.price && (
-          <span className="absolute right-3 top-3 z-10 rounded-md bg-white/90 px-2.5 py-1 text-xs font-bold text-primary shadow-sm">
-            {project.price}
+        {priceInfo.currentPrice && (
+          <span
+            className={`absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold shadow-sm ${
+              priceInfo.isPromoActive
+                ? "bg-red-600 text-white"
+                : "bg-white/90 text-primary"
+            }`}
+          >
+            {priceInfo.isPromoActive && (
+              <span className="text-[10px] font-medium opacity-90">特价</span>
+            )}
+            <span>{priceInfo.currentPrice}</span>
+            {priceInfo.originalPrice && (
+              <span className="text-[10px] font-normal line-through opacity-80">
+                {priceInfo.originalPrice}
+              </span>
+            )}
           </span>
         )}
       </div>

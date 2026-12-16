@@ -9,6 +9,8 @@ export type ReviewItem = {
   content: string;
   author_name: string;
   created_at: string;
+  admin_reply?: string | null;
+  admin_reply_at?: string | null;
 };
 
 export default function ProjectReviews({
@@ -152,6 +154,19 @@ export default function ProjectReviews({
               <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-ink-soft">
                 {r.content}
               </p>
+              {r.admin_reply && (
+                <div className="mt-2.5 rounded-lg border border-primary/20 bg-primary-soft/40 px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-primary">站长官方回复</span>
+                    {r.admin_reply_at && (
+                      <span className="text-muted">{r.admin_reply_at.slice(0, 10)}</span>
+                    )}
+                  </div>
+                  <p className="mt-1 whitespace-pre-line leading-relaxed text-ink-soft">
+                    {r.admin_reply}
+                  </p>
+                </div>
+              )}
             </div>
           ))}
         </div>

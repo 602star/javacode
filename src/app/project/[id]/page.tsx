@@ -36,6 +36,7 @@ import ShareLinkButton from "@/components/ShareLinkButton";
 import CopyButton from "@/components/CopyButton";
 import RenewalRequestButton from "@/components/RenewalRequestButton";
 import ProjectReviews, { type ReviewItem } from "@/components/ProjectReviews";
+import { resolveProjectPrice } from "@/lib/promo";
 import JsonLd from "@/components/JsonLd";
 
 export const dynamic = "force-dynamic";
@@ -367,7 +368,7 @@ export default async function ProjectPage({
   }>;
   const reviews = getDb()
     .prepare(
-      `SELECT id, rating, content, author_name, created_at
+      `SELECT id, rating, content, author_name, created_at, admin_reply, admin_reply_at
          FROM project_reviews
         WHERE project_id = ? AND status = 'published'
         ORDER BY id DESC LIMIT 20`
@@ -376,6 +377,7 @@ export default async function ProjectPage({
   const canReview = Boolean(
     user && grant && grant.user_id === user.id && !grant.revoked
   );
+  const priceInfo = resolveProjectPrice(project);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
@@ -403,11 +405,13 @@ export default async function ProjectPage({
                   ),
               }
             : {}),
-          ...(project.price
+          ...(priceInfo.currentPrice
             ? {
                 offers: {
                   "@type": "Offer",
-                  price: String(project.price).replace(/[^\d.]/g, "") || undefined,
+                  price:
+                    String(priceInfo.currentPrice).replace(/[^\d.]/g, "") ||
+                    undefined,
                   priceCurrency: "CNY",
                   availability: "https://schema.org/InStock",
                 },
@@ -490,10 +494,27 @@ export default async function ProjectPage({
               </div>
             ) : (
               <>
+                {priceInfo.isPromoActive && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50/80 px-4 py-2.5 text-xs">
+                    <div className="flex items-baseline gap-2">
+                      <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        {priceInfo.promoBadgeText || "限时特价"}
+                      </span>
+                      <span className="text-lg font-bold text-red-600">
+                        {priceInfo.currentPrice}
+                      </span>
+                      {priceInfo.originalPrice && (
+                        <span className="text-xs text-muted line-through">
+                          原价 {priceInfo.originalPrice}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
                 <PurchaseGuideModal
                   projectId={project.id}
                   projectTitle={project.title}
-                  price={project.price}
+                  price={priceInfo.currentPrice}
                   purchaseUrl={effectivePurchaseUrl}
                   wechatQr={settings.wechat_qr}
                   groupQr={settings.group_qr}

@@ -32,6 +32,8 @@ type ProjectRow = {
   category: string;
   views: number;
   price: string | null;
+  promo_price?: string | null;
+  promo_ends_at?: string | null;
   sort_order?: number;
   video_id: string | null;
   status: string;
@@ -60,6 +62,8 @@ const EMPTY_FORM = {
   summary: "",
   category: "featured",
   price: "",
+  promoPrice: "",
+  promoEndsAt: "",
   sortOrder: 0,
   tagsText: "",
   videoId: "",
@@ -218,6 +222,10 @@ export default function ProjectsManager({
       summary: p.summary,
       category: p.category,
       price: p.price ?? "",
+      promoPrice: p.promo_price ?? "",
+      promoEndsAt: p.promo_ends_at
+        ? p.promo_ends_at.replace(" ", "T").slice(0, 16)
+        : "",
       sortOrder: p.sort_order ?? 0,
       tagsText: (p.tags || []).join(", "),
       videoId: p.video_id ?? "",
@@ -252,6 +260,8 @@ export default function ProjectsManager({
       summary: p.summary,
       category: p.category,
       price: p.price ?? "",
+      promoPrice: "",
+      promoEndsAt: "",
       sortOrder: p.sort_order ?? 0,
       tagsText: (p.tags || []).join(", "),
       videoId: p.video_id ?? "",
@@ -500,6 +510,8 @@ export default function ProjectsManager({
       summary: form.summary,
       category: form.category,
       price: form.price || null,
+      promoPrice: form.promoPrice || null,
+      promoEndsAt: form.promoEndsAt || null,
       sortOrder: form.sortOrder,
       cover: form.cover || null,
       gallery: form.gallery,
@@ -1009,7 +1021,25 @@ export default function ProjectsManager({
                     {categories.find((c) => c.slug === p.category)?.label ??
                       p.category}
                   </td>
-                  <td className="px-4 py-3 text-ink-soft">{p.price || "—"}</td>
+                  <td className="px-4 py-3 text-ink-soft">
+                    {p.promo_price ? (
+                      <div className="flex flex-col">
+                        <span className="font-semibold text-red-600">
+                          {p.promo_price}
+                          <span className="ml-1 rounded bg-red-50 px-1 py-0.5 text-[10px] font-medium text-red-600">
+                            特价
+                          </span>
+                        </span>
+                        {p.price && (
+                          <span className="text-[11px] text-muted line-through">
+                            {p.price}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      p.price || "—"
+                    )}
+                  </td>
                   <td className="px-4 py-3">
                     {(() => {
                       const fCount = normalizeDeliveryFiles(
@@ -1438,13 +1468,37 @@ export default function ProjectsManager({
                 </div>
                 <div>
                   <label htmlFor="pm-price" className="mb-1 block text-sm font-medium text-ink">
-                    价格
+                    常规售价 <span className="font-normal text-muted">（特价时显示为划线原价）</span>
                   </label>
                   <input
                     id="pm-price"
                     value={form.price}
                     onChange={(e) => setForm({ ...form, price: e.target.value })}
+                    placeholder="如 ¥199"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pm-promo-price" className="mb-1 block text-sm font-medium text-ink">
+                    限时活动价 <span className="font-normal text-muted">（选填，留空不打折）</span>
+                  </label>
+                  <input
+                    id="pm-promo-price"
+                    value={form.promoPrice}
+                    onChange={(e) => setForm({ ...form, promoPrice: e.target.value })}
                     placeholder="如 ¥99"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pm-promo-ends" className="mb-1 block text-sm font-medium text-ink">
+                    特价截止时间 <span className="font-normal text-muted">（选填，到期自动恢复原价）</span>
+                  </label>
+                  <input
+                    id="pm-promo-ends"
+                    type="datetime-local"
+                    value={form.promoEndsAt}
+                    onChange={(e) => setForm({ ...form, promoEndsAt: e.target.value })}
                     className={inputCls}
                   />
                 </div>

@@ -1,0 +1,501 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+
+type IssueRow = {
+  id: number;
+  grant_id: number;
+  project_id: string;
+  project_title: string | null;
+  user_id: number | null;
+  user_nickname: string | null;
+  email: string | null;
+  issue_type: string;
+  description: string;
+  status: "open" | "resolved" | "closed";
+  admin_note: string | null;
+  handled_by: string | null;
+  handled_at: string | null;
+  created_at: string;
+};
+
+type Summary = {
+  total: number;
+  open: number;
+  resolved: number;
+  closed: number;
+};
+
+const ISSUE_TYPE_META: Record<string, { label: string; cls: string }> = {
+  broken_link: { label: "链接失效", cls: "bg-red-100 text-red-700" },
+  extract_code: { label: "提取码/缺文件", cls: "bg-amber-100 text-amber-800" },
+  run_error: { label: "运行/环境报错", cls: "bg-blue-100 text-blue-700" },
+  other: { label: "其他售后", cls: "bg-line text-ink-soft" },
+};
+
+const STATUS_META: Record<string, { label: string; cls: string }> = {
+  open: { label: "待处理", cls: "bg-red-100 text-red-700" },
+  resolved: { label: "已解决", cls: "bg-success/10 text-success" },
+  closed: { label: "已关闭", cls: "bg-line text-muted" },
+};
+
+const PAGE_SIZE = 20;
+
+export default function IssuesManager() {
+  const [issues, setIssues] = useState<IssueRow[]>([]);
+  const [projects, setProjects] = useState<Array<{ id: string; title: string }>>([]);
+  const [summary, setSummary] = useState<Summary>({
+    total: 0,
+    open: 0,
+    resolved: 0,
+    closed: 0,
+  });
+  const [total, setTotal] = useState(0);
+  const [statusFilter, setStatusFilter] = useState("open");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [projectFilter, setProjectFilter] = useState("");
+  const [q, setQ] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [page, setPage] = useState(1);
+
+  const [activeIssue, setActiveIssue] = useState<IssueRow | null>(null);
+  const [noteInput, setNoteInput] = useState("");
+  const [notifyUser, setNotifyUser] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const { loading, refresh } = useFetchOnMount(
+    async () => {
+      const params = new URLSearchParams();
+      if (statusFilter) params.set("status", statusFilter);
+      if (typeFilter) params.set("issueType", typeFilter);
+      if (projectFilter) params.set("projectId", projectFilter);
+      if (q) params.set("q", q);
+      params.set("page", String(page));
+      params.set("pageSize", String(PAGE_SIZE));
+      const res = await fetch(`/api/admin/issues?${params.toString()}`);
+      return await res.json();
+    },
+    [statusFilter, typeFilter, projectFilter, q, page],
+    (data: {
+      issues?: IssueRow[];
+      total?: number;
+      summary?: Summary;
+      projects?: Array<{ id: string; title: string }>;
+    }) => {
+      setIssues(data.issues || []);
+      setTotal(data.total || 0);
+      if (data.summary) setSummary(data.summary);
+      if (data.projects) setProjects(data.projects);
+    }
+  );
+
+  const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
+
+  function openHandleModal(item: IssueRow) {
+    setActiveIssue(item);
+    setNoteInput(item.admin_note || "");
+    setNotifyUser(Boolean(item.email));
+  }
+
+  async function submitUpdate(nextStatus: "open" | "resolved" | "closed") {
+    if (!activeIssue) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/admin/issues/${activeIssue.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: nextStatus,
+          adminNote: noteInput,
+          notifyUser: nextStatus !== "open" ? notifyUser : false,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setNotice({
+          ok: true,
+          text: `工单 #${activeIssue.id} 已更新为「${STATUS_META[nextStatus].label}」${d.mailSent ? "，并已发送邮件回复买家" : ""}`,
+        });
+        setActiveIssue(null);
+        refresh();
+      } else {
+        setNotice({ ok: false, text: d.error || "更新失败" });
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function quickStatus(item: IssueRow, nextStatus: "open" | "resolved" | "closed") {
+    const res = await fetch(`/api/admin/issues/${item.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status: nextStatus,
+        notifyUser: false,
+      }),
+    });
+    if (res.ok) {
+      setNotice({
+        ok: true,
+        text: `工单 #${item.id} 状态已更新为「${STATUS_META[nextStatus].label}」`,
+      });
+      refresh();
+    }
+  }
+
+  async function removeIssue(item: IssueRow) {
+    if (!confirm(`确定删除工单 #${item.id}？此操作不可恢复。`)) return;
+    const res = await fetch(`/api/admin/issues/${item.id}`, { method: "DELETE" });
+    if (res.ok) {
+      setNotice({ ok: true, text: `已删除工单 #${item.id}` });
+      refresh();
+    }
+  }
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-ink">
+            售后工单中心
+          </h1>
+          <p className="mt-1 text-sm text-muted">
+            处理已购买家上报的链接失效、提取码错误、运行报错等交付问题，支持一键邮件回复
+          </p>
+        </div>
+      </div>
+
+      {/* 顶部状态汇总卡片 */}
+      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          { key: "open", label: "待处理", count: summary.open, accent: "text-red-600" },
+          { key: "resolved", label: "已解决", count: summary.resolved, accent: "text-success" },
+          { key: "closed", label: "已关闭", count: summary.closed, accent: "text-muted" },
+          { key: "", label: "全部工单", count: summary.total, accent: "text-ink" },
+        ].map((card) => {
+          const active = statusFilter === card.key;
+          return (
+            <button
+              key={card.key || "all"}
+              type="button"
+              onClick={() => {
+                setStatusFilter(card.key);
+                setPage(1);
+              }}
+              className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                active
+                  ? "border-primary bg-primary-soft/50"
+                  : "border-line bg-surface hover:border-primary/50"
+              }`}
+            >
+              <div className="text-xs text-muted">{card.label}</div>
+              <div className={`mt-1 text-2xl font-bold ${card.accent}`}>
+                {card.count}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {notice && (
+        <div
+          className={`mt-4 rounded-xl border px-4 py-2.5 text-sm ${
+            notice.ok
+              ? "border-success/30 bg-success/10 text-success"
+              : "border-red-300 bg-red-50 text-red-600"
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {/* 筛选栏 */}
+      <div className="mt-5 flex flex-wrap items-center gap-2">
+        <select
+          value={typeFilter}
+          onChange={(e) => {
+            setTypeFilter(e.target.value);
+            setPage(1);
+          }}
+          className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink outline-none focus:border-primary"
+        >
+          <option value="">全部问题类型</option>
+          <option value="broken_link">链接失效</option>
+          <option value="extract_code">提取码/缺文件</option>
+          <option value="run_error">运行/环境报错</option>
+          <option value="other">其他售后</option>
+        </select>
+
+        <select
+          value={projectFilter}
+          onChange={(e) => {
+            setProjectFilter(e.target.value);
+            setPage(1);
+          }}
+          className="max-w-[220px] rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink outline-none focus:border-primary"
+        >
+          <option value="">全部项目</option>
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.title}
+            </option>
+          ))}
+        </select>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setQ(searchInput.trim());
+            setPage(1);
+          }}
+          className="flex items-center gap-1.5"
+        >
+          <input
+            type="text"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="搜邮箱 / 问题描述 / 备注..."
+            className="w-52 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink outline-none focus:border-primary"
+          />
+          <button
+            type="submit"
+            className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-white hover:bg-primary/90"
+          >
+            搜索
+          </button>
+          {q && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchInput("");
+                setQ("");
+                setPage(1);
+              }}
+              className="rounded-lg border border-line px-2.5 py-1.5 text-xs text-muted hover:text-ink"
+            >
+              清空
+            </button>
+          )}
+        </form>
+      </div>
+
+      {/* 工单列表 */}
+      <div className="mt-4 space-y-3">
+        {loading ? (
+          <div className="rounded-2xl border border-line bg-surface p-10 text-center text-sm text-muted">
+            加载中...
+          </div>
+        ) : issues.length === 0 ? (
+          <div className="rounded-2xl border border-line bg-surface p-10 text-center text-sm text-muted">
+            暂无符合条件的售后工单
+          </div>
+        ) : (
+          issues.map((item) => {
+            const typeMeta = ISSUE_TYPE_META[item.issue_type] || ISSUE_TYPE_META.other;
+            const statusMeta = STATUS_META[item.status] || STATUS_META.open;
+            return (
+              <div
+                key={item.id}
+                className="rounded-2xl border border-line bg-surface p-4 transition-colors hover:border-primary/40"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-mono text-muted">#{item.id}</span>
+                      <span className={`rounded-md px-2 py-0.5 font-medium ${statusMeta.cls}`}>
+                        {statusMeta.label}
+                      </span>
+                      <span className={`rounded-md px-2 py-0.5 font-medium ${typeMeta.cls}`}>
+                        {typeMeta.label}
+                      </span>
+                      <Link
+                        href={`/project/${item.project_id}`}
+                        target="_blank"
+                        className="font-medium text-ink hover:text-primary hover:underline"
+                      >
+                        {item.project_title || item.project_id}
+                      </Link>
+                      <span className="text-muted">·</span>
+                      {item.user_id ? (
+                        <Link
+                          href={`/admin/users/${item.user_id}`}
+                          className="text-primary hover:underline"
+                        >
+                          {item.user_nickname || item.email || `用户 #${item.user_id}`}
+                        </Link>
+                      ) : (
+                        <span className="text-muted">{item.email || "匿名"}</span>
+                      )}
+                      <span className="text-muted">· 凭证 #{item.grant_id}</span>
+                      <span className="text-muted">· {item.created_at}</span>
+                    </div>
+
+                    <p className="whitespace-pre-wrap text-sm text-ink">
+                      {item.description}
+                    </p>
+
+                    {item.admin_note && (
+                      <div className="rounded-xl border border-line bg-bg px-3 py-2 text-xs text-ink-soft">
+                        <span className="font-medium text-ink">处理备注：</span>
+                        {item.admin_note}
+                        {item.handled_by && (
+                          <span className="ml-2 text-muted">
+                            （{item.handled_by} · {item.handled_at}）
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openHandleModal(item)}
+                      className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-white hover:bg-primary/90"
+                    >
+                      {item.status === "open" ? "处理并回复" : "编辑备注"}
+                    </button>
+                    {item.status !== "open" && (
+                      <button
+                        type="button"
+                        onClick={() => quickStatus(item, "open")}
+                        className="rounded-lg border border-line px-2.5 py-1.5 text-xs text-ink-soft hover:border-primary hover:text-primary"
+                      >
+                        重新打开
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => removeIssue(item)}
+                      className="rounded-lg border border-line px-2.5 py-1.5 text-xs text-muted hover:border-red-300 hover:text-red-600"
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* 分页 */}
+      {totalPages > 1 && (
+        <div className="mt-4 flex items-center justify-between text-xs text-muted">
+          <span>
+            共 {total} 条，第 {page} / {totalPages} 页
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="rounded-lg border border-line px-3 py-1 hover:border-primary disabled:opacity-40"
+            >
+              上一页
+            </button>
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="rounded-lg border border-line px-3 py-1 hover:border-primary disabled:opacity-40"
+            >
+              下一页
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 处理弹窗 */}
+      {activeIssue && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => !saving && setActiveIssue(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-line bg-surface p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-ink">
+                处理售后工单 #{activeIssue.id}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActiveIssue(null)}
+                className="text-sm text-muted hover:text-ink"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mt-3 rounded-xl bg-bg p-3 text-xs text-ink-soft">
+              <div className="font-medium text-ink">
+                {activeIssue.project_title || activeIssue.project_id} ·{" "}
+                {activeIssue.email || "无邮箱"}
+              </div>
+              <p className="mt-1 whitespace-pre-wrap">{activeIssue.description}</p>
+            </div>
+
+            <div className="mt-4">
+              <label className="block text-xs font-medium text-ink">
+                处理备注 / 回复内容
+              </label>
+              <textarea
+                rows={4}
+                value={noteInput}
+                onChange={(e) => setNoteInput(e.target.value)}
+                placeholder="例如：已重新补传百度网盘链接并更新提取码，请在「我的兑换」重新点击下载。"
+                className="mt-1.5 w-full rounded-xl border border-line bg-bg px-3 py-2 text-sm text-ink outline-none focus:border-primary"
+              />
+            </div>
+
+            {activeIssue.email && (
+              <label className="mt-3 flex items-center gap-2 text-xs text-ink-soft">
+                <input
+                  type="checkbox"
+                  checked={notifyUser}
+                  onChange={(e) => setNotifyUser(e.target.checked)}
+                  className="rounded border-line"
+                />
+                同时发送邮件通知买家（{activeIssue.email}）
+              </label>
+            )}
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setActiveIssue(null)}
+                className="rounded-lg border border-line px-3.5 py-2 text-xs text-ink-soft hover:text-ink"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => submitUpdate("closed")}
+                className="rounded-lg border border-line px-3.5 py-2 text-xs font-medium text-ink-soft hover:border-amber-400 hover:text-amber-700 disabled:opacity-40"
+              >
+                标记关闭
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => submitUpdate("resolved")}
+                className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white hover:bg-primary/90 disabled:opacity-40"
+              >
+                {saving ? "保存中..." : "标记已解决"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

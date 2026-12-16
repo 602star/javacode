@@ -9,6 +9,7 @@ type UserRow = {
   email: string;
   nickname: string | null;
   status: string;
+  admin_note?: string | null;
   created_at: string;
   last_login_at: string | null;
   grant_count: number;
@@ -111,8 +112,8 @@ export default function UsersManager() {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="搜索邮箱 / 昵称"
-            aria-label="搜索用户（邮箱或昵称）"
+            placeholder="搜索邮箱 / 昵称 / 备注"
+            aria-label="搜索用户（邮箱、昵称或备注）"
             className="w-52 rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
           <button
@@ -162,6 +163,14 @@ export default function UsersManager() {
                     <div className="font-medium text-ink">{u.email}</div>
                     {u.nickname && (
                       <div className="mt-0.5 text-xs text-muted">{u.nickname}</div>
+                    )}
+                    {u.admin_note && (
+                      <div
+                        className="mt-1 max-w-[260px] truncate rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-800"
+                        title={u.admin_note}
+                      >
+                        📝 {u.admin_note}
+                      </div>
                     )}
                   </td>
                   <td className="px-4 py-3 text-ink-soft">

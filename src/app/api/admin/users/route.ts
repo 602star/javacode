@@ -22,8 +22,8 @@ export async function GET(req: NextRequest) {
   let where = "WHERE 1=1";
   const args: string[] = [];
   if (q) {
-    where += " AND (u.email LIKE ? OR u.nickname LIKE ?)";
-    args.push(`%${q}%`, `%${q}%`);
+    where += " AND (u.email LIKE ? OR u.nickname LIKE ? OR u.admin_note LIKE ?)";
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`);
   }
   if (status === "active" || status === "banned") {
     where += " AND u.status = ?";
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
   if (isCsv) {
     const rows = db
       .prepare(
-        `SELECT u.id, u.email, u.nickname, u.status, u.created_at, u.last_login_at,
+        `SELECT u.id, u.email, u.nickname, u.status, u.admin_note, u.created_at, u.last_login_at,
                 (SELECT COUNT(*) FROM access_grants g WHERE g.user_id = u.id) AS grant_count
            FROM users u
            ${where}
@@ -45,19 +45,21 @@ export async function GET(req: NextRequest) {
       email: string;
       nickname: string | null;
       status: string;
+      admin_note: string | null;
       created_at: string;
       last_login_at: string | null;
       grant_count: number;
     }>;
 
     const csv = buildCsv(
-      ["ID", "邮箱", "昵称", "状态", "凭证数", "注册时间", "最近登录"],
+      ["ID", "邮箱", "昵称", "状态", "凭证数", "客服备注", "注册时间", "最近登录"],
       rows.map((r) => [
         r.id,
         r.email,
         r.nickname ?? "",
         r.status === "active" ? "正常" : "已禁用",
         r.grant_count,
+        r.admin_note ?? "",
         r.created_at,
         r.last_login_at ?? "",
       ])
@@ -73,7 +75,7 @@ export async function GET(req: NextRequest) {
 
   const users = db
     .prepare(
-      `SELECT u.id, u.email, u.nickname, u.status, u.created_at, u.last_login_at,
+      `SELECT u.id, u.email, u.nickname, u.status, u.admin_note, u.created_at, u.last_login_at,
               (SELECT COUNT(*) FROM access_grants g WHERE g.user_id = u.id) AS grant_count,
               (SELECT COUNT(*) FROM access_grants g
                 WHERE g.user_id = u.id AND g.revoked = 0) AS active_grant_count

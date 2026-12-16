@@ -28,7 +28,7 @@ export async function GET(
   const db = getDb();
   const user = db
     .prepare(
-      `SELECT id, email, nickname, status, created_at, last_login_at
+      `SELECT id, email, nickname, status, admin_note, created_at, last_login_at
        FROM users WHERE id = ?`
     )
     .get(userId) as
@@ -37,6 +37,7 @@ export async function GET(
         email: string;
         nickname: string | null;
         status: string;
+        admin_note: string | null;
         created_at: string;
         last_login_at: string | null;
       }
@@ -86,6 +87,41 @@ export async function GET(
     )
     .all(userId, PER_SECTION);
 
+  // 收藏列表
+  const favorites = db
+    .prepare(
+      `SELECT f.project_id, p.title AS project_title, p.price, p.status AS project_status, f.created_at
+         FROM user_favorites f
+         LEFT JOIN projects p ON p.id = f.project_id
+        WHERE f.user_id = ?
+        ORDER BY f.created_at DESC LIMIT ?`
+    )
+    .all(userId, PER_SECTION);
+
+  // 评价记录
+  const reviews = db
+    .prepare(
+      `SELECT r.id, r.project_id, p.title AS project_title, r.rating, r.content, r.status,
+              r.admin_reply, r.created_at
+         FROM project_reviews r
+         LEFT JOIN projects p ON p.id = r.project_id
+        WHERE r.user_id = ?
+        ORDER BY r.id DESC LIMIT ?`
+    )
+    .all(userId, PER_SECTION);
+
+  // 售后反馈记录
+  const issues = db
+    .prepare(
+      `SELECT i.id, i.grant_id, i.project_id, p.title AS project_title, i.issue_type,
+              i.description, i.status, i.admin_note, i.created_at, i.handled_at
+         FROM delivery_issue_reports i
+         LEFT JOIN projects p ON p.id = i.project_id
+        WHERE i.user_id = ? OR i.email = ?
+        ORDER BY i.id DESC LIMIT ?`
+    )
+    .all(userId, user.email, PER_SECTION);
+
   // 汇总计数（不受 PER_SECTION 限制）
   const counts = {
     redeems: (
@@ -103,6 +139,23 @@ export async function GET(
         .prepare("SELECT COUNT(*) AS c FROM access_grants WHERE user_id = ?")
         .get(userId) as { c: number }
     ).c,
+    favorites: (
+      db
+        .prepare("SELECT COUNT(*) AS c FROM user_favorites WHERE user_id = ?")
+        .get(userId) as { c: number }
+    ).c,
+    reviews: (
+      db
+        .prepare("SELECT COUNT(*) AS c FROM project_reviews WHERE user_id = ?")
+        .get(userId) as { c: number }
+    ).c,
+    issues: (
+      db
+        .prepare(
+          "SELECT COUNT(*) AS c FROM delivery_issue_reports WHERE user_id = ? OR email = ?"
+        )
+        .get(userId, user.email) as { c: number }
+    ).c,
   };
 
   return NextResponse.json({
@@ -110,11 +163,17 @@ export async function GET(
     redeems,
     downloads,
     grants,
+    favorites,
+    reviews,
+    issues,
     counts,
     truncated: {
       redeems: counts.redeems > PER_SECTION,
       downloads: counts.downloads > PER_SECTION,
       grants: counts.grants > PER_SECTION,
+      favorites: counts.favorites > PER_SECTION,
+      reviews: counts.reviews > PER_SECTION,
+      issues: counts.issues > PER_SECTION,
     },
   });
 }
@@ -140,7 +199,7 @@ export async function PATCH(
     return NextResponse.json({ error: "无效的用户 ID" }, { status: 400 });
   }
 
-  let body: { status?: string; action?: string };
+  let body: { status?: string; action?: string; adminNote?: string };
   try {
     body = await req.json();
   } catch {
@@ -153,6 +212,25 @@ export async function PATCH(
     .get(userId) as { id: number; email: string } | undefined;
   if (!row) {
     return NextResponse.json({ error: "用户不存在" }, { status: 404 });
+  }
+
+  // 更新客服内部备注（仅后台可见）
+  if (body.action === "update_note") {
+    const adminNote = String(body.adminNote ?? "").trim().slice(0, 1000) || null;
+    db.prepare("UPDATE users SET admin_note = ? WHERE id = ?").run(
+      adminNote,
+      userId
+    );
+    logAdmin(
+      session,
+      "user.update_note",
+      row.email,
+      adminNote
+        ? `更新用户「${row.email}」客服内部备注`
+        : `清空用户「${row.email}」客服内部备注`,
+      getClientIp(req)
+    );
+    return NextResponse.json({ ok: true, adminNote });
   }
 
   // 管理员重置前台用户密码（无 SMTP 时的售后兜底，自动递增 token_version 踢掉旧会话）

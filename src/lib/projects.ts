@@ -18,6 +18,8 @@ export type Project = {
   category: string; // 分类 slug（可后台维护，故不用字面量联合类型）
   views: number;
   price?: string; // 如 "¥99"
+  promoPrice?: string; // 限时活动价，如 "¥69"
+  promoEndsAt?: string; // 限时活动截止时间，如 "2026-12-31 23:59:59"
   sortOrder?: number; // 排序权重，越大越靠前（置顶）
   updatedAt: string;
   videoId?: string; // B 站视频编号，可选
@@ -47,6 +49,8 @@ type ProjectRow = {
   category: string;
   views: number;
   price: string | null;
+  promo_price?: string | null;
+  promo_ends_at?: string | null;
   sort_order?: number | null;
   difficulty?: string | null;
   video_id: string | null;
@@ -91,6 +95,8 @@ function rowToProject(row: ProjectRow): Project {
     category: row.category || "featured",
     views: row.views,
     price: row.price ?? undefined,
+    promoPrice: row.promo_price ?? undefined,
+    promoEndsAt: row.promo_ends_at ?? undefined,
     sortOrder: row.sort_order ?? 0,
     updatedAt: row.updated_at,
     videoId: row.video_id ?? undefined,
@@ -189,6 +195,8 @@ export type ProjectCardData = Pick<
   | "category"
   | "views"
   | "price"
+  | "promoPrice"
+  | "promoEndsAt"
   | "updatedAt"
 > & {
   sortOrder?: number;
@@ -202,7 +210,7 @@ export type ProjectCardData = Pick<
 };
 
 const CARD_COLUMNS =
-  "id, title, summary, cover, tags, category, views, price, sort_order, demo_url, video_id, updated_at, " +
+  "id, title, summary, cover, tags, category, views, price, promo_price, promo_ends_at, sort_order, demo_url, video_id, updated_at, " +
   "json_extract(detail, '$.difficulty') AS difficulty, " +
   "json_extract(detail, '$.techStack') AS detail_tech_stack, " +
   "json_extract(detail, '$.versions') AS detail_versions, " +
@@ -260,6 +268,8 @@ function rowToCard(row: CardRow): ProjectCardData {
     category: row.category || "featured",
     views: row.views ?? 0,
     price: row.price ?? undefined,
+    promoPrice: row.promo_price ?? undefined,
+    promoEndsAt: row.promo_ends_at ?? undefined,
     sortOrder: Number(row.sort_order) || 0,
     hasDemo: Boolean(row.demo_url && String(row.demo_url).trim()),
     hasVideo: Boolean(row.video_id && String(row.video_id).trim()),
