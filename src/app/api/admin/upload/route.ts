@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
@@ -60,8 +60,9 @@ function detectImageExt(buf: Buffer): string | null {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   let form: FormData;
   try {

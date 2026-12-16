@@ -14,6 +14,7 @@ import { sendMail } from "@/lib/mailer";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 import { appendDateRange } from "@/lib/date-filter";
+import { buildCsv, csvResponse } from "@/lib/csv";
 
 export async function GET(req: NextRequest) {
   const session = await requireAdmin();
@@ -23,6 +24,8 @@ export async function GET(req: NextRequest) {
   const status = req.nextUrl.searchParams.get("status") ?? "";
   const projectId = (req.nextUrl.searchParams.get("projectId") ?? "").trim();
   const source = (req.nextUrl.searchParams.get("source") ?? "").trim();
+  const sort = (req.nextUrl.searchParams.get("sort") ?? "").trim();
+  const isCsv = req.nextUrl.searchParams.get("export") === "csv";
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
   const pageSize = Math.min(
     Math.max(Number(req.nextUrl.searchParams.get("pageSize") ?? 20) || 20, 1),
@@ -75,11 +78,53 @@ export async function GET(req: NextRequest) {
   const base =
     "FROM access_grants g LEFT JOIN projects p ON p.id = g.project_id LEFT JOIN users u ON u.id = g.user_id";
 
+  if (isCsv) {
+    const rows = db
+      .prepare(
+        `SELECT g.id, p.title AS project_title, g.project_id, COALESCE(u.email, g.email) AS user_email,
+                g.code, g.source, g.download_count, g.max_downloads, g.expires_at, g.created_at,
+                CASE
+                  WHEN g.revoked = 1 THEN '已撤销'
+                  WHEN g.expires_at IS NOT NULL AND g.expires_at <= datetime('now','localtime') THEN '已过期'
+                  WHEN ${hasExhaustedItemExpr} THEN '次数用尽'
+                  ELSE '有效'
+                END AS status_label
+         ${base} ${where}
+         ORDER BY g.id DESC
+         LIMIT 10000`
+      )
+      .all(...args) as Array<Record<string, unknown>>;
+
+    const csv = buildCsv(
+      ["ID", "项目", "归属邮箱", "来源码", "来源", "状态", "已下载", "上限", "过期时间", "创建时间"],
+      rows.map((r) => [
+        r.id,
+        r.project_title ?? r.project_id ?? "",
+        r.user_email ?? "访客",
+        r.code ?? "",
+        r.source === "manual" ? "后台手发" : "兑换码核销",
+        r.status_label ?? "",
+        r.download_count ?? 0,
+        Number(r.max_downloads ?? 0) > 0 ? r.max_downloads : "不限",
+        r.expires_at ?? "永久",
+        r.created_at ?? "",
+      ])
+    );
+    return csvResponse(csv, "交付凭证.csv");
+  }
+
   const total = (
     db.prepare(`SELECT COUNT(*) AS c ${base} ${where}`).get(...args) as {
       c: number;
     }
   ).c;
+
+  const orderBy =
+    sort === "downloads_desc"
+      ? "g.download_count DESC, g.id DESC"
+      : sort === "expires_asc"
+        ? "CASE WHEN g.expires_at IS NULL THEN 1 ELSE 0 END, g.expires_at ASC, g.id DESC"
+        : "g.id DESC";
 
   const grants = db
     .prepare(
@@ -95,12 +140,107 @@ export async function GET(req: NextRequest) {
                 ELSE 'active'
               END AS status
        ${base} ${where}
-       ORDER BY g.id DESC
+       ORDER BY ${orderBy}
        LIMIT ? OFFSET ?`
     )
     .all(...args, pageSize, (page - 1) * pageSize);
 
   return NextResponse.json({ grants, total, page, pageSize });
+}
+
+/** 批量操作交付凭证（撤销 / 恢复 / 延期 / 重置次数） */
+export async function PATCH(req: NextRequest) {
+  const session = await requireAdmin();
+  if (!session) return unauthorized();
+
+  let body: { ids?: unknown[]; action?: string; days?: number };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
+  }
+
+  const ids = Array.isArray(body.ids)
+    ? Array.from(
+        new Set(
+          body.ids
+            .map((x) => Math.floor(Number(x)))
+            .filter((n) => Number.isFinite(n) && n > 0)
+        )
+      ).slice(0, 200)
+    : [];
+
+  if (ids.length === 0) {
+    return NextResponse.json({ error: "请先勾选要操作的凭证" }, { status: 400 });
+  }
+
+  const action = body.action;
+  const db = getDb();
+  const placeholders = ids.map(() => "?").join(",");
+
+  if (action === "revoke" || action === "restore") {
+    const val = action === "revoke" ? 1 : 0;
+    const r = db
+      .prepare(`UPDATE access_grants SET revoked = ? WHERE id IN (${placeholders})`)
+      .run(val, ...ids);
+    logAdmin(
+      session,
+      action === "revoke" ? "grant.bulk_revoke" : "grant.bulk_restore",
+      `${r.changes} 条`,
+      `批量${action === "revoke" ? "撤销" : "恢复"} ${r.changes} 条交付凭证`,
+      getClientIp(req)
+    );
+    return NextResponse.json({ ok: true, updated: r.changes });
+  }
+
+  if (action === "reset_count") {
+    const updated = db.transaction(() => {
+      db.prepare(
+        `DELETE FROM grant_item_downloads WHERE grant_id IN (${placeholders})`
+      ).run(...ids);
+      return db
+        .prepare(
+          `UPDATE access_grants SET download_count = 0 WHERE id IN (${placeholders})`
+        )
+        .run(...ids).changes;
+    })();
+    logAdmin(
+      session,
+      "grant.bulk_reset_count",
+      `${updated} 条`,
+      `批量重置 ${updated} 条交付凭证的下载次数`,
+      getClientIp(req)
+    );
+    return NextResponse.json({ ok: true, updated });
+  }
+
+  if (action === "extend") {
+    const days = Math.min(Math.max(Math.floor(Number(body.days) || 30), 1), 3650);
+    const r = db
+      .prepare(
+        `UPDATE access_grants
+            SET expires_at = datetime(
+              CASE
+                WHEN expires_at IS NOT NULL AND expires_at > datetime('now','localtime')
+                THEN expires_at
+                ELSE datetime('now','localtime')
+              END,
+              '+' || ? || ' days'
+            )
+          WHERE id IN (${placeholders})`
+      )
+      .run(days, ...ids);
+    logAdmin(
+      session,
+      "grant.bulk_extend",
+      `${r.changes} 条`,
+      `批量延长 ${r.changes} 条交付凭证有效期 ${days} 天`,
+      getClientIp(req)
+    );
+    return NextResponse.json({ ok: true, updated: r.changes });
+  }
+
+  return NextResponse.json({ error: "不支持的批量操作" }, { status: 400 });
 }
 
 /** 后台手动发放交付凭证（用于微信直购、售后补发、内测赠送） */

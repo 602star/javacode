@@ -4,6 +4,13 @@ import { useState } from "react";
 import Link from "next/link";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
+import AdminPagination from "@/components/admin/AdminPagination";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
+import {
+  readUrlInt,
+  readUrlParam,
+  useSyncUrlParams,
+} from "@/lib/use-admin-url-sync";
 
 type ReviewRow = {
   id: number;
@@ -29,9 +36,8 @@ type Summary = {
   avg_rating: number | null;
 };
 
-const PAGE_SIZE = 20;
-
 export default function ReviewsManager() {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [reviews, setReviews] = useState<ReviewRow[]>([]);
   const [projects, setProjects] = useState<Array<{ id: string; title: string }>>([]);
   const [summary, setSummary] = useState<Summary>({
@@ -42,19 +48,32 @@ export default function ReviewsManager() {
     avg_rating: null,
   });
   const [total, setTotal] = useState(0);
-  const [statusFilter, setStatusFilter] = useState("");
-  const [ratingFilter, setRatingFilter] = useState("");
-  const [projectFilter, setProjectFilter] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [q, setQ] = useState("");
-  const [searchInput, setSearchInput] = useState("");
-  const [page, setPage] = useState(1);
+  const [statusFilter, setStatusFilter] = useState(() => readUrlParam("status"));
+  const [ratingFilter, setRatingFilter] = useState(() => readUrlParam("rating"));
+  const [projectFilter, setProjectFilter] = useState(() => readUrlParam("projectId"));
+  const [from, setFrom] = useState(() => readUrlParam("from"));
+  const [to, setTo] = useState(() => readUrlParam("to"));
+  const [q, setQ] = useState(() => readUrlParam("q"));
+  const [searchInput, setSearchInput] = useState(() => readUrlParam("q"));
+  const [page, setPage] = useState(() => readUrlInt("page", 1));
+  const [pageSize, setPageSize] = useState(() => readUrlInt("pageSize", 20));
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const [replyTarget, setReplyTarget] = useState<ReviewRow | null>(null);
   const [replyText, setReplyText] = useState("");
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useSyncUrlParams({
+    status: statusFilter,
+    rating: ratingFilter,
+    projectId: projectFilter,
+    from,
+    to,
+    q,
+    page,
+    pageSize,
+  });
 
   const { loading, refresh } = useFetchOnMount(
     async () => {
@@ -66,11 +85,11 @@ export default function ReviewsManager() {
       if (to) params.set("to", to);
       if (q) params.set("q", q);
       params.set("page", String(page));
-      params.set("pageSize", String(PAGE_SIZE));
+      params.set("pageSize", String(pageSize));
       const res = await fetch(`/api/admin/reviews?${params.toString()}`);
       return await res.json();
     },
-    [statusFilter, ratingFilter, projectFilter, from, to, q, page],
+    [statusFilter, ratingFilter, projectFilter, from, to, q, page, pageSize],
     (data: {
       reviews?: ReviewRow[];
       total?: number;
@@ -79,12 +98,56 @@ export default function ReviewsManager() {
     }) => {
       setReviews(data.reviews || []);
       setTotal(data.total || 0);
+      setSelectedIds([]);
       if (data.summary) setSummary(data.summary);
       if (data.projects) setProjects(data.projects);
     }
   );
 
-  const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
+  const exportParams = new URLSearchParams({ export: "csv" });
+  if (statusFilter) exportParams.set("status", statusFilter);
+  if (ratingFilter) exportParams.set("rating", ratingFilter);
+  if (projectFilter) exportParams.set("projectId", projectFilter);
+  if (from) exportParams.set("from", from);
+  if (to) exportParams.set("to", to);
+  if (q) exportParams.set("q", q);
+
+  function toggleSelect(id: number) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  async function bulkAction(action: "hide" | "publish" | "delete") {
+    if (selectedIds.length === 0) return;
+    const label =
+      action === "hide" ? "隐藏" : action === "publish" ? "恢复展示" : "永久删除";
+    const ok = await confirmDialog({
+      title: `批量${label}评价`,
+      message: `确定对已勾选的 ${selectedIds.length} 条评价执行「${label}」？`,
+      danger: action === "delete",
+      confirmText: label,
+    });
+    if (!ok) return;
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/admin/reviews", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedIds, action }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast(`已批量${label} ${d.updated ?? selectedIds.length} 条评价`);
+        setSelectedIds([]);
+        refresh();
+      } else {
+        toast(d.error || "批量操作失败", "error");
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   async function toggleStatus(r: ReviewRow) {
     const next = r.status === "published" ? "hidden" : "published";
@@ -94,20 +157,16 @@ export default function ReviewsManager() {
       body: JSON.stringify({ status: next }),
     });
     if (res.ok) {
-      setNotice({
-        ok: true,
-        text: `评价 #${r.id} 已${next === "hidden" ? "隐藏（前台不可见）" : "恢复展示"}`,
-      });
+      toast(`评价 #${r.id} 已${next === "hidden" ? "隐藏（前台不可见）" : "恢复展示"}`);
       refresh();
     } else {
-      setNotice({ ok: false, text: "更新状态失败" });
+      toast("更新状态失败", "error");
     }
   }
 
   async function saveReply() {
     if (!replyTarget) return;
     setSaving(true);
-    setNotice(null);
     try {
       const res = await fetch(`/api/admin/reviews/${replyTarget.id}`, {
         method: "PATCH",
@@ -115,16 +174,15 @@ export default function ReviewsManager() {
         body: JSON.stringify({ adminReply: replyText }),
       });
       if (res.ok) {
-        setNotice({
-          ok: true,
-          text: replyText.trim()
-            ? `已保存评价 #${replyTarget.id} 的官方回复，前台项目页已同步展示`
-            : `已清空评价 #${replyTarget.id} 的官方回复`,
-        });
+        toast(
+          replyText.trim()
+            ? `已保存评价 #${replyTarget.id} 的官方回复`
+            : `已清空评价 #${replyTarget.id} 的官方回复`
+        );
         setReplyTarget(null);
         refresh();
       } else {
-        setNotice({ ok: false, text: "保存官方回复失败" });
+        toast("保存官方回复失败", "error");
       }
     } finally {
       setSaving(false);
@@ -132,23 +190,39 @@ export default function ReviewsManager() {
   }
 
   async function removeReview(r: ReviewRow) {
-    if (!confirm(`确定永久删除评价 #${r.id}（${r.author_name}）？`)) return;
+    const ok = await confirmDialog({
+      title: "删除买家评价",
+      message: `确定永久删除评价 #${r.id}（${r.author_name}）？`,
+      danger: true,
+      confirmText: "删除",
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/reviews/${r.id}`, { method: "DELETE" });
     if (res.ok) {
-      setNotice({ ok: true, text: `已删除评价 #${r.id}` });
+      toast(`已删除评价 #${r.id}`);
       refresh();
+    } else {
+      toast("删除失败", "error");
     }
   }
 
   return (
     <div>
-      <div>
-        <h1 className="font-display text-2xl font-semibold text-ink">
-          买家评价管理
-        </h1>
-        <p className="mt-1 text-sm text-muted">
-          审核已购用户真实评价、隐藏恶意灌水内容，或发表站长官方回复（前台项目详情页同步展示）
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-ink">
+            买家评价管理
+          </h1>
+          <p className="mt-1 text-sm text-muted">
+            审核已购用户真实评价、隐藏恶意灌水内容，或发表站长官方回复（前台项目详情页同步展示）
+          </p>
+        </div>
+        <a
+          href={`/api/admin/reviews?${exportParams.toString()}`}
+          className="rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+        >
+          ⬇ 导出 CSV
+        </a>
       </div>
 
       {/* 统计卡 */}
@@ -219,18 +293,6 @@ export default function ReviewsManager() {
           </div>
         </div>
       </div>
-
-      {notice && (
-        <div
-          className={`mt-4 rounded-xl border px-4 py-2.5 text-sm ${
-            notice.ok
-              ? "border-success/30 bg-success/10 text-success"
-              : "border-red-300 bg-red-50 text-red-600"
-          }`}
-        >
-          {notice.text}
-        </div>
-      )}
 
       {/* 筛选栏 */}
       <div className="mt-5 flex flex-wrap items-center gap-2">
@@ -320,6 +382,56 @@ export default function ReviewsManager() {
         />
       </div>
 
+      {/* 批量操作条 */}
+      {reviews.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+          <label className="flex cursor-pointer items-center gap-1.5 text-muted">
+            <input
+              type="checkbox"
+              checked={
+                reviews.length > 0 &&
+                reviews.every((r) => selectedIds.includes(r.id))
+              }
+              onChange={(e) =>
+                setSelectedIds(e.target.checked ? reviews.map((r) => r.id) : [])
+              }
+            />
+            全选本页
+          </label>
+          {selectedIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary-soft/50 px-3 py-1.5">
+              <span className="font-medium text-ink">
+                已选 {selectedIds.length} 条
+              </span>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => bulkAction("hide")}
+                className="rounded-md border border-line bg-surface px-2.5 py-1 text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
+              >
+                批量隐藏
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => bulkAction("publish")}
+                className="rounded-md bg-primary px-2.5 py-1 font-medium text-white hover:bg-primary/90 disabled:opacity-40"
+              >
+                批量恢复展示
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => bulkAction("delete")}
+                className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-red-600 hover:bg-red-100 disabled:opacity-40"
+              >
+                批量删除
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 评价列表 */}
       <div className="mt-4 space-y-3">
         {loading ? (
@@ -343,6 +455,12 @@ export default function ReviewsManager() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(r.id)}
+                      onChange={() => toggleSelect(r.id)}
+                      aria-label={`选择评价 #${r.id}`}
+                    />
                     <span className="font-mono text-muted">#{r.id}</span>
                     <span className="text-amber-500">
                       {"★".repeat(r.rating)}
@@ -423,31 +541,13 @@ export default function ReviewsManager() {
       </div>
 
       {/* 分页 */}
-      {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-between text-xs text-muted">
-          <span>
-            共 {total} 条，第 {page} / {totalPages} 页
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="rounded-lg border border-line px-3 py-1 hover:border-primary disabled:opacity-40"
-            >
-              上一页
-            </button>
-            <button
-              type="button"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="rounded-lg border border-line px-3 py-1 hover:border-primary disabled:opacity-40"
-            >
-              下一页
-            </button>
-          </div>
-        </div>
-      )}
+      <AdminPagination
+        page={page}
+        total={total}
+        pageSize={pageSize}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+      />
 
       {/* 官方回复弹窗 */}
       {replyTarget && (

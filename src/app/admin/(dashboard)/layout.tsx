@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import AdminNav from "@/components/admin/AdminNav";
+import { AdminFeedbackProvider } from "@/components/admin/AdminFeedbackProvider";
 import { getSettings } from "@/lib/settings";
 import { getDb } from "@/lib/db";
 
@@ -50,7 +51,9 @@ export default async function AdminDashboardLayout({
         pendingRenewals={pendingRenewals}
         pendingIssues={pendingIssues}
       />
-      <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+      <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+        <AdminFeedbackProvider>{children}</AdminFeedbackProvider>
+      </main>
     </div>
   );
 }

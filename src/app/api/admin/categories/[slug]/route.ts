@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import { deleteCategory, updateCategory } from "@/lib/categories";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
@@ -8,8 +8,9 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const { slug } = await params;
   let body: { label?: string };
@@ -32,8 +33,9 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const { slug } = await params;
   const result = deleteCategory(slug);

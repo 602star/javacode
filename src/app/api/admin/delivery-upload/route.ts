@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
@@ -30,8 +30,9 @@ const ALLOWED_EXT = [
 ];
 
 export async function POST(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   let form: FormData;
   try {

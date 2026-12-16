@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 import { appendDateRange } from "@/lib/date-filter";
@@ -10,8 +10,9 @@ const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 200;
 
 export async function GET(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const db = getDb();
   const projectId = req.nextUrl.searchParams.get("projectId") || "";
@@ -114,8 +115,9 @@ function randomCode(prefix: string): string {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   let body: {
     mode?: string;
@@ -266,8 +268,9 @@ function parseIds(raw: unknown): number[] {
 
 /** 批量禁用 / 启用 / 修改备注 / 修改截止日期 */
 export async function PATCH(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   let body: {
     ids?: unknown;
@@ -361,8 +364,9 @@ export async function PATCH(req: NextRequest) {
 
 /** 批量删除兑换码 */
 export async function DELETE(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   let body: { ids?: unknown };
   try {

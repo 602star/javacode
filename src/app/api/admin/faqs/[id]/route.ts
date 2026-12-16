@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/lib/db";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
@@ -9,8 +9,9 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const { id } = await params;
   const faqId = Number(id);
@@ -52,8 +53,9 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const { id } = await params;
   const faqId = Number(id);

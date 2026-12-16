@@ -4,6 +4,13 @@ import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import CopyButton from "@/components/CopyButton";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
+import AdminPagination from "@/components/admin/AdminPagination";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
+import {
+  readUrlInt,
+  readUrlParam,
+  useSyncUrlParams,
+} from "@/lib/use-admin-url-sync";
 import ProjectPicker, {
   type PickerCategory,
   type PickerProject,
@@ -61,16 +68,33 @@ export default function GrantsManager({
   initialQuery?: string;
   initialStatus?: string;
 }) {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [grants, setGrants] = useState<GrantRow[]>([]);
-  const [status, setStatus] = useState(initialStatus);
-  const [projectId, setProjectId] = useState("");
-  const [source, setSource] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [q, setQ] = useState(initialQuery);
-  const [query, setQuery] = useState(initialQuery);
-  const [page, setPage] = useState(1);
+  const [status, setStatus] = useState(() => readUrlParam("status", initialStatus));
+  const [projectId, setProjectId] = useState(() => readUrlParam("projectId"));
+  const [source, setSource] = useState(() => readUrlParam("source"));
+  const [sort, setSort] = useState(() => readUrlParam("sort"));
+  const [from, setFrom] = useState(() => readUrlParam("from"));
+  const [to, setTo] = useState(() => readUrlParam("to"));
+  const [q, setQ] = useState(() => readUrlParam("q", initialQuery));
+  const [query, setQuery] = useState(() => readUrlParam("q", initialQuery));
+  const [page, setPage] = useState(() => readUrlInt("page", 1));
+  const [pageSize, setPageSize] = useState(() => readUrlInt("pageSize", 20));
   const [total, setTotal] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  useSyncUrlParams({
+    status,
+    projectId,
+    source,
+    sort,
+    from,
+    to,
+    q: query,
+    page,
+    pageSize,
+  });
   const [projects, setProjects] = useState<PickerProject[]>([]);
   const [categories, setCategories] = useState<PickerCategory[]>([]);
   const [renewals, setRenewals] = useState<RenewalRow[]>([]);
@@ -164,20 +188,79 @@ export default function GrantsManager({
       if (status) params.set("status", status);
       if (projectId) params.set("projectId", projectId);
       if (source) params.set("source", source);
+      if (sort) params.set("sort", sort);
       if (from) params.set("from", from);
       if (to) params.set("to", to);
       if (query) params.set("q", query);
       params.set("page", String(page));
-      params.set("pageSize", String(PAGE_SIZE));
+      params.set("pageSize", String(pageSize));
       const res = await fetch(`/api/admin/grants?${params.toString()}`);
       return await res.json();
     },
-    [status, projectId, source, from, to, query, page],
+    [status, projectId, source, sort, from, to, query, page, pageSize],
     (data: { grants?: unknown[]; total?: number }) => {
       setGrants((data.grants as GrantRow[]) || []);
       setTotal(data.total || 0);
+      setSelectedIds([]);
     }
   );
+
+  const exportParams = new URLSearchParams({ export: "csv" });
+  if (status) exportParams.set("status", status);
+  if (projectId) exportParams.set("projectId", projectId);
+  if (source) exportParams.set("source", source);
+  if (from) exportParams.set("from", from);
+  if (to) exportParams.set("to", to);
+  if (query) exportParams.set("q", query);
+
+  function toggleSelect(id: number) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  async function bulkAct(
+    action: "revoke" | "restore" | "extend" | "reset_count"
+  ) {
+    if (selectedIds.length === 0) return;
+    const label =
+      action === "revoke"
+        ? "批量撤销"
+        : action === "restore"
+          ? "批量恢复"
+          : action === "extend"
+            ? "批量延期 30 天"
+            : "批量重置次数";
+    const ok = await confirmDialog({
+      title: label,
+      message: `确定对已勾选的 ${selectedIds.length} 条交付凭证执行「${label}」？`,
+      danger: action === "revoke",
+      confirmText: label,
+    });
+    if (!ok) return;
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/admin/grants", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          action === "extend"
+            ? { ids: selectedIds, action, days: 30 }
+            : { ids: selectedIds, action }
+        ),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast(`${label}成功，共影响 ${d.updated ?? selectedIds.length} 条凭证`);
+        setSelectedIds([]);
+        load();
+      } else {
+        toast(d.error || "批量操作失败", "error");
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   async function act(g: GrantRow, action: string, extra?: object) {
     const label =
@@ -188,8 +271,13 @@ export default function GrantsManager({
           : action === "reset_count"
             ? "重置下载次数"
             : "延长 30 天";
-    if (!confirm(`确定对「${g.project_title ?? g.project_id}」的凭证执行「${label}」？`))
-      return;
+    const ok = await confirmDialog({
+      title: `${label}凭证`,
+      message: `确定对「${g.project_title ?? g.project_id}」的凭证执行「${label}」？`,
+      danger: action === "revoke",
+      confirmText: label,
+    });
+    if (!ok) return;
 
     const res = await fetch(`/api/admin/grants/${g.id}`, {
       method: "PATCH",
@@ -198,13 +286,12 @@ export default function GrantsManager({
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      alert(data.error || "操作失败，请重试");
+      toast(data.error || "操作失败，请重试", "error");
       return;
     }
+    toast(`已对凭证执行「${label}」`);
     load();
   }
-
-  const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
 
   async function handleIssue(e: React.FormEvent) {
     e.preventDefault();
@@ -275,6 +362,12 @@ export default function GrantsManager({
           >
             搜索
           </button>
+          <a
+            href={`/api/admin/grants?${exportParams.toString()}`}
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+          >
+            ⬇ 导出 CSV
+          </a>
           <button
             type="button"
             onClick={() => {
@@ -465,6 +558,20 @@ export default function GrantsManager({
           <option value="manual">后台手动发放</option>
         </select>
 
+        <select
+          value={sort}
+          onChange={(e) => {
+            setSort(e.target.value);
+            setPage(1);
+          }}
+          aria-label="排序方式"
+          className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-ink outline-none focus:border-primary"
+        >
+          <option value="">按创建时间</option>
+          <option value="downloads_desc">按下载次数最多</option>
+          <option value="expires_asc">按最快过期</option>
+        </select>
+
         {(status || projectId || source || from || to || query) && (
           <button
             type="button"
@@ -498,10 +605,65 @@ export default function GrantsManager({
         />
       </div>
 
+      {selectedIds.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary-soft/50 px-3.5 py-2 text-xs">
+          <span className="font-medium text-ink">
+            已选 {selectedIds.length} 条凭证
+          </span>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => bulkAct("extend")}
+            className="rounded-md bg-primary px-2.5 py-1 font-medium text-white hover:bg-primary/90 disabled:opacity-40"
+          >
+            批量延期 30 天
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => bulkAct("reset_count")}
+            className="rounded-md border border-line bg-surface px-2.5 py-1 text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
+          >
+            批量重置次数
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => bulkAct("restore")}
+            className="rounded-md border border-line bg-surface px-2.5 py-1 text-success hover:border-success disabled:opacity-40"
+          >
+            批量恢复
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => bulkAct("revoke")}
+            className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-red-600 hover:bg-red-100 disabled:opacity-40"
+          >
+            批量撤销
+          </button>
+        </div>
+      )}
+
       <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-surface">
         <table className="w-full min-w-[980px] text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">
+              <th className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  checked={
+                    grants.length > 0 &&
+                    grants.every((g) => selectedIds.includes(g.id))
+                  }
+                  onChange={(e) =>
+                    setSelectedIds(
+                      e.target.checked ? grants.map((g) => g.id) : []
+                    )
+                  }
+                  aria-label="全选本页凭证"
+                />
+              </th>
               <th className="px-4 py-3 font-medium">项目</th>
               <th className="px-4 py-3 font-medium">归属</th>
               <th className="px-4 py-3 font-medium">状态</th>
@@ -514,19 +676,27 @@ export default function GrantsManager({
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-muted">
+                <td colSpan={8} className="px-4 py-10 text-center text-muted">
                   加载中...
                 </td>
               </tr>
             ) : grants.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-muted">
+                <td colSpan={8} className="px-4 py-10 text-center text-muted">
                   暂无凭证
                 </td>
               </tr>
             ) : (
               grants.map((g) => (
                 <tr key={g.id} className="border-b border-line last:border-0">
+                  <td className="px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(g.id)}
+                      onChange={() => toggleSelect(g.id)}
+                      aria-label={`选择凭证 #${g.id}`}
+                    />
+                  </td>
                   <td className="px-4 py-3">
                     <div className="font-medium text-ink">
                       {g.project_title ?? g.project_id}
@@ -607,27 +777,13 @@ export default function GrantsManager({
         </table>
       </div>
 
-      {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-center gap-3 text-sm">
-          <button
-            onClick={() => setPage((p) => Math.max(p - 1, 1))}
-            disabled={page <= 1}
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            上一页
-          </button>
-          <span className="text-muted">
-            第 {page} / {totalPages} 页
-          </span>
-          <button
-            onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
-            disabled={page >= totalPages}
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            下一页
-          </button>
-        </div>
-      )}
+      <AdminPagination
+        page={page}
+        total={total}
+        pageSize={pageSize}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+      />
     </div>
   );
 }

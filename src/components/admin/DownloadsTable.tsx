@@ -3,6 +3,12 @@
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
+import AdminPagination from "@/components/admin/AdminPagination";
+import {
+  readUrlInt,
+  readUrlParam,
+  useSyncUrlParams,
+} from "@/lib/use-admin-url-sync";
 
 type DownloadRow = {
   id: number;
@@ -28,15 +34,28 @@ const RESULT_LABEL: Record<string, string> = {
 export default function DownloadsTable() {
   const [logs, setLogs] = useState<DownloadRow[]>([]);
   const [projects, setProjects] = useState<Array<{ id: string; title: string }>>([]);
-  const [result, setResult] = useState("");
-  const [projectId, setProjectId] = useState("");
-  const [channel, setChannel] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
+  const [result, setResult] = useState(() => readUrlParam("result"));
+  const [projectId, setProjectId] = useState(() => readUrlParam("projectId"));
+  const [channel, setChannel] = useState(() => readUrlParam("channel"));
+  const [from, setFrom] = useState(() => readUrlParam("from"));
+  const [to, setTo] = useState(() => readUrlParam("to"));
+  const [q, setQ] = useState(() => readUrlParam("q"));
+  const [query, setQuery] = useState(() => readUrlParam("q"));
+  const [page, setPage] = useState(() => readUrlInt("page", 1));
+  const [pageSize, setPageSize] = useState(() => readUrlInt("pageSize", 20));
   const [total, setTotal] = useState(0);
+
+  useSyncUrlParams({
+    result,
+    projectId,
+    channel,
+    from,
+    to,
+    q: query,
+    page,
+    pageSize,
+  });
+
   const { loading } = useFetchOnMount(
     async () => {
       const params = new URLSearchParams();
@@ -47,11 +66,11 @@ export default function DownloadsTable() {
       if (to) params.set("to", to);
       if (query) params.set("q", query);
       params.set("page", String(page));
-      params.set("pageSize", String(PAGE_SIZE));
+      params.set("pageSize", String(pageSize));
       const res = await fetch(`/api/admin/downloads?${params.toString()}`);
       return await res.json();
     },
-    [result, projectId, channel, from, to, query, page],
+    [result, projectId, channel, from, to, query, page, pageSize],
     (data: {
       logs?: unknown[];
       total?: number;
@@ -63,7 +82,6 @@ export default function DownloadsTable() {
     }
   );
 
-  const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
   const exportParams = new URLSearchParams({ export: "csv" });
   if (result) exportParams.set("result", result);
   if (projectId) exportParams.set("projectId", projectId);
@@ -275,27 +293,13 @@ export default function DownloadsTable() {
         </table>
       </div>
 
-      {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-center gap-3 text-sm">
-          <button
-            onClick={() => setPage((p) => Math.max(p - 1, 1))}
-            disabled={page <= 1}
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            上一页
-          </button>
-          <span className="text-muted">
-            第 {page} / {totalPages} 页
-          </span>
-          <button
-            onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
-            disabled={page >= totalPages}
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            下一页
-          </button>
-        </div>
-      )}
+      <AdminPagination
+        page={page}
+        total={total}
+        pageSize={pageSize}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+      />
     </div>
   );
 }

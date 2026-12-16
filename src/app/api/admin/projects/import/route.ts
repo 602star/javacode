@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import { importProjectPackage } from "@/lib/project-import";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
@@ -10,8 +10,9 @@ import { getClientIp } from "@/lib/rate-limit";
 //   2. <导入包对象本身>                    —— 直接提交 JSON
 // dryRun: true 时只校验不写库，用于"预检"
 export async function POST(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   let body: unknown;
   try {

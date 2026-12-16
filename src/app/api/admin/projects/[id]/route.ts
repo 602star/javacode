@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import fs from "node:fs";
 import path from "node:path";
 import { getDb } from "@/lib/db";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import { parseProjectInput } from "@/lib/project-input";
 import { normalizeDeliveryFiles } from "@/lib/delivery";
 import { logAdmin } from "@/lib/admin-log";
@@ -20,8 +20,9 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const { id } = await params;
   let body: Record<string, unknown>;
@@ -98,8 +99,9 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const { id } = await params;
   let body: { status?: unknown };
@@ -144,8 +146,9 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const { id } = await params;
   const db = getDb();

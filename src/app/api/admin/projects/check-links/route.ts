@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import { checkAllPublishedProjectLinks } from "@/lib/link-checker";
 import { sendBarkNotification } from "@/lib/observability/bark";
 import { logAdmin } from "@/lib/admin-log";
@@ -7,8 +7,9 @@ import { getClientIp } from "@/lib/rate-limit";
 
 /** 一键巡检全部已发布项目的交付外链与在线演示地址 */
 export async function POST(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const report = await checkAllPublishedProjectLinks();
 

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
 import path from "node:path";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
@@ -30,8 +30,9 @@ const ALLOWED_EXT = new Set([
  * 大文件分片上传（每片 5MB，全部就绪后按序流式合并并原子改名）
  */
 export async function POST(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   let form: FormData;
   try {
@@ -165,8 +166,9 @@ export async function POST(req: NextRequest) {
 
 /** 取消分片上传时主动清理残留分片目录 */
 export async function DELETE(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const uploadId = (req.nextUrl.searchParams.get("uploadId") ?? "")
     .trim()

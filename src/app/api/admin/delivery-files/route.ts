@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import {
   defaultFileLabel,
   deliveryFilesToColumn,
@@ -58,8 +58,9 @@ function resolveSafeDeliveryAbs(relPath: string): string | null {
 
 /** 列出站内已上传的所有交付文件（含通用共享资源与其他项目已有文件，供后台复选复用与资源库管理） */
 export async function GET() {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const db = getDb();
   const projects = db
@@ -111,8 +112,9 @@ export async function GET() {
 
 /** 原地覆盖替换指定交付文件（所有引用它的项目自动同步获得新版与最新文件大小） */
 export async function PUT(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   const contentType = req.headers.get("content-type") || "";
   let targetPath = "";
@@ -268,8 +270,9 @@ export async function PUT(req: NextRequest) {
 
 /** 批量重命名所有引用该路径的项目中的展示名称 */
 export async function PATCH(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   let body: { path?: string; label?: string };
   try {
@@ -326,8 +329,9 @@ export async function PATCH(req: NextRequest) {
 
 /** 删除未被任何项目引用的交付文件 */
 export async function DELETE(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   let body: { path?: string };
   try {

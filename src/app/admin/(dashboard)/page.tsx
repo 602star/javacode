@@ -37,6 +37,8 @@ export default function Dashboard() {
     downloads: number;
     deniedDownloads: number;
     noDelivery: number;
+    pendingIssues: number;
+    pendingRenewals: number;
   };
 
   // 单条多标量子查询取代 17 次独立 COUNT：此前每次打开仪表盘都要查库 20+ 次
@@ -66,7 +68,9 @@ export default function Dashboard() {
           WHERE status = 'published'
             AND (delivery_url IS NULL OR delivery_url = '')
             AND (delivery_note IS NULL OR delivery_note = '')
-            AND (delivery_file IS NULL OR delivery_file = '')) AS noDelivery`
+            AND (delivery_file IS NULL OR delivery_file = '')) AS noDelivery,
+        (SELECT COUNT(*) FROM delivery_issue_reports WHERE status = 'open') AS pendingIssues,
+        (SELECT COUNT(*) FROM grant_renewal_requests WHERE status = 'pending') AS pendingRenewals`
     )
     .get() as Stats;
 
@@ -205,9 +209,110 @@ export default function Dashboard() {
     )
     .all() as Array<{ path: string; c: number }>;
 
+  const lowStockCount = funnelRows.filter((r) => r.grants > 0 && r.stock < 5).length;
+
+  const todoItems = [
+    stats.pendingIssues > 0
+      ? {
+          label: "待处理售后工单",
+          count: stats.pendingIssues,
+          href: "/admin/issues",
+          tone: "border-red-200 bg-red-50 text-red-700",
+        }
+      : null,
+    stats.pendingRenewals > 0
+      ? {
+          label: "待审批续期申请",
+          count: stats.pendingRenewals,
+          href: "/admin/grants",
+          tone: "border-amber-200 bg-amber-50 text-amber-800",
+        }
+      : null,
+    stats.emailsPending > 0
+      ? {
+          label: "失败/未发邮件",
+          count: stats.emailsPending,
+          href: "/admin/emails",
+          tone: "border-amber-200 bg-amber-50 text-amber-800",
+        }
+      : null,
+    lowStockCount > 0
+      ? {
+          label: "热销项目码库存 < 5",
+          count: lowStockCount,
+          href: "/admin/redeem-codes",
+          tone: "border-amber-200 bg-amber-50 text-amber-800",
+        }
+      : null,
+    stats.noDelivery > 0
+      ? {
+          label: "已上架但缺交付物",
+          count: stats.noDelivery,
+          href: "/admin/projects",
+          tone: "border-line bg-surface text-ink-soft",
+        }
+      : null,
+  ].filter(Boolean) as Array<{
+    label: string;
+    count: number;
+    href: string;
+    tone: string;
+  }>;
+
   return (
     <div>
-      <h1 className="font-display text-2xl font-semibold text-ink">仪表盘</h1>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-ink">仪表盘</h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Link
+            href="/admin/projects"
+            className="rounded-lg border border-line bg-surface px-3 py-1.5 font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+          >
+            📦 项目管理
+          </Link>
+          <Link
+            href="/admin/redeem-codes"
+            className="rounded-lg border border-line bg-surface px-3 py-1.5 font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+          >
+            🎟️ 批量生码
+          </Link>
+          <Link
+            href="/admin/grants"
+            className="rounded-lg border border-line bg-surface px-3 py-1.5 font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+          >
+            🔑 手动发凭证
+          </Link>
+          <Link
+            href="/admin/emails"
+            className="rounded-lg border border-line bg-surface px-3 py-1.5 font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+          >
+            📣 邮件群发
+          </Link>
+        </div>
+      </div>
+
+      {/* 今日待办中心 */}
+      {todoItems.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-line bg-surface p-4">
+          <div className="text-xs font-semibold text-ink">📌 今日待办</div>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {todoItems.map((item) => (
+              <Link
+                key={item.label}
+                href={item.href}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-85 ${item.tone}`}
+              >
+                <span>{item.label}</span>
+                <span className="rounded-full bg-white/80 px-1.5 py-0.5 text-[11px] font-bold">
+                  {item.count}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
       <p className="mt-1 text-sm text-muted">数据总览与快捷入口</p>
 
       <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

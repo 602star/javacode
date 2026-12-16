@@ -4,6 +4,13 @@ import { useState } from "react";
 import Link from "next/link";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
+import AdminPagination from "@/components/admin/AdminPagination";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
+import {
+  readUrlInt,
+  readUrlParam,
+  useSyncUrlParams,
+} from "@/lib/use-admin-url-sync";
 
 type IssueRow = {
   id: number;
@@ -42,9 +49,8 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
   closed: { label: "已关闭", cls: "bg-line text-muted" },
 };
 
-const PAGE_SIZE = 20;
-
 export default function IssuesManager() {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [issues, setIssues] = useState<IssueRow[]>([]);
   const [projects, setProjects] = useState<Array<{ id: string; title: string }>>([]);
   const [summary, setSummary] = useState<Summary>({
@@ -54,20 +60,33 @@ export default function IssuesManager() {
     closed: 0,
   });
   const [total, setTotal] = useState(0);
-  const [statusFilter, setStatusFilter] = useState("open");
-  const [typeFilter, setTypeFilter] = useState("");
-  const [projectFilter, setProjectFilter] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [q, setQ] = useState("");
-  const [searchInput, setSearchInput] = useState("");
-  const [page, setPage] = useState(1);
+  const [statusFilter, setStatusFilter] = useState(() => readUrlParam("status", "open"));
+  const [typeFilter, setTypeFilter] = useState(() => readUrlParam("issueType"));
+  const [projectFilter, setProjectFilter] = useState(() => readUrlParam("projectId"));
+  const [from, setFrom] = useState(() => readUrlParam("from"));
+  const [to, setTo] = useState(() => readUrlParam("to"));
+  const [q, setQ] = useState(() => readUrlParam("q"));
+  const [searchInput, setSearchInput] = useState(() => readUrlParam("q"));
+  const [page, setPage] = useState(() => readUrlInt("page", 1));
+  const [pageSize, setPageSize] = useState(() => readUrlInt("pageSize", 20));
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const [activeIssue, setActiveIssue] = useState<IssueRow | null>(null);
   const [noteInput, setNoteInput] = useState("");
   const [notifyUser, setNotifyUser] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useSyncUrlParams({
+    status: statusFilter,
+    issueType: typeFilter,
+    projectId: projectFilter,
+    from,
+    to,
+    q,
+    page,
+    pageSize,
+  });
 
   const { loading, refresh } = useFetchOnMount(
     async () => {
@@ -79,11 +98,11 @@ export default function IssuesManager() {
       if (to) params.set("to", to);
       if (q) params.set("q", q);
       params.set("page", String(page));
-      params.set("pageSize", String(PAGE_SIZE));
+      params.set("pageSize", String(pageSize));
       const res = await fetch(`/api/admin/issues?${params.toString()}`);
       return await res.json();
     },
-    [statusFilter, typeFilter, projectFilter, from, to, q, page],
+    [statusFilter, typeFilter, projectFilter, from, to, q, page, pageSize],
     (data: {
       issues?: IssueRow[];
       total?: number;
@@ -92,12 +111,53 @@ export default function IssuesManager() {
     }) => {
       setIssues(data.issues || []);
       setTotal(data.total || 0);
+      setSelectedIds([]);
       if (data.summary) setSummary(data.summary);
       if (data.projects) setProjects(data.projects);
     }
   );
 
-  const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
+  const exportParams = new URLSearchParams({ export: "csv" });
+  if (statusFilter) exportParams.set("status", statusFilter);
+  if (typeFilter) exportParams.set("issueType", typeFilter);
+  if (projectFilter) exportParams.set("projectId", projectFilter);
+  if (from) exportParams.set("from", from);
+  if (to) exportParams.set("to", to);
+  if (q) exportParams.set("q", q);
+
+  function toggleSelect(id: number) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  async function bulkUpdateStatus(nextStatus: "resolved" | "closed" | "open") {
+    if (selectedIds.length === 0) return;
+    const label = STATUS_META[nextStatus].label;
+    const ok = await confirmDialog({
+      title: `批量标记「${label}」`,
+      message: `确定将已勾选的 ${selectedIds.length} 条工单全部标记为「${label}」？`,
+    });
+    if (!ok) return;
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/admin/issues", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedIds, status: nextStatus }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast(`已批量更新 ${d.updated ?? selectedIds.length} 条工单为「${label}」`);
+        setSelectedIds([]);
+        refresh();
+      } else {
+        toast(d.error || "批量操作失败", "error");
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   function openHandleModal(item: IssueRow) {
     setActiveIssue(item);
@@ -108,7 +168,6 @@ export default function IssuesManager() {
   async function submitUpdate(nextStatus: "open" | "resolved" | "closed") {
     if (!activeIssue) return;
     setSaving(true);
-    setNotice(null);
     try {
       const res = await fetch(`/api/admin/issues/${activeIssue.id}`, {
         method: "PATCH",
@@ -121,14 +180,13 @@ export default function IssuesManager() {
       });
       const d = await res.json().catch(() => ({}));
       if (res.ok) {
-        setNotice({
-          ok: true,
-          text: `工单 #${activeIssue.id} 已更新为「${STATUS_META[nextStatus].label}」${d.mailSent ? "，并已发送邮件回复买家" : ""}`,
-        });
+        toast(
+          `工单 #${activeIssue.id} 已更新为「${STATUS_META[nextStatus].label}」${d.mailSent ? "，并已邮件回复买家" : ""}`
+        );
         setActiveIssue(null);
         refresh();
       } else {
-        setNotice({ ok: false, text: d.error || "更新失败" });
+        toast(d.error || "更新失败", "error");
       }
     } finally {
       setSaving(false);
@@ -145,20 +203,27 @@ export default function IssuesManager() {
       }),
     });
     if (res.ok) {
-      setNotice({
-        ok: true,
-        text: `工单 #${item.id} 状态已更新为「${STATUS_META[nextStatus].label}」`,
-      });
+      toast(`工单 #${item.id} 状态已更新为「${STATUS_META[nextStatus].label}」`);
       refresh();
+    } else {
+      toast("更新状态失败", "error");
     }
   }
 
   async function removeIssue(item: IssueRow) {
-    if (!confirm(`确定删除工单 #${item.id}？此操作不可恢复。`)) return;
+    const ok = await confirmDialog({
+      title: "删除售后工单",
+      message: `确定删除工单 #${item.id}？此操作不可恢复。`,
+      danger: true,
+      confirmText: "删除",
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/issues/${item.id}`, { method: "DELETE" });
     if (res.ok) {
-      setNotice({ ok: true, text: `已删除工单 #${item.id}` });
+      toast(`已删除工单 #${item.id}`);
       refresh();
+    } else {
+      toast("删除失败", "error");
     }
   }
 
@@ -173,6 +238,12 @@ export default function IssuesManager() {
             处理已购买家上报的链接失效、提取码错误、运行报错等交付问题，支持一键邮件回复
           </p>
         </div>
+        <a
+          href={`/api/admin/issues?${exportParams.toString()}`}
+          className="rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+        >
+          ⬇ 导出 CSV
+        </a>
       </div>
 
       {/* 顶部状态汇总卡片 */}
@@ -207,19 +278,6 @@ export default function IssuesManager() {
         })}
       </div>
 
-      {notice && (
-        <div
-          className={`mt-4 rounded-xl border px-4 py-2.5 text-sm ${
-            notice.ok
-              ? "border-success/30 bg-success/10 text-success"
-              : "border-red-300 bg-red-50 text-red-600"
-          }`}
-        >
-          {notice.text}
-        </div>
-      )}
-
-      {/* 筛选栏 */}
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <select
           value={typeFilter}
@@ -306,6 +364,48 @@ export default function IssuesManager() {
         />
       </div>
 
+      {/* 批量操作条 */}
+      {issues.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+          <label className="flex cursor-pointer items-center gap-1.5 text-muted">
+            <input
+              type="checkbox"
+              checked={
+                issues.length > 0 &&
+                issues.every((it) => selectedIds.includes(it.id))
+              }
+              onChange={(e) =>
+                setSelectedIds(e.target.checked ? issues.map((it) => it.id) : [])
+              }
+            />
+            全选本页
+          </label>
+          {selectedIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary-soft/50 px-3 py-1.5">
+              <span className="font-medium text-ink">
+                已选 {selectedIds.length} 条
+              </span>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => bulkUpdateStatus("resolved")}
+                className="rounded-md bg-primary px-2.5 py-1 font-medium text-white hover:bg-primary/90 disabled:opacity-40"
+              >
+                批量标记已解决
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => bulkUpdateStatus("closed")}
+                className="rounded-md border border-line bg-surface px-2.5 py-1 text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
+              >
+                批量关闭
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 工单列表 */}
       <div className="mt-4 space-y-3">
         {loading ? (
@@ -328,6 +428,12 @@ export default function IssuesManager() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(item.id)}
+                        onChange={() => toggleSelect(item.id)}
+                        aria-label={`选择工单 #${item.id}`}
+                      />
                       <span className="font-mono text-muted">#{item.id}</span>
                       <span className={`rounded-md px-2 py-0.5 font-medium ${statusMeta.cls}`}>
                         {statusMeta.label}
@@ -407,31 +513,13 @@ export default function IssuesManager() {
       </div>
 
       {/* 分页 */}
-      {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-between text-xs text-muted">
-          <span>
-            共 {total} 条，第 {page} / {totalPages} 页
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="rounded-lg border border-line px-3 py-1 hover:border-primary disabled:opacity-40"
-            >
-              上一页
-            </button>
-            <button
-              type="button"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="rounded-lg border border-line px-3 py-1 hover:border-primary disabled:opacity-40"
-            >
-              下一页
-            </button>
-          </div>
-        </div>
-      )}
+      <AdminPagination
+        page={page}
+        total={total}
+        pageSize={pageSize}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+      />
 
       {/* 处理弹窗 */}
       {activeIssue && (

@@ -4,6 +4,13 @@ import { useState } from "react";
 import Link from "next/link";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
+import AdminPagination from "@/components/admin/AdminPagination";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
+import {
+  readUrlInt,
+  readUrlParam,
+  useSyncUrlParams,
+} from "@/lib/use-admin-url-sync";
 
 type UserRow = {
   id: number;
@@ -17,42 +24,104 @@ type UserRow = {
   active_grant_count: number;
 };
 
-const PAGE_SIZE = 20;
-
 export default function UsersManager() {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [users, setUsers] = useState<UserRow[]>([]);
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("");
-  const [hasGrant, setHasGrant] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [page, setPage] = useState(1);
+  const [q, setQ] = useState(() => readUrlParam("q"));
+  const [query, setQuery] = useState(() => readUrlParam("q"));
+  const [status, setStatus] = useState(() => readUrlParam("status"));
+  const [hasGrant, setHasGrant] = useState(() => readUrlParam("hasGrant"));
+  const [sort, setSort] = useState(() => readUrlParam("sort"));
+  const [from, setFrom] = useState(() => readUrlParam("from"));
+  const [to, setTo] = useState(() => readUrlParam("to"));
+  const [page, setPage] = useState(() => readUrlInt("page", 1));
+  const [pageSize, setPageSize] = useState(() => readUrlInt("pageSize", 20));
   const [total, setTotal] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  useSyncUrlParams({
+    q: query,
+    status,
+    hasGrant,
+    sort,
+    from,
+    to,
+    page,
+    pageSize,
+  });
+
   const { loading, refresh: load } = useFetchOnMount(
     async () => {
       const params = new URLSearchParams();
       if (query) params.set("q", query);
       if (status) params.set("status", status);
       if (hasGrant) params.set("hasGrant", hasGrant);
+      if (sort) params.set("sort", sort);
       if (from) params.set("from", from);
       if (to) params.set("to", to);
       params.set("page", String(page));
-      params.set("pageSize", String(PAGE_SIZE));
+      params.set("pageSize", String(pageSize));
       const res = await fetch(`/api/admin/users?${params.toString()}`);
       return await res.json();
     },
-    [query, status, hasGrant, from, to, page],
+    [query, status, hasGrant, sort, from, to, page, pageSize],
     (data: { users?: unknown[]; total?: number }) => {
       setUsers((data.users as UserRow[]) || []);
       setTotal(data.total || 0);
+      setSelectedIds([]);
     }
   );
+
+  function toggleSelect(id: number) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  async function bulkStatus(next: "active" | "banned") {
+    if (selectedIds.length === 0) return;
+    const label = next === "banned" ? "批量禁用" : "批量启用";
+    const ok = await confirmDialog({
+      title: label,
+      message:
+        next === "banned"
+          ? `确定禁用已勾选的 ${selectedIds.length} 个用户？禁用将同时冻结其名下有效下载凭证。`
+          : `确定启用已勾选的 ${selectedIds.length} 个用户？`,
+      danger: next === "banned",
+      confirmText: label,
+    });
+    if (!ok) return;
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedIds, status: next }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast(`${label}成功，共影响 ${d.updated ?? selectedIds.length} 人`);
+        setSelectedIds([]);
+        load();
+      } else {
+        toast(d.error || "批量操作失败", "error");
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   async function toggleStatus(u: UserRow) {
     const next = u.status === "active" ? "banned" : "active";
     const label = next === "banned" ? "禁用" : "启用";
-    if (!confirm(`确定${label}用户「${u.email}」？`)) return;
+    const ok = await confirmDialog({
+      title: `${label}用户`,
+      message: `确定${label}用户「${u.email}」？`,
+      danger: next === "banned",
+      confirmText: label,
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/users/${u.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -60,29 +129,30 @@ export default function UsersManager() {
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      alert(data.error || `${label}失败，请重试`);
+      toast(data.error || `${label}失败，请重试`, "error");
       return;
     }
+    toast(`已${label}用户「${u.email}」`);
     load();
   }
 
   async function remove(u: UserRow) {
-    if (
-      !confirm(
-        `确定删除用户「${u.email}」？\n\n其名下 ${u.grant_count} 条下载凭证将一并撤销（已下载的链接会失效）。`
-      )
-    )
-      return;
+    const ok = await confirmDialog({
+      title: "删除用户",
+      message: `确定删除用户「${u.email}」？\n\n其名下 ${u.grant_count} 条下载凭证将一并撤销（已下载的链接会失效）。`,
+      danger: true,
+      confirmText: "删除",
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/users/${u.id}`, { method: "DELETE" });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      alert(data.error || "删除失败，请重试");
+      toast(data.error || "删除失败，请重试", "error");
       return;
     }
+    toast(`已删除用户「${u.email}」`);
     load();
   }
-
-  const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
   const exportParams = new URLSearchParams({ export: "csv" });
   if (query) exportParams.set("q", query);
   if (status) exportParams.set("status", status);
@@ -133,6 +203,19 @@ export default function UsersManager() {
             <option value="">全部用户</option>
             <option value="yes">已购用户</option>
             <option value="no">未购用户</option>
+          </select>
+          <select
+            value={sort}
+            onChange={(e) => {
+              setPage(1);
+              setSort(e.target.value);
+            }}
+            aria-label="排序方式"
+            className="rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
+          >
+            <option value="">按注册时间</option>
+            <option value="last_login">按最近登录</option>
+            <option value="grants_desc">按凭证数最多</option>
           </select>
           <input
             value={q}
@@ -186,10 +269,49 @@ export default function UsersManager() {
         )}
       </div>
 
+      {selectedIds.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary-soft/50 px-3.5 py-2 text-xs">
+          <span className="font-medium text-ink">
+            已选 {selectedIds.length} 位用户
+          </span>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => bulkStatus("active")}
+            className="rounded-md bg-primary px-2.5 py-1 font-medium text-white hover:bg-primary/90 disabled:opacity-40"
+          >
+            批量启用
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => bulkStatus("banned")}
+            className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-red-600 hover:bg-red-100 disabled:opacity-40"
+          >
+            批量禁用
+          </button>
+        </div>
+      )}
+
       <div className="mt-4 overflow-x-auto rounded-2xl border border-line bg-surface">
         <table className="w-full min-w-[820px] text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">
+              <th className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  checked={
+                    users.length > 0 &&
+                    users.every((u) => selectedIds.includes(u.id))
+                  }
+                  onChange={(e) =>
+                    setSelectedIds(
+                      e.target.checked ? users.map((u) => u.id) : []
+                    )
+                  }
+                  aria-label="全选本页用户"
+                />
+              </th>
               <th className="px-4 py-3 font-medium">用户</th>
               <th className="px-4 py-3 font-medium">凭证</th>
               <th className="px-4 py-3 font-medium">状态</th>
@@ -201,19 +323,27 @@ export default function UsersManager() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={6} className="px-4 py-10 text-center text-muted">
+                <td colSpan={7} className="px-4 py-10 text-center text-muted">
                   加载中...
                 </td>
               </tr>
             ) : users.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-10 text-center text-muted">
+                <td colSpan={7} className="px-4 py-10 text-center text-muted">
                   暂无用户
                 </td>
               </tr>
             ) : (
               users.map((u) => (
                 <tr key={u.id} className="border-b border-line last:border-0">
+                  <td className="px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(u.id)}
+                      onChange={() => toggleSelect(u.id)}
+                      aria-label={`选择用户 ${u.email}`}
+                    />
+                  </td>
                   <td className="px-4 py-3">
                     <div className="font-medium text-ink">{u.email}</div>
                     {u.nickname && (
@@ -278,27 +408,14 @@ export default function UsersManager() {
         </table>
       </div>
 
-      {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-center gap-3 text-sm">
-          <button
-            onClick={() => setPage((p) => Math.max(p - 1, 1))}
-            disabled={page <= 1}
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            上一页
-          </button>
-          <span className="text-muted">
-            第 {page} / {totalPages} 页
-          </span>
-          <button
-            onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
-            disabled={page >= totalPages}
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            下一页
-          </button>
-        </div>
-      )}
+      <AdminPagination
+        page={page}
+        total={total}
+        pageSize={pageSize}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        unit="人"
+      />
     </div>
   );
 }

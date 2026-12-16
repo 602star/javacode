@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { appendDateRange } from "@/lib/date-filter";
+import { buildCsv, csvResponse } from "@/lib/csv";
+import { logAdmin } from "@/lib/admin-log";
+import { getClientIp } from "@/lib/rate-limit";
 
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
@@ -15,6 +18,7 @@ export async function GET(req: NextRequest) {
   const issueType = (req.nextUrl.searchParams.get("issueType") || "").trim();
   const projectId = (req.nextUrl.searchParams.get("projectId") || "").trim();
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
+  const isCsv = req.nextUrl.searchParams.get("export") === "csv";
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
   const pageSize = Math.min(
     Math.max(
@@ -48,6 +52,38 @@ export async function GET(req: NextRequest) {
   if (status) {
     where += " AND r.status = ?";
     args.push(status);
+  }
+
+  if (isCsv) {
+    const rows = db
+      .prepare(
+        `SELECT r.id, r.grant_id, r.project_id, p.title AS project_title, r.email,
+                r.issue_type, r.description, r.status, r.admin_note, r.handled_by,
+                r.handled_at, r.created_at
+           FROM delivery_issue_reports r
+           LEFT JOIN projects p ON p.id = r.project_id
+          ${where}
+          ORDER BY r.id DESC
+          LIMIT 10000`
+      )
+      .all(...args) as Array<Record<string, unknown>>;
+    const csv = buildCsv(
+      ["工单ID", "项目", "买家邮箱", "凭证ID", "问题类型", "描述", "状态", "处理备注", "处理人", "提交时间", "处理时间"],
+      rows.map((r) => [
+        r.id,
+        r.project_title ?? r.project_id ?? "",
+        r.email ?? "",
+        r.grant_id ?? "",
+        r.issue_type ?? "",
+        r.description ?? "",
+        r.status === "open" ? "待处理" : r.status === "resolved" ? "已解决" : "已关闭",
+        r.admin_note ?? "",
+        r.handled_by ?? "",
+        r.created_at ?? "",
+        r.handled_at ?? "",
+      ])
+    );
+    return csvResponse(csv, "售后工单.csv");
   }
 
   const total = (
@@ -104,4 +140,56 @@ export async function GET(req: NextRequest) {
     summary,
     projects,
   });
+}
+
+/** 批量更新售后工单状态 */
+export async function PATCH(req: NextRequest) {
+  const session = await requireAdmin();
+  if (!session) return unauthorized();
+
+  let body: { ids?: unknown[]; status?: string };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
+  }
+
+  const ids = Array.isArray(body.ids)
+    ? Array.from(
+        new Set(
+          body.ids
+            .map((x) => Math.floor(Number(x)))
+            .filter((n) => Number.isFinite(n) && n > 0)
+        )
+      ).slice(0, 200)
+    : [];
+  const status = body.status;
+  if (
+    ids.length === 0 ||
+    (status !== "open" && status !== "resolved" && status !== "closed")
+  ) {
+    return NextResponse.json({ error: "参数无效" }, { status: 400 });
+  }
+
+  const db = getDb();
+  const placeholders = ids.map(() => "?").join(",");
+  const isHandled = status !== "open" ? 1 : 0;
+  const r = db
+    .prepare(
+      `UPDATE delivery_issue_reports
+          SET status = ?,
+              handled_by = CASE WHEN ? = 1 THEN ? ELSE NULL END,
+              handled_at = CASE WHEN ? = 1 THEN datetime('now','localtime') ELSE NULL END
+        WHERE id IN (${placeholders})`
+    )
+    .run(status, isHandled, session.username, isHandled, ...ids);
+
+  logAdmin(
+    session,
+    "issue.bulk_update",
+    `${r.changes} 条`,
+    `批量更新 ${r.changes} 条售后工单状态为 ${status}`,
+    getClientIp(req)
+  );
+  return NextResponse.json({ ok: true, updated: r.changes });
 }

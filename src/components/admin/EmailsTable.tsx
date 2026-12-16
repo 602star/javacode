@@ -3,6 +3,12 @@
 import { Fragment, useEffect, useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
+import AdminPagination from "@/components/admin/AdminPagination";
+import {
+  readUrlInt,
+  readUrlParam,
+  useSyncUrlParams,
+} from "@/lib/use-admin-url-sync";
 
 type EmailRow = {
   id: number;
@@ -32,18 +38,26 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
   failed: { label: "发送失败", cls: "bg-red-100 text-red-600" },
 };
 
-const PAGE_SIZE = 20;
-
 export default function EmailsTable() {
   const [activeTab, setActiveTab] = useState<"outbox" | "broadcast" | "templates">("outbox");
   const [emails, setEmails] = useState<EmailRow[]>([]);
-  const [filter, setFilter] = useState("");
-  const [searchInput, setSearchInput] = useState("");
-  const [q, setQ] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState(() => readUrlParam("status"));
+  const [searchInput, setSearchInput] = useState(() => readUrlParam("q"));
+  const [q, setQ] = useState(() => readUrlParam("q"));
+  const [from, setFrom] = useState(() => readUrlParam("from"));
+  const [to, setTo] = useState(() => readUrlParam("to"));
+  const [page, setPage] = useState(() => readUrlInt("page", 1));
+  const [pageSize, setPageSize] = useState(() => readUrlInt("pageSize", 20));
   const [total, setTotal] = useState(0);
+
+  useSyncUrlParams({
+    status: filter,
+    q,
+    from,
+    to,
+    page,
+    pageSize,
+  });
   const [configured, setConfigured] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [resendingId, setResendingId] = useState<number | null>(null);
@@ -78,11 +92,11 @@ export default function EmailsTable() {
       if (from) params.set("from", from);
       if (to) params.set("to", to);
       params.set("page", String(page));
-      params.set("pageSize", String(PAGE_SIZE));
+      params.set("pageSize", String(pageSize));
       const res = await fetch(`/api/admin/emails?${params.toString()}`);
       return await res.json();
     },
-    [filter, q, from, to, page],
+    [filter, q, from, to, page, pageSize],
     (data: {
       emails?: unknown[];
       total?: number;
@@ -128,8 +142,6 @@ export default function EmailsTable() {
       cancelled = true;
     };
   }, [activeTab, audience, projectId]);
-
-  const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
 
   async function handleResend(m: EmailRow) {
     if (!confirm(`确定重新发送邮件给「${m.recipient}」？`)) return;
@@ -512,29 +524,14 @@ export default function EmailsTable() {
             </table>
           </div>
 
-          {totalPages > 1 && (
-            <div className="mt-4 flex items-center justify-between text-xs text-muted">
-              <span>
-                共 {total} 封，第 {page} / {totalPages} 页
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="rounded-lg border border-line px-3 py-1 hover:border-primary disabled:opacity-40"
-                >
-                  上一页
-                </button>
-                <button
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="rounded-lg border border-line px-3 py-1 hover:border-primary disabled:opacity-40"
-                >
-                  下一页
-                </button>
-              </div>
-            </div>
-          )}
+          <AdminPagination
+            page={page}
+            total={total}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            unit="封"
+          />
         </>
       )}
 

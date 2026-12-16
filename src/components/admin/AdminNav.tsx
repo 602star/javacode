@@ -6,28 +6,69 @@ import { usePathname, useRouter } from "next/navigation";
 import ThemeToggle from "@/components/ThemeToggle";
 import AdminQuickSearch from "@/components/admin/AdminQuickSearch";
 
-const NAV = [
-  { href: "/admin", label: "仪表盘", icon: "📊" },
-  { href: "/admin/projects", label: "项目管理", icon: "📦", operatorOnly: true },
-  { href: "/admin/resources", label: "交付资源库", icon: "🗂️", operatorOnly: true },
-  { href: "/admin/taxonomy", label: "分类与标签", icon: "🏷️", operatorOnly: true },
-  { href: "/admin/redeem-codes", label: "兑换码", icon: "🎟️", operatorOnly: true },
-  { href: "/admin/finance", label: "财务对账", icon: "💰", operatorOnly: true },
-  { href: "/admin/records", label: "兑换记录", icon: "📋" },
-  { href: "/admin/grants", label: "交付凭证", icon: "🔑" },
-  { href: "/admin/issues", label: "售后工单", icon: "🛠️" },
-  { href: "/admin/reviews", label: "评价管理", icon: "⭐" },
-  { href: "/admin/downloads", label: "下载记录", icon: "⬇️" },
-  { href: "/admin/users", label: "用户管理", icon: "👥" },
-  { href: "/admin/emails", label: "邮件发件箱", icon: "✉️" },
-  // —— 以下仅超管可见 ——
-  { href: "/admin/system", label: "运行监控", icon: "🖥️", superOnly: true },
-  { href: "/admin/analytics", label: "访问分析", icon: "📈", superOnly: true },
-  { href: "/admin/alerts", label: "告警中心", icon: "🔔", superOnly: true },
-  { href: "/admin/logs", label: "日志管理", icon: "🧾", superOnly: true },
-  { href: "/admin/updates", label: "系统更新", icon: "🚀", superOnly: true },
-  { href: "/admin/settings", label: "站点设置", icon: "⚙️", superOnly: true },
-  { href: "/admin/admins", label: "管理员", icon: "👤", superOnly: true },
+type NavItem = {
+  href: string;
+  label: string;
+  icon: string;
+  operatorOnly?: boolean;
+  superOnly?: boolean;
+};
+
+type NavGroup = {
+  key: string;
+  title: string;
+  items: NavItem[];
+};
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    key: "overview",
+    title: "",
+    items: [{ href: "/admin", label: "仪表盘", icon: "📊" }],
+  },
+  {
+    key: "catalog",
+    title: "商品与内容",
+    items: [
+      { href: "/admin/projects", label: "项目管理", icon: "📦", operatorOnly: true },
+      { href: "/admin/resources", label: "交付资源库", icon: "🗂️", operatorOnly: true },
+      { href: "/admin/taxonomy", label: "分类与标签", icon: "🏷️", operatorOnly: true },
+    ],
+  },
+  {
+    key: "commerce",
+    title: "交易与交付",
+    items: [
+      { href: "/admin/redeem-codes", label: "兑换码", icon: "🎟️", operatorOnly: true },
+      { href: "/admin/finance", label: "财务对账", icon: "💰", operatorOnly: true },
+      { href: "/admin/records", label: "兑换记录", icon: "📋" },
+      { href: "/admin/grants", label: "交付凭证", icon: "🔑" },
+      { href: "/admin/downloads", label: "下载记录", icon: "⬇️" },
+    ],
+  },
+  {
+    key: "service",
+    title: "售后与客户",
+    items: [
+      { href: "/admin/issues", label: "售后工单", icon: "🛠️" },
+      { href: "/admin/reviews", label: "评价管理", icon: "⭐" },
+      { href: "/admin/users", label: "用户管理", icon: "👥" },
+      { href: "/admin/emails", label: "邮件中心", icon: "✉️" },
+    ],
+  },
+  {
+    key: "system",
+    title: "运维与系统",
+    items: [
+      { href: "/admin/system", label: "运行监控", icon: "🖥️", superOnly: true },
+      { href: "/admin/analytics", label: "访问分析", icon: "📈", superOnly: true },
+      { href: "/admin/alerts", label: "告警中心", icon: "🔔", superOnly: true },
+      { href: "/admin/logs", label: "日志管理", icon: "🧾", superOnly: true },
+      { href: "/admin/updates", label: "系统更新", icon: "🚀", superOnly: true },
+      { href: "/admin/settings", label: "站点设置", icon: "⚙️", superOnly: true },
+      { href: "/admin/admins", label: "管理员", icon: "👤", superOnly: true },
+    ],
+  },
 ];
 
 export default function AdminNav({
@@ -48,12 +89,26 @@ export default function AdminNav({
   const pathname = usePathname();
   const router = useRouter();
   const [drawerOpen, setDrawerOpen] = useState(false);
-  // 超管能看到全部菜单；普通管理员隐藏超管入口；售后客服仅看售后相关菜单
-  const items = NAV.filter((i) => {
-    if (i.superOnly && role !== "super") return false;
-    if (i.operatorOnly && role === "support") return false;
-    return true;
-  });
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  const visibleGroups = NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((i) => {
+      if (i.superOnly && role !== "super") return false;
+      if (i.operatorOnly && role === "support") return false;
+      return true;
+    }),
+  })).filter((g) => g.items.length > 0);
+
+  function toggleGroup(key: string) {
+    setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  function badgeForItem(href: string): number {
+    if (href === "/admin/grants") return pendingRenewals;
+    if (href === "/admin/issues") return pendingIssues;
+    return 0;
+  }
 
   async function logout() {
     await fetch("/api/admin/logout", { method: "POST" });
@@ -93,36 +148,68 @@ export default function AdminNav({
 
       <AdminQuickSearch />
 
-      <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-        {items.map((item) => {
-          const active =
-            item.href === "/admin"
-              ? pathname === "/admin"
-              : pathname.startsWith(item.href);
+      <nav className="flex-1 space-y-3 overflow-y-auto p-3">
+        {visibleGroups.map((group) => {
+          const isCollapsed = Boolean(collapsed[group.key]);
+          const groupBadge = group.items.reduce(
+            (sum, it) => sum + badgeForItem(it.href),
+            0
+          );
+
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => setDrawerOpen(false)}
-              className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                active
-                  ? "bg-primary-soft text-primary"
-                  : "text-ink-soft hover:bg-bg hover:text-ink"
-              }`}
-            >
-              <span>{item.icon}</span>
-              <span className="flex-1">{item.label}</span>
-              {item.href === "/admin/grants" && pendingRenewals > 0 && (
-                <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                  {pendingRenewals > 99 ? "99+" : pendingRenewals}
-                </span>
+            <div key={group.key}>
+              {group.title && (
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(group.key)}
+                  className="mb-1 flex w-full items-center justify-between px-2.5 py-1 text-[11px] font-semibold tracking-wide text-muted transition-colors hover:text-ink"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span>{group.title}</span>
+                    {isCollapsed && groupBadge > 0 && (
+                      <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                        {groupBadge > 99 ? "99+" : groupBadge}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[10px] opacity-70">
+                    {isCollapsed ? "▸" : "▾"}
+                  </span>
+                </button>
               )}
-              {item.href === "/admin/issues" && pendingIssues > 0 && (
-                <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                  {pendingIssues > 99 ? "99+" : pendingIssues}
-                </span>
+
+              {!isCollapsed && (
+                <div className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const active =
+                      item.href === "/admin"
+                        ? pathname === "/admin"
+                        : pathname.startsWith(item.href);
+                    const badge = badgeForItem(item.href);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        onClick={() => setDrawerOpen(false)}
+                        className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                          active
+                            ? "bg-primary-soft text-primary"
+                            : "text-ink-soft hover:bg-bg hover:text-ink"
+                        }`}
+                      >
+                        <span>{item.icon}</span>
+                        <span className="flex-1">{item.label}</span>
+                        {badge > 0 && (
+                          <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                            {badge > 99 ? "99+" : badge}
+                          </span>
+                        )}
+                      </Link>
+                    );
+                  })}
+                </div>
               )}
-            </Link>
+            </div>
           );
         })}
       </nav>

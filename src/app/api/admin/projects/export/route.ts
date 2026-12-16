@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import { exportProjectPackage } from "@/lib/project-export";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 import { getSetting } from "@/lib/settings";
 
 export async function GET(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
+  const session = guard.session;
 
   // ids=1,2,3 导出指定项目；省略则导出全部
   const idsParam = req.nextUrl.searchParams.get("ids") || "";

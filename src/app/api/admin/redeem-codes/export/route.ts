@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { getDb } from "@/lib/db";
-import { requireAdmin, unauthorized } from "@/lib/auth";
+import { requireOperator } from "@/lib/auth";
 import { buildCsv, csvResponse } from "@/lib/csv";
 import { getSiteUrl } from "@/lib/site-url";
 import { appendDateRange } from "@/lib/date-filter";
@@ -18,8 +18,8 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 export async function GET(req: NextRequest) {
-  const session = await requireAdmin();
-  if (!session) return unauthorized();
+  const guard = await requireOperator();
+  if ("error" in guard) return guard.error;
 
   const db = getDb();
   const projectId = req.nextUrl.searchParams.get("projectId") || "";

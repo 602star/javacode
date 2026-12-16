@@ -3,6 +3,12 @@
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
+import AdminPagination from "@/components/admin/AdminPagination";
+import {
+  readUrlInt,
+  readUrlParam,
+  useSyncUrlParams,
+} from "@/lib/use-admin-url-sync";
 import ProjectPicker, {
   type PickerCategory,
   type PickerProject,
@@ -63,18 +69,37 @@ export default function CodesManager({
   const [categories, setCategories] = useState<PickerCategory[]>([]);
 
   // 列表筛选
-  const [statusFilter, setStatusFilter] = useState(initialStatus);
-  const [issuedFilter, setIssuedFilter] = useState("");
-  const [codeTypeFilter, setCodeTypeFilter] = useState("");
-  const [projectFilter, setProjectFilter] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [q, setQ] = useState(initialQuery);
-  const [query, setQuery] = useState(initialQuery);
+  const [statusFilter, setStatusFilter] = useState(() =>
+    readUrlParam("status", initialStatus)
+  );
+  const [issuedFilter, setIssuedFilter] = useState(() => readUrlParam("issued"));
+  const [codeTypeFilter, setCodeTypeFilter] = useState(() =>
+    readUrlParam("codeType")
+  );
+  const [projectFilter, setProjectFilter] = useState(() =>
+    readUrlParam("projectId")
+  );
+  const [from, setFrom] = useState(() => readUrlParam("from"));
+  const [to, setTo] = useState(() => readUrlParam("to"));
+  const [q, setQ] = useState(() => readUrlParam("q", initialQuery));
+  const [query, setQuery] = useState(() => readUrlParam("q", initialQuery));
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(() => readUrlInt("page", 1));
+  const [pageSize, setPageSize] = useState(() => readUrlInt("pageSize", 20));
   const [total, setTotal] = useState(0);
+
+  useSyncUrlParams({
+    status: statusFilter,
+    issued: issuedFilter,
+    codeType: codeTypeFilter,
+    projectId: projectFilter,
+    from,
+    to,
+    q: query,
+    page,
+    pageSize,
+  });
 
   // 复制反馈
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -113,11 +138,11 @@ export default function CodesManager({
       if (to) params.set("to", to);
       if (query) params.set("q", query);
       params.set("page", String(page));
-      params.set("pageSize", String(PAGE_SIZE));
+      params.set("pageSize", String(pageSize));
       const res = await fetch(`/api/admin/redeem-codes?${params.toString()}`);
       return await res.json();
     },
-    [statusFilter, issuedFilter, codeTypeFilter, projectFilter, from, to, query, page],
+    [statusFilter, issuedFilter, codeTypeFilter, projectFilter, from, to, query, page, pageSize],
     (data: { codes?: unknown[]; total?: number; summary?: Summary }) => {
       setCodes((data.codes as CodeRow[]) || []);
       setTotal(data.total || 0);
@@ -383,7 +408,6 @@ export default function CodesManager({
     URL.revokeObjectURL(url);
   }
 
-  const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
   const selectedGenProject = projects.find((p) => p.id === genProject);
   const selectedImpProject = projects.find((p) => p.id === impProject);
   const hasFilters = Boolean(
@@ -907,27 +931,13 @@ export default function CodesManager({
       </div>
 
       {/* 分页 */}
-      {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-center gap-3 text-sm">
-          <button
-            onClick={() => setPage((p) => Math.max(p - 1, 1))}
-            disabled={page <= 1}
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            上一页
-          </button>
-          <span className="text-muted">
-            第 {page} / {totalPages} 页
-          </span>
-          <button
-            onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
-            disabled={page >= totalPages}
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            下一页
-          </button>
-        </div>
-      )}
+      <AdminPagination
+        page={page}
+        total={total}
+        pageSize={pageSize}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+      />
 
       {/* 批量生成 / 批量导入弹窗 */}
       {modalMode && (
