@@ -9,6 +9,7 @@ import { runJob } from "./heartbeat";
 import { evaluateAllAlertRules } from "./alerts";
 import { runRetentionCleanup } from "./retention";
 import { runDailyAutoBackupIfDue } from "@/lib/backup";
+import { runDailyAutoLinkCheckIfDue } from "@/lib/link-checker";
 import { logger } from "./logger";
 
 /**
@@ -163,6 +164,15 @@ export function startObservabilityCollector(): void {
         recordRunLog: true,
       },
       () => runDailyAutoBackupIfDue()
+    );
+    void runJob(
+      {
+        jobKey: "daily_link_check",
+        expectedIntervalSec: 24 * 3600,
+        maxRuntimeSec: 180,
+        recordRunLog: true,
+      },
+      () => runDailyAutoLinkCheckIfDue()
     );
   }, 6 * 3600 * 1000);
   if (typeof g.__obsCleanupTimer.unref === "function") g.__obsCleanupTimer.unref();

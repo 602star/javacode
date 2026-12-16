@@ -1,5 +1,9 @@
+import fs from "node:fs";
+import path from "node:path";
 import { getDb } from "./db";
 import { normalizeDeliveryLinks } from "./delivery";
+import { getSetting } from "./settings";
+import { sendBarkNotification } from "./observability/bark";
 
 export type LinkCheckResult = {
   projectId: string;
@@ -167,4 +171,71 @@ export async function checkAllPublishedProjectLinks(): Promise<{
 
   const failed = results.filter((r) => !r.ok);
   return { total: results.length, failed, results };
+}
+
+/** 清理超过 24 小时的未完成上传分片目录 */
+export function cleanupStaleUploadChunks(): number {
+  const storageRoot = process.env.APP_STORAGE_DIR
+    ? path.resolve(process.env.APP_STORAGE_DIR)
+    : path.join(process.cwd(), "storage");
+  const chunksRoot = path.join(storageRoot, "delivery", ".chunks");
+  if (!fs.existsSync(/*turbopackIgnore: true*/ chunksRoot)) return 0;
+
+  const cutoff = Date.now() - 24 * 3600 * 1000;
+  let removed = 0;
+  for (const entry of fs.readdirSync(/*turbopackIgnore: true*/ chunksRoot, {
+    withFileTypes: true,
+  })) {
+    if (!entry.isDirectory()) continue;
+    const full = path.join(chunksRoot, entry.name);
+    try {
+      const stat = fs.statSync(/*turbopackIgnore: true*/ full);
+      if (stat.mtimeMs < cutoff) {
+        fs.rmSync(/*turbopackIgnore: true*/ full, { recursive: true, force: true });
+        removed += 1;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return removed;
+}
+
+/** 每日自动巡检一次全部已发布项目的外链与演示地址，异常自动推 Bark */
+export async function runDailyAutoLinkCheckIfDue(): Promise<string> {
+  const staleChunks = cleanupStaleUploadChunks();
+  if (getSetting("auto_link_check_enabled") === "false") {
+    return `自动外链巡检已关闭（清理过期分片目录 ${staleChunks} 个）`;
+  }
+  const db = getDb();
+  const today = new Date().toISOString().slice(0, 10);
+  const last = (
+    db
+      .prepare("SELECT value FROM site_settings WHERE key = 'auto_link_check_last_date'")
+      .get() as { value: string } | undefined
+  )?.value;
+  if (last === today) {
+    return `今日（${today}）已完成外链巡检（清理过期分片 ${staleChunks} 个）`;
+  }
+
+  const report = await checkAllPublishedProjectLinks();
+  db.prepare(
+    `INSERT INTO site_settings (key, value) VALUES ('auto_link_check_last_date', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(today);
+
+  if (report.failed.length > 0) {
+    const summary = report.failed
+      .slice(0, 5)
+      .map((f) => `${f.projectTitle}(${f.label}): ${f.reason}`)
+      .join("；");
+    await sendBarkNotification({
+      eventKind: "firing",
+      title: `每日外链巡检发现 ${report.failed.length} 条异常`,
+      body: summary,
+      group: "codenice-links",
+    }).catch(() => {});
+  }
+
+  return `巡检 ${report.total} 条外链，异常 ${report.failed.length} 条（清理过期分片 ${staleChunks} 个）`;
 }

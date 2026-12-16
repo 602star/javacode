@@ -1,5 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { hashPassword } from "@/lib/crypto";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
@@ -138,14 +140,11 @@ export async function PATCH(
     return NextResponse.json({ error: "无效的用户 ID" }, { status: 400 });
   }
 
-  let body: { status?: string };
+  let body: { status?: string; action?: string };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
-  }
-  if (body.status !== "active" && body.status !== "banned") {
-    return NextResponse.json({ error: "未知状态" }, { status: 400 });
   }
 
   const db = getDb();
@@ -154,6 +153,28 @@ export async function PATCH(
     .get(userId) as { id: number; email: string } | undefined;
   if (!row) {
     return NextResponse.json({ error: "用户不存在" }, { status: 404 });
+  }
+
+  // 管理员重置前台用户密码（无 SMTP 时的售后兜底，自动递增 token_version 踢掉旧会话）
+  if (body.action === "reset_password") {
+    const tempPassword = randomBytes(9).toString("base64url").slice(0, 12);
+    const hash = hashPassword(tempPassword);
+    db.prepare(
+      "UPDATE users SET password_hash = ?, token_version = COALESCE(token_version, 0) + 1 WHERE id = ?"
+    ).run(hash, userId);
+    logAdmin(
+      session,
+      "user.reset_password",
+      row.email,
+      `管理员重置了用户「${row.email}」的登录密码并失效旧会话`,
+      getClientIp(req),
+      "warn"
+    );
+    return NextResponse.json({ ok: true, tempPassword });
+  }
+
+  if (body.status !== "active" && body.status !== "banned") {
+    return NextResponse.json({ error: "未知状态" }, { status: 400 });
   }
 
   db.transaction(() => {

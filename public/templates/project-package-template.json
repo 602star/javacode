@@ -13,9 +13,10 @@
     "6. difficulty 只能取「入门」「进阶」「高级」三者之一。",
     "7. status 取 published（已发布）或 draft（草稿）；新导入建议 published。",
     "8. cover / gallery 用站内相对路径（/covers/xxx.png）或 http(s) 地址；gallery 最多 20 张。",
-    "9. delivery 整块可选：没有交付物就整块省略，不要写一堆 null。",
-    "10. 不要写 views 字段——浏览量是线上运行数据，不属于模板。",
-    "11. sourceId / slug 仅用于人工对照与追溯，导入时不会当作主键，也不影响新建行为。"
+    "9. delivery 整块可选：支持多站内托管文件 files（[{ label, path, size }]）与多网盘外链 links（[{ label, url, code, note }]）；没有交付物就整块省略。",
+    "10. purchaseUrl（发卡/购买直达链接）与 sortOrder（置顶权重，越大越靠前）均可选。",
+    "11. 不要写 views 字段——浏览量是线上运行数据，不属于模板。",
+    "12. sourceId / slug 仅用于人工对照与追溯，导入时不会当作主键，也不影响新建行为。"
   ],
 
   "site": { "name": "青戈技术小栈", "baseUrl": "https://example.com" },
@@ -46,17 +47,33 @@
       "category": "featured",
       "tags": ["小程序", "SpringBoot", "Vue3", "数据库"],
       "price": "¥99",
+      "sortOrder": 10,
       "cover": "/covers/demo/1-1.svg",
       "gallery": ["/covers/demo/1-2.svg", "/covers/demo/1-3.svg"],
       "videoId": "BV1xx411c7xx",
       "demoUrl": "https://demo.example.com/qingge-music",
+      "purchaseUrl": "https://shop.example.com/qingge-music",
       "status": "published",
       "updatedAt": "2026-08-18",
 
       "delivery": {
-        "file": "delivery/qingge-music.zip",
-        "url": "https://pan.example.com/s/qingge-music",
-        "code": "qg8k",
+        "files": [
+          { "label": "项目完整源码包", "path": "delivery/qingge-music.zip" },
+          { "label": "通用环境搭建手册", "path": "delivery/shared/env-guide.pdf" }
+        ],
+        "links": [
+          {
+            "label": "百度网盘",
+            "url": "https://pan.baidu.com/s/qingge-music",
+            "code": "qg8k",
+            "note": "主线路，含演示视频"
+          },
+          {
+            "label": "夸克网盘（备用）",
+            "url": "https://pan.quark.cn/s/qingge-music-bak",
+            "code": "8899"
+          }
+        ],
         "note": "含源码 + 数据库脚本 + 部署文档；解压密码 qingge",
         "expireDays": -1,
         "maxDownloads": 0

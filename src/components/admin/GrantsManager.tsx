@@ -53,11 +53,17 @@ const STATUS_CLS: Record<string, string> = {
   exhausted: "bg-amber-100 text-amber-700",
 };
 
-export default function GrantsManager() {
+export default function GrantsManager({
+  initialQuery = "",
+  initialStatus = "",
+}: {
+  initialQuery?: string;
+  initialStatus?: string;
+}) {
   const [grants, setGrants] = useState<GrantRow[]>([]);
-  const [status, setStatus] = useState("");
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState(initialStatus);
+  const [q, setQ] = useState(initialQuery);
+  const [query, setQuery] = useState(initialQuery);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [projects, setProjects] = useState<PickerProject[]>([]);

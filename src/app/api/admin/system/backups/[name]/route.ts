@@ -3,8 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { getDbPaths } from "@/lib/db";
 import { createDbBackup } from "@/lib/backup";
+import { invalidateIpBlacklistCache } from "@/lib/ip-block";
 import { requireSuper } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
@@ -105,6 +107,8 @@ export async function POST(
     const pre = await createDbBackup("pre-restore");
     // 使用 SQLite 在线 backup API 从历史备份覆写到当前主库
     await backupDb.backup(getDbPaths().dbPath);
+    invalidateIpBlacklistCache();
+    revalidatePath("/", "layout");
 
     logAdmin(
       auth.session,

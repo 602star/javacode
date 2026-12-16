@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import CopyButton from "@/components/CopyButton";
 
 type Detail = {
   user: {
@@ -73,6 +74,8 @@ function resultStyle(r: string): string {
 export default function UserDetail({ id }: { id: number }) {
   const [data, setData] = useState<Detail | null>(null);
   const [tab, setTab] = useState<Tab>("redeems");
+  const [tempPwd, setTempPwd] = useState<string | null>(null);
+  const [resettingPwd, setResettingPwd] = useState(false);
 
   const { loading, refresh } = useFetchOnMount(
     async () => {
@@ -128,6 +131,34 @@ export default function UserDetail({ id }: { id: number }) {
     window.location.reload();
   }
 
+  async function resetUserPassword() {
+    if (!data) return;
+    if (
+      !confirm(
+        `确定重置用户「${data.user.email}」的登录密码？\n重置后该用户的现有登录会话会立即失效，并生成一次性临时密码。`
+      )
+    ) {
+      return;
+    }
+    setResettingPwd(true);
+    setTempPwd(null);
+    try {
+      const res = await fetch(`/api/admin/users/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset_password" }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok && d.tempPassword) {
+        setTempPwd(d.tempPassword);
+      } else {
+        alert(d.error || "重置失败");
+      }
+    } finally {
+      setResettingPwd(false);
+    }
+  }
+
   if (loading) {
     return <div className="text-sm text-muted">加载中...</div>;
   }
@@ -163,17 +194,46 @@ export default function UserDetail({ id }: { id: number }) {
           </h1>
           <p className="mt-1 text-sm text-muted">{user.email}</p>
         </div>
-        <button
-          onClick={toggleStatus}
-          className={`rounded-lg border px-4 py-2 text-sm transition-colors ${
-            user.status === "active"
-              ? "border-line text-ink-soft hover:border-amber-400 hover:text-amber-600"
-              : "border-line text-ink-soft hover:border-success hover:text-success"
-          }`}
-        >
-          {user.status === "active" ? "禁用该用户" : "启用该用户"}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={resettingPwd}
+            onClick={resetUserPassword}
+            className="rounded-lg border border-line px-4 py-2 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
+          >
+            {resettingPwd ? "重置中..." : "🔑 重置密码"}
+          </button>
+          <button
+            onClick={toggleStatus}
+            className={`rounded-lg border px-4 py-2 text-sm transition-colors ${
+              user.status === "active"
+                ? "border-line text-ink-soft hover:border-amber-400 hover:text-amber-600"
+                : "border-line text-ink-soft hover:border-success hover:text-success"
+            }`}
+          >
+            {user.status === "active" ? "禁用该用户" : "启用该用户"}
+          </button>
+        </div>
       </div>
+
+      {tempPwd && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>临时密码（仅本次显示，请发给用户登录后尽快修改）：</span>
+            <code className="rounded bg-white px-2 py-0.5 font-mono font-bold text-ink">
+              {tempPwd}
+            </code>
+            <CopyButton text={tempPwd} />
+          </div>
+          <button
+            type="button"
+            onClick={() => setTempPwd(null)}
+            className="text-xs text-muted hover:text-ink"
+          >
+            关闭
+          </button>
+        </div>
+      )}
 
       {/* —— 基本信息 —— */}
       <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">

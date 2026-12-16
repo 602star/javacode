@@ -43,7 +43,13 @@ function isExpired(expiresAt?: string | null): boolean {
   return Number.isFinite(ms) && ms <= Date.now();
 }
 
-export default function CodesManager() {
+export default function CodesManager({
+  initialQuery = "",
+  initialStatus = "",
+}: {
+  initialQuery?: string;
+  initialStatus?: string;
+}) {
   const [codes, setCodes] = useState<CodeRow[]>([]);
   const [summary, setSummary] = useState<Summary>({
     total: 0,
@@ -55,10 +61,10 @@ export default function CodesManager() {
   const [categories, setCategories] = useState<PickerCategory[]>([]);
 
   // 列表筛选
-  const [statusFilter, setStatusFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [projectFilter, setProjectFilter] = useState("");
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
+  const [q, setQ] = useState(initialQuery);
+  const [query, setQuery] = useState(initialQuery);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [page, setPage] = useState(1);

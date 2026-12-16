@@ -69,8 +69,9 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   obs_login_audit_days: "180",
   obs_metrics_days: "14",
   obs_alerts_days: "90",
-  // 自动在线备份
+  // 自动在线备份与每日外链巡检
   auto_backup_enabled: "true",
+  auto_link_check_enabled: "true",
   // —— 自更新配置（私有仓库 Release）——
   update_repo: "",
   update_channel: "stable",
@@ -300,6 +301,13 @@ export const SETTING_FIELDS: Array<{
     label: "启用每日自动在线备份",
     type: "bool",
     hint: "开启后后台调度器每天自动执行一次 SQLite 在线备份，并按 BACKUP_KEEP（默认 30 份）自动轮转清理旧备份",
+    group: "监控与告警",
+  },
+  {
+    key: "auto_link_check_enabled",
+    label: "启用每日外链死链巡检",
+    type: "bool",
+    hint: "开启后后台每天自动探测所有已发布项目的网盘外链与在线演示地址，发现失效立即推送 Bark 告警",
     group: "监控与告警",
   },
   {

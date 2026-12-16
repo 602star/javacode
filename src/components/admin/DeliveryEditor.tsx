@@ -82,6 +82,7 @@ export default function DeliveryEditor({
   const [dragging, setDragging] = useState(false);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
   const abortChunkRef = useRef<AbortController | null>(null);
+  const activeUploadIdRef = useRef<string | null>(null);
 
   // 已有资源库复选面板
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -129,6 +130,7 @@ export default function DeliveryEditor({
     const uploadId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const ac = new AbortController();
     abortChunkRef.current = ac;
+    activeUploadIdRef.current = uploadId;
 
     setUploading(true);
     onUploadingChange?.(true);
@@ -178,6 +180,7 @@ export default function DeliveryEditor({
       }
     } finally {
       abortChunkRef.current = null;
+      activeUploadIdRef.current = null;
       setUploading(false);
       onUploadingChange?.(false);
       setProgress(null);
@@ -271,7 +274,16 @@ export default function DeliveryEditor({
 
   function cancelUpload() {
     if (xhrRef.current) xhrRef.current.abort();
-    if (abortChunkRef.current) abortChunkRef.current.abort();
+    if (abortChunkRef.current) {
+      abortChunkRef.current.abort();
+      const uid = activeUploadIdRef.current;
+      if (uid) {
+        void fetch(
+          `/api/admin/delivery-upload/chunk?uploadId=${encodeURIComponent(uid)}`,
+          { method: "DELETE" }
+        ).catch(() => {});
+      }
+    }
   }
 
   function addLinkPreset(preset: string) {

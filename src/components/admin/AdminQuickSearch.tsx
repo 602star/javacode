@@ -163,7 +163,7 @@ export default function AdminQuickSearch() {
                         {data.codes.map((c) => (
                           <Link
                             key={c.id}
-                            href="/admin/redeem-codes"
+                            href={`/admin/redeem-codes?q=${encodeURIComponent(c.code)}`}
                             onClick={() => setOpen(false)}
                             className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 hover:bg-bg"
                           >
@@ -192,7 +192,7 @@ export default function AdminQuickSearch() {
                         {data.grants.map((g) => (
                           <Link
                             key={g.id}
-                            href="/admin/grants"
+                            href={`/admin/grants?q=${encodeURIComponent(g.code || g.email || g.project_title || g.project_id)}`}
                             onClick={() => setOpen(false)}
                             className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 hover:bg-bg"
                           >
@@ -223,7 +223,7 @@ export default function AdminQuickSearch() {
                         {data.projects.map((p) => (
                           <Link
                             key={p.id}
-                            href="/admin/projects"
+                            href={`/admin/projects?q=${encodeURIComponent(p.title)}`}
                             onClick={() => setOpen(false)}
                             className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 hover:bg-bg"
                           >

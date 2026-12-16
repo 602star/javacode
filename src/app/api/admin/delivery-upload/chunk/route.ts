@@ -162,3 +162,23 @@ export async function POST(req: NextRequest) {
     name: rawName,
   });
 }
+
+/** 取消分片上传时主动清理残留分片目录 */
+export async function DELETE(req: NextRequest) {
+  const session = await requireAdmin();
+  if (!session) return unauthorized();
+
+  const uploadId = (req.nextUrl.searchParams.get("uploadId") ?? "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!uploadId || uploadId.length < 6) {
+    return NextResponse.json({ error: "无效的 uploadId" }, { status: 400 });
+  }
+  const chunkDir = path.join(CHUNKS_ROOT, uploadId);
+  try {
+    fs.rmSync(/*turbopackIgnore: true*/ chunkDir, { recursive: true, force: true });
+  } catch {
+    // ignore
+  }
+  return NextResponse.json({ ok: true });
+}

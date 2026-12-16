@@ -76,7 +76,13 @@ const EMPTY_FORM = {
   detail: emptyDetail(),
 };
 
-export default function ProjectsManager() {
+export default function ProjectsManager({
+  initialQuery = "",
+  initialStatus = "",
+}: {
+  initialQuery?: string;
+  initialStatus?: string;
+}) {
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [tagOptions, setTagOptions] = useState<TagOption[]>([]);
@@ -95,8 +101,8 @@ export default function ProjectsManager() {
   const [deliveryUploading, setDeliveryUploading] = useState(false);
   const [dragZone, setDragZone] = useState<"cover" | "gallery" | null>(null);
   const [error, setError] = useState("");
-  const [searchQ, setSearchQ] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [searchQ, setSearchQ] = useState(initialQuery);
+  const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [catFilter, setCatFilter] = useState("");
   const [opsFilter, setOpsFilter] = useState<"" | "no_delivery" | "no_stock">("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
