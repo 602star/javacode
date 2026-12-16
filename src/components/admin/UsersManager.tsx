@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import DateRangeFilter from "@/components/admin/DateRangeFilter";
 
 type UserRow = {
   id: number;
@@ -23,6 +24,9 @@ export default function UsersManager() {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
+  const [hasGrant, setHasGrant] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const { loading, refresh: load } = useFetchOnMount(
@@ -30,12 +34,15 @@ export default function UsersManager() {
       const params = new URLSearchParams();
       if (query) params.set("q", query);
       if (status) params.set("status", status);
+      if (hasGrant) params.set("hasGrant", hasGrant);
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
       params.set("page", String(page));
       params.set("pageSize", String(PAGE_SIZE));
       const res = await fetch(`/api/admin/users?${params.toString()}`);
       return await res.json();
     },
-    [query, status, page],
+    [query, status, hasGrant, from, to, page],
     (data: { users?: unknown[]; total?: number }) => {
       setUsers((data.users as UserRow[]) || []);
       setTotal(data.total || 0);
@@ -79,6 +86,11 @@ export default function UsersManager() {
   const exportParams = new URLSearchParams({ export: "csv" });
   if (query) exportParams.set("q", query);
   if (status) exportParams.set("status", status);
+  if (hasGrant) exportParams.set("hasGrant", hasGrant);
+  if (from) exportParams.set("from", from);
+  if (to) exportParams.set("to", to);
+
+  const hasFilters = Boolean(query || status || hasGrant || from || to);
 
   return (
     <div>
@@ -109,6 +121,19 @@ export default function UsersManager() {
             <option value="active">正常</option>
             <option value="banned">已禁用</option>
           </select>
+          <select
+            value={hasGrant}
+            onChange={(e) => {
+              setPage(1);
+              setHasGrant(e.target.value);
+            }}
+            aria-label="按购买状态筛选"
+            className="rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
+          >
+            <option value="">全部用户</option>
+            <option value="yes">已购用户</option>
+            <option value="no">未购用户</option>
+          </select>
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -131,7 +156,37 @@ export default function UsersManager() {
         </form>
       </div>
 
-      <div className="mt-6 overflow-x-auto rounded-2xl border border-line bg-surface">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <DateRangeFilter
+          label="注册时间："
+          from={from}
+          to={to}
+          onChange={(f, t) => {
+            setFrom(f);
+            setTo(t);
+            setPage(1);
+          }}
+        />
+        {hasFilters && (
+          <button
+            type="button"
+            onClick={() => {
+              setQ("");
+              setQuery("");
+              setStatus("");
+              setHasGrant("");
+              setFrom("");
+              setTo("");
+              setPage(1);
+            }}
+            className="rounded-lg border border-line px-2.5 py-1 text-xs text-muted hover:border-primary hover:text-primary"
+          >
+            重置筛选
+          </button>
+        )}
+      </div>
+
+      <div className="mt-4 overflow-x-auto rounded-2xl border border-line bg-surface">
         <table className="w-full min-w-[820px] text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">

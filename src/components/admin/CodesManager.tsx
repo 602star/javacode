@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import DateRangeFilter from "@/components/admin/DateRangeFilter";
 import ProjectPicker, {
   type PickerCategory,
   type PickerProject,
@@ -64,7 +65,10 @@ export default function CodesManager({
   // 列表筛选
   const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [issuedFilter, setIssuedFilter] = useState("");
+  const [codeTypeFilter, setCodeTypeFilter] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [q, setQ] = useState(initialQuery);
   const [query, setQuery] = useState(initialQuery);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -103,14 +107,17 @@ export default function CodesManager({
       const params = new URLSearchParams();
       if (statusFilter) params.set("status", statusFilter);
       if (issuedFilter) params.set("issued", issuedFilter);
+      if (codeTypeFilter) params.set("codeType", codeTypeFilter);
       if (projectFilter) params.set("projectId", projectFilter);
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
       if (query) params.set("q", query);
       params.set("page", String(page));
       params.set("pageSize", String(PAGE_SIZE));
       const res = await fetch(`/api/admin/redeem-codes?${params.toString()}`);
       return await res.json();
     },
-    [statusFilter, issuedFilter, projectFilter, query, page],
+    [statusFilter, issuedFilter, codeTypeFilter, projectFilter, from, to, query, page],
     (data: { codes?: unknown[]; total?: number; summary?: Summary }) => {
       setCodes((data.codes as CodeRow[]) || []);
       setTotal(data.total || 0);
@@ -353,7 +360,10 @@ export default function CodesManager({
     const params = new URLSearchParams();
     if (statusFilter) params.set("status", statusFilter);
     if (issuedFilter) params.set("issued", issuedFilter);
+    if (codeTypeFilter) params.set("codeType", codeTypeFilter);
     if (projectFilter) params.set("projectId", projectFilter);
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
     if (query) params.set("q", query);
     const res = await fetch(
       `/api/admin/redeem-codes/export?${params.toString()}`
@@ -376,7 +386,9 @@ export default function CodesManager({
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
   const selectedGenProject = projects.find((p) => p.id === genProject);
   const selectedImpProject = projects.find((p) => p.id === impProject);
-  const hasFilters = Boolean(statusFilter || issuedFilter || projectFilter || query);
+  const hasFilters = Boolean(
+    statusFilter || issuedFilter || codeTypeFilter || projectFilter || from || to || query
+  );
 
   const statCards = [
     { key: "", label: "全部兑换码", value: summary.total, tone: "text-ink" },
@@ -542,6 +554,21 @@ export default function CodesManager({
             <option value="issued">已通过 API 发出</option>
           </select>
 
+          <select
+            value={codeTypeFilter}
+            onChange={(e) => {
+              setCodeTypeFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="按兑换码类型筛选"
+            className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
+          >
+            <option value="">全部类型</option>
+            <option value="single">单项目码</option>
+            <option value="bundle">套餐合集码</option>
+            <option value="any">全站通兑码</option>
+          </select>
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -571,7 +598,10 @@ export default function CodesManager({
               onClick={() => {
                 setStatusFilter("");
                 setIssuedFilter("");
+                setCodeTypeFilter("");
                 setProjectFilter("");
+                setFrom("");
+                setTo("");
                 setQ("");
                 setQuery("");
                 setPage(1);
@@ -584,6 +614,19 @@ export default function CodesManager({
         </div>
 
         <span className="text-xs text-muted">当前匹配 {total} 条</span>
+      </div>
+
+      <div className="mt-2.5">
+        <DateRangeFilter
+          label="创建时间："
+          from={from}
+          to={to}
+          onChange={(f, t) => {
+            setFrom(f);
+            setTo(t);
+            setPage(1);
+          }}
+        />
       </div>
 
       {/* 批量操作条 */}

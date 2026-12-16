@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import DateRangeFilter from "@/components/admin/DateRangeFilter";
 
 type IssueRow = {
   id: number;
@@ -56,6 +57,8 @@ export default function IssuesManager() {
   const [statusFilter, setStatusFilter] = useState("open");
   const [typeFilter, setTypeFilter] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [q, setQ] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [page, setPage] = useState(1);
@@ -72,13 +75,15 @@ export default function IssuesManager() {
       if (statusFilter) params.set("status", statusFilter);
       if (typeFilter) params.set("issueType", typeFilter);
       if (projectFilter) params.set("projectId", projectFilter);
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
       if (q) params.set("q", q);
       params.set("page", String(page));
       params.set("pageSize", String(PAGE_SIZE));
       const res = await fetch(`/api/admin/issues?${params.toString()}`);
       return await res.json();
     },
-    [statusFilter, typeFilter, projectFilter, q, page],
+    [statusFilter, typeFilter, projectFilter, from, to, q, page],
     (data: {
       issues?: IssueRow[];
       total?: number;
@@ -268,20 +273,37 @@ export default function IssuesManager() {
           >
             搜索
           </button>
-          {q && (
+          {(typeFilter || projectFilter || from || to || q) && (
             <button
               type="button"
               onClick={() => {
+                setTypeFilter("");
+                setProjectFilter("");
+                setFrom("");
+                setTo("");
                 setSearchInput("");
                 setQ("");
                 setPage(1);
               }}
               className="rounded-lg border border-line px-2.5 py-1.5 text-xs text-muted hover:text-ink"
             >
-              清空
+              重置筛选
             </button>
           )}
         </form>
+      </div>
+
+      <div className="mt-2.5">
+        <DateRangeFilter
+          label="提交时间："
+          from={from}
+          to={to}
+          onChange={(f, t) => {
+            setFrom(f);
+            setTo(t);
+            setPage(1);
+          }}
+        />
       </div>
 
       {/* 工单列表 */}

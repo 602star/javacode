@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { buildCsv, csvResponse } from "@/lib/csv";
+import { appendDateRange } from "@/lib/date-filter";
 
 const MAX_EXPORT_ROWS = 10000;
 
@@ -11,6 +12,7 @@ export async function GET(req: NextRequest) {
 
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim();
   const status = (req.nextUrl.searchParams.get("status") ?? "").trim();
+  const hasGrant = (req.nextUrl.searchParams.get("hasGrant") ?? "").trim();
   const isCsv = req.nextUrl.searchParams.get("export") === "csv";
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
   const pageSize = Math.min(
@@ -20,7 +22,7 @@ export async function GET(req: NextRequest) {
 
   const db = getDb();
   let where = "WHERE 1=1";
-  const args: string[] = [];
+  const args: Array<string | number> = [];
   if (q) {
     where += " AND (u.email LIKE ? OR u.nickname LIKE ? OR u.admin_note LIKE ?)";
     args.push(`%${q}%`, `%${q}%`, `%${q}%`);
@@ -29,6 +31,12 @@ export async function GET(req: NextRequest) {
     where += " AND u.status = ?";
     args.push(status);
   }
+  if (hasGrant === "yes") {
+    where += " AND EXISTS (SELECT 1 FROM access_grants g WHERE g.user_id = u.id)";
+  } else if (hasGrant === "no") {
+    where += " AND NOT EXISTS (SELECT 1 FROM access_grants g WHERE g.user_id = u.id)";
+  }
+  where = appendDateRange(where, args, "u.created_at", req.nextUrl.searchParams);
 
   if (isCsv) {
     const rows = db

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import DateRangeFilter from "@/components/admin/DateRangeFilter";
 
 type LogRow = {
   id: number;
@@ -18,7 +19,11 @@ const PAGE_SIZE = 20;
 
 export default function RecordsTable() {
   const [logs, setLogs] = useState<LogRow[]>([]);
+  const [projects, setProjects] = useState<Array<{ id: string; title: string }>>([]);
   const [filter, setFilter] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -27,22 +32,45 @@ export default function RecordsTable() {
     async () => {
       const params = new URLSearchParams();
       if (filter) params.set("result", filter);
+      if (projectId) params.set("projectId", projectId);
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
       if (query) params.set("q", query);
       params.set("page", String(page));
       params.set("pageSize", String(PAGE_SIZE));
       const res = await fetch(`/api/admin/records?${params.toString()}`);
       return await res.json();
     },
-    [filter, query, page],
-    (data: { logs?: unknown[]; total?: number }) => {
+    [filter, projectId, from, to, query, page],
+    (data: {
+      logs?: unknown[];
+      total?: number;
+      projects?: Array<{ id: string; title: string }>;
+    }) => {
       setLogs((data.logs as LogRow[]) || []);
       setTotal(data.total || 0);
+      if (data.projects) setProjects(data.projects);
     }
   );
 
   const exportParams = new URLSearchParams({ export: "csv" });
   if (filter) exportParams.set("result", filter);
+  if (projectId) exportParams.set("projectId", projectId);
+  if (from) exportParams.set("from", from);
+  if (to) exportParams.set("to", to);
   if (query) exportParams.set("q", query);
+
+  const hasFilters = Boolean(filter || projectId || from || to || query);
+
+  function resetAll() {
+    setFilter("");
+    setProjectId("");
+    setFrom("");
+    setTo("");
+    setQ("");
+    setQuery("");
+    setPage(1);
+  }
 
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
 
@@ -83,24 +111,64 @@ export default function RecordsTable() {
         </form>
       </div>
 
-      <div className="mt-4 flex items-center gap-2">
-        <span className="text-sm text-muted">结果筛选：</span>
-        {["", "success", "fail"].map((s) => (
-          <button
-            key={s || "all"}
-            onClick={() => {
-              setFilter(s);
+      <div className="mt-4 space-y-2.5 rounded-2xl border border-line bg-surface p-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted">结果：</span>
+          {["", "success", "fail"].map((s) => (
+            <button
+              key={s || "all"}
+              onClick={() => {
+                setFilter(s);
+                setPage(1);
+              }}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                filter === s
+                  ? "bg-primary text-white"
+                  : "border border-line bg-bg text-ink-soft hover:border-primary hover:text-primary"
+              }`}
+            >
+              {s === "" ? "全部" : s === "success" ? "成功" : "失败"}
+            </button>
+          ))}
+
+          <span className="ml-1 text-xs text-muted">商品/项目：</span>
+          <select
+            value={projectId}
+            onChange={(e) => {
+              setProjectId(e.target.value);
               setPage(1);
             }}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              filter === s
-                ? "bg-primary text-white"
-                : "border border-line bg-surface text-ink-soft hover:border-primary hover:text-primary"
-            }`}
+            aria-label="按项目筛选"
+            className="max-w-[240px] rounded-lg border border-line bg-bg px-2.5 py-1 text-xs text-ink outline-none focus:border-primary"
           >
-            {s === "" ? "全部" : s === "success" ? "成功" : "失败"}
-          </button>
-        ))}
+            <option value="">全部项目</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </select>
+
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={resetAll}
+              className="ml-auto rounded-lg border border-line px-2.5 py-1 text-xs text-muted hover:border-primary hover:text-primary"
+            >
+              重置筛选
+            </button>
+          )}
+        </div>
+
+        <DateRangeFilter
+          from={from}
+          to={to}
+          onChange={(f, t) => {
+            setFrom(f);
+            setTo(t);
+            setPage(1);
+          }}
+        />
       </div>
 
       <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-surface">

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
+import { appendDateRange } from "@/lib/date-filter";
 
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
@@ -40,6 +41,7 @@ export async function GET(req: NextRequest) {
     const like = `%${q}%`;
     baseArgs.push(like, like, like, like, like);
   }
+  baseWhere = appendDateRange(baseWhere, baseArgs, "r.created_at", req.nextUrl.searchParams);
 
   let where = baseWhere;
   const args = [...baseArgs];

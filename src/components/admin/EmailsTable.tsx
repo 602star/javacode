@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import DateRangeFilter from "@/components/admin/DateRangeFilter";
 
 type EmailRow = {
   id: number;
@@ -37,6 +38,10 @@ export default function EmailsTable() {
   const [activeTab, setActiveTab] = useState<"outbox" | "broadcast" | "templates">("outbox");
   const [emails, setEmails] = useState<EmailRow[]>([]);
   const [filter, setFilter] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [q, setQ] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [configured, setConfigured] = useState(false);
@@ -69,12 +74,15 @@ export default function EmailsTable() {
     async () => {
       const params = new URLSearchParams();
       if (filter) params.set("status", filter);
+      if (q) params.set("q", q);
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
       params.set("page", String(page));
       params.set("pageSize", String(PAGE_SIZE));
       const res = await fetch(`/api/admin/emails?${params.toString()}`);
       return await res.json();
     },
-    [filter, page],
+    [filter, q, from, to, page],
     (data: {
       emails?: unknown[];
       total?: number;
@@ -347,24 +355,76 @@ export default function EmailsTable() {
       {/* ========== Tab 1: 发件箱 ========== */}
       {activeTab === "outbox" && (
         <>
-          <div className="mt-5 flex items-center gap-2">
-            <span className="text-sm text-muted">状态筛选：</span>
-            {["", "sent", "skipped", "failed"].map((s) => (
-              <button
-                key={s || "all"}
-                onClick={() => {
-                  setFilter(s);
+          <div className="mt-5 space-y-2.5 rounded-2xl border border-line bg-surface p-3.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted">状态：</span>
+              {["", "sent", "skipped", "failed"].map((s) => (
+                <button
+                  key={s || "all"}
+                  onClick={() => {
+                    setFilter(s);
+                    setPage(1);
+                  }}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                    filter === s
+                      ? "bg-primary text-white"
+                      : "border border-line bg-bg text-ink-soft hover:border-primary hover:text-primary"
+                  }`}
+                >
+                  {s === "" ? "全部" : STATUS_META[s]?.label || s}
+                </button>
+              ))}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setQ(searchInput.trim());
                   setPage(1);
                 }}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                  filter === s
-                    ? "bg-primary text-white"
-                    : "border border-line bg-surface text-ink-soft hover:border-primary hover:text-primary"
-                }`}
+                className="ml-auto flex items-center gap-1.5"
               >
-                {s === "" ? "全部" : STATUS_META[s]?.label || s}
-              </button>
-            ))}
+                <input
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="搜收件人 / 主题 / 内容..."
+                  className="w-52 rounded-lg border border-line bg-bg px-3 py-1 text-xs text-ink outline-none focus:border-primary"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-primary px-3 py-1 text-xs font-medium text-white hover:bg-primary/90"
+                >
+                  搜索
+                </button>
+                {(filter || q || from || to) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilter("");
+                      setSearchInput("");
+                      setQ("");
+                      setFrom("");
+                      setTo("");
+                      setPage(1);
+                    }}
+                    className="rounded-lg border border-line px-2.5 py-1 text-xs text-muted hover:text-ink"
+                  >
+                    重置
+                  </button>
+                )}
+              </form>
+            </div>
+
+            <DateRangeFilter
+              label="发送时间："
+              from={from}
+              to={to}
+              onChange={(f, t) => {
+                setFrom(f);
+                setTo(t);
+                setPage(1);
+              }}
+            />
           </div>
 
           <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-surface">

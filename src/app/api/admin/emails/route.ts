@@ -4,6 +4,7 @@ import { requireAdmin, unauthorized } from "@/lib/auth";
 import { isMailConfigured, resendFailedOutboxEmails } from "@/lib/mailer";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
+import { appendDateRange } from "@/lib/date-filter";
 
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 200;
@@ -13,6 +14,7 @@ export async function GET(req: NextRequest) {
   if (!session) return unauthorized();
 
   const status = req.nextUrl.searchParams.get("status") || "";
+  const q = (req.nextUrl.searchParams.get("q") || "").trim();
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
   const pageSize = Math.min(
     Math.max(
@@ -26,11 +28,17 @@ export async function GET(req: NextRequest) {
   const db = getDb();
 
   let where = "WHERE 1=1";
-  const args: string[] = [];
+  const args: Array<string | number> = [];
   if (status) {
     where += " AND status = ?";
     args.push(status);
   }
+  if (q) {
+    where += " AND (recipient LIKE ? OR subject LIKE ? OR body LIKE ?)";
+    const like = `%${q}%`;
+    args.push(like, like, like);
+  }
+  where = appendDateRange(where, args, "created_at", req.nextUrl.searchParams);
 
   const total = (
     db.prepare(`SELECT COUNT(*) AS c FROM email_outbox ${where}`).get(...args) as {

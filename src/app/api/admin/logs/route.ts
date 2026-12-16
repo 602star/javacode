@@ -22,6 +22,10 @@ const CATEGORIES: Array<[string, string]> = [
   ["category", "category."],
   ["tag", "tag."],
   ["upload", "upload."],
+  ["issue", "issue."],
+  ["review", "review."],
+  ["email", "email."],
+  ["email", "email_template."],
 ];
 
 export type LogQuery = {

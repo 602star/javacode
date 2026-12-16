@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { buildCsv, csvResponse } from "@/lib/csv";
+import { appendDateRange } from "@/lib/date-filter";
 
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 200;
@@ -12,6 +13,7 @@ export async function GET(req: NextRequest) {
   if (!session) return unauthorized();
 
   const result = req.nextUrl.searchParams.get("result") || "";
+  const projectId = (req.nextUrl.searchParams.get("projectId") || "").trim();
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
   const isCsv = req.nextUrl.searchParams.get("export") === "csv";
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
@@ -27,15 +29,20 @@ export async function GET(req: NextRequest) {
   const db = getDb();
 
   let where = "WHERE 1=1";
-  const args: string[] = [];
+  const args: Array<string | number> = [];
   if (result) {
     where += " AND l.result = ?";
     args.push(result);
+  }
+  if (projectId) {
+    where += " AND l.project_id = ?";
+    args.push(projectId);
   }
   if (q) {
     where += " AND (l.code LIKE ? OR l.email LIKE ? OR l.ip LIKE ? OR p.title LIKE ?)";
     args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
+  where = appendDateRange(where, args, "l.created_at", req.nextUrl.searchParams);
 
   const base = "FROM redeem_logs l LEFT JOIN projects p ON p.id = l.project_id";
 
@@ -83,5 +90,9 @@ export async function GET(req: NextRequest) {
     )
     .all(...args, pageSize, (page - 1) * pageSize);
 
-  return NextResponse.json({ logs: rows, total, page, pageSize });
+  const projects = db
+    .prepare("SELECT id, title FROM projects ORDER BY updated_at DESC")
+    .all();
+
+  return NextResponse.json({ logs: rows, total, page, pageSize, projects });
 }

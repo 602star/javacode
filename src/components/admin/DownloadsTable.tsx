@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import DateRangeFilter from "@/components/admin/DateRangeFilter";
 
 type DownloadRow = {
   id: number;
@@ -26,7 +27,12 @@ const RESULT_LABEL: Record<string, string> = {
 
 export default function DownloadsTable() {
   const [logs, setLogs] = useState<DownloadRow[]>([]);
+  const [projects, setProjects] = useState<Array<{ id: string; title: string }>>([]);
   const [result, setResult] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const [channel, setChannel] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -35,23 +41,49 @@ export default function DownloadsTable() {
     async () => {
       const params = new URLSearchParams();
       if (result) params.set("result", result);
+      if (projectId) params.set("projectId", projectId);
+      if (channel) params.set("channel", channel);
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
       if (query) params.set("q", query);
       params.set("page", String(page));
       params.set("pageSize", String(PAGE_SIZE));
       const res = await fetch(`/api/admin/downloads?${params.toString()}`);
       return await res.json();
     },
-    [result, query, page],
-    (data: { logs?: unknown[]; total?: number }) => {
+    [result, projectId, channel, from, to, query, page],
+    (data: {
+      logs?: unknown[];
+      total?: number;
+      projects?: Array<{ id: string; title: string }>;
+    }) => {
       setLogs((data.logs as DownloadRow[]) || []);
       setTotal(data.total || 0);
+      if (data.projects) setProjects(data.projects);
     }
   );
 
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
   const exportParams = new URLSearchParams({ export: "csv" });
   if (result) exportParams.set("result", result);
+  if (projectId) exportParams.set("projectId", projectId);
+  if (channel) exportParams.set("channel", channel);
+  if (from) exportParams.set("from", from);
+  if (to) exportParams.set("to", to);
   if (query) exportParams.set("q", query);
+
+  const hasFilters = Boolean(result || projectId || channel || from || to || query);
+
+  function resetAll() {
+    setResult("");
+    setProjectId("");
+    setChannel("");
+    setFrom("");
+    setTo("");
+    setQ("");
+    setQuery("");
+    setPage(1);
+  }
 
   return (
     <div>
@@ -94,24 +126,79 @@ export default function DownloadsTable() {
         </form>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <span className="text-sm text-muted">结果：</span>
-        {["", "success", "denied"].map((s) => (
-          <button
-            key={s || "all"}
-            onClick={() => {
-              setResult(s);
+      <div className="mt-4 space-y-2.5 rounded-2xl border border-line bg-surface p-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted">结果：</span>
+          {["", "success", "denied"].map((s) => (
+            <button
+              key={s || "all"}
+              onClick={() => {
+                setResult(s);
+                setPage(1);
+              }}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                result === s
+                  ? "bg-primary text-white"
+                  : "border border-line bg-bg text-ink-soft hover:border-primary hover:text-primary"
+              }`}
+            >
+              {s === "" ? "全部" : RESULT_LABEL[s]}
+            </button>
+          ))}
+
+          <span className="ml-1 text-xs text-muted">项目：</span>
+          <select
+            value={projectId}
+            onChange={(e) => {
+              setProjectId(e.target.value);
               setPage(1);
             }}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              result === s
-                ? "bg-primary text-white"
-                : "border border-line bg-surface text-ink-soft hover:border-primary hover:text-primary"
-            }`}
+            aria-label="按项目筛选"
+            className="max-w-[220px] rounded-lg border border-line bg-bg px-2.5 py-1 text-xs text-ink outline-none focus:border-primary"
           >
-            {s === "" ? "全部" : RESULT_LABEL[s]}
-          </button>
-        ))}
+            <option value="">全部项目</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </select>
+
+          <span className="ml-1 text-xs text-muted">渠道：</span>
+          <select
+            value={channel}
+            onChange={(e) => {
+              setChannel(e.target.value);
+              setPage(1);
+            }}
+            aria-label="按渠道筛选"
+            className="rounded-lg border border-line bg-bg px-2.5 py-1 text-xs text-ink outline-none focus:border-primary"
+          >
+            <option value="">全部渠道</option>
+            <option value="file">站内托管文件</option>
+            <option value="link">外部网盘链接</option>
+          </select>
+
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={resetAll}
+              className="ml-auto rounded-lg border border-line px-2.5 py-1 text-xs text-muted hover:border-primary hover:text-primary"
+            >
+              重置筛选
+            </button>
+          )}
+        </div>
+
+        <DateRangeFilter
+          from={from}
+          to={to}
+          onChange={(f, t) => {
+            setFrom(f);
+            setTo(t);
+            setPage(1);
+          }}
+        />
       </div>
 
       <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-surface">

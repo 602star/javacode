@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import CopyButton from "@/components/CopyButton";
+import DateRangeFilter from "@/components/admin/DateRangeFilter";
 import ProjectPicker, {
   type PickerCategory,
   type PickerProject,
@@ -62,6 +63,10 @@ export default function GrantsManager({
 }) {
   const [grants, setGrants] = useState<GrantRow[]>([]);
   const [status, setStatus] = useState(initialStatus);
+  const [projectId, setProjectId] = useState("");
+  const [source, setSource] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [q, setQ] = useState(initialQuery);
   const [query, setQuery] = useState(initialQuery);
   const [page, setPage] = useState(1);
@@ -157,13 +162,17 @@ export default function GrantsManager({
     async () => {
       const params = new URLSearchParams();
       if (status) params.set("status", status);
+      if (projectId) params.set("projectId", projectId);
+      if (source) params.set("source", source);
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
       if (query) params.set("q", query);
       params.set("page", String(page));
       params.set("pageSize", String(PAGE_SIZE));
       const res = await fetch(`/api/admin/grants?${params.toString()}`);
       return await res.json();
     },
-    [status, query, page],
+    [status, projectId, source, from, to, query, page],
     (data: { grants?: unknown[]; total?: number }) => {
       setGrants((data.grants as GrantRow[]) || []);
       setTotal(data.total || 0);
@@ -424,6 +433,69 @@ export default function GrantsManager({
             {s === "" ? "全部" : STATUS_LABEL[s]}
           </button>
         ))}
+
+        <select
+          value={projectId}
+          onChange={(e) => {
+            setProjectId(e.target.value);
+            setPage(1);
+          }}
+          aria-label="按项目筛选"
+          className="ml-1 max-w-[220px] rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-ink outline-none focus:border-primary"
+        >
+          <option value="">全部项目</option>
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.title}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={source}
+          onChange={(e) => {
+            setSource(e.target.value);
+            setPage(1);
+          }}
+          aria-label="按来源筛选"
+          className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-ink outline-none focus:border-primary"
+        >
+          <option value="">全部来源</option>
+          <option value="redeem">兑换码核销</option>
+          <option value="manual">后台手动发放</option>
+        </select>
+
+        {(status || projectId || source || from || to || query) && (
+          <button
+            type="button"
+            onClick={() => {
+              setStatus("");
+              setProjectId("");
+              setSource("");
+              setFrom("");
+              setTo("");
+              setQ("");
+              setQuery("");
+              setPage(1);
+            }}
+            className="ml-auto rounded-lg border border-line px-2.5 py-1 text-xs text-muted hover:border-primary hover:text-primary"
+          >
+            重置筛选
+          </button>
+        )}
+      </div>
+
+      <div className="mt-2.5">
+        <DateRangeFilter
+          label="创建时间："
+          from={from}
+          to={to}
+          onChange={(f, t) => {
+            setFrom(f);
+            setTo(t);
+            setPage(1);
+          }}
+        />
       </div>
 
       <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-surface">

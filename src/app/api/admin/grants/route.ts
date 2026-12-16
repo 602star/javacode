@@ -13,6 +13,7 @@ import { getSiteUrl } from "@/lib/site-url";
 import { sendMail } from "@/lib/mailer";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
+import { appendDateRange } from "@/lib/date-filter";
 
 export async function GET(req: NextRequest) {
   const session = await requireAdmin();
@@ -20,6 +21,8 @@ export async function GET(req: NextRequest) {
 
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim();
   const status = req.nextUrl.searchParams.get("status") ?? "";
+  const projectId = (req.nextUrl.searchParams.get("projectId") ?? "").trim();
+  const source = (req.nextUrl.searchParams.get("source") ?? "").trim();
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
   const pageSize = Math.min(
     Math.max(Number(req.nextUrl.searchParams.get("pageSize") ?? 20) || 20, 1),
@@ -34,6 +37,15 @@ export async function GET(req: NextRequest) {
     where += " AND (p.title LIKE ? OR u.email LIKE ? OR g.email LIKE ? OR g.code LIKE ?)";
     args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
+  if (projectId) {
+    where += " AND g.project_id = ?";
+    args.push(projectId);
+  }
+  if (source === "redeem" || source === "manual") {
+    where += " AND g.source = ?";
+    args.push(source);
+  }
+  where = appendDateRange(where, args, "g.created_at", req.nextUrl.searchParams);
 
   // 状态筛选（多文件独立计次口径：存在至少一个文件/渠道达上限才计入「次数受限」）
   const hasExhaustedItemExpr = `

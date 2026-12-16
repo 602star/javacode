@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { buildCsv, csvResponse } from "@/lib/csv";
+import { appendDateRange } from "@/lib/date-filter";
 
 const MAX_EXPORT_ROWS = 10000;
 
@@ -11,6 +12,8 @@ export async function GET(req: NextRequest) {
 
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim();
   const result = req.nextUrl.searchParams.get("result") ?? "";
+  const projectId = (req.nextUrl.searchParams.get("projectId") ?? "").trim();
+  const channel = (req.nextUrl.searchParams.get("channel") ?? "").trim();
   const isCsv = req.nextUrl.searchParams.get("export") === "csv";
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
   const pageSize = Math.min(
@@ -20,7 +23,7 @@ export async function GET(req: NextRequest) {
 
   const db = getDb();
   let where = "WHERE 1=1";
-  const args: string[] = [];
+  const args: Array<string | number> = [];
   if (q) {
     where +=
       " AND (p.title LIKE ? OR u.email LIKE ? OR d.ip LIKE ? OR d.item_label LIKE ?)";
@@ -30,6 +33,15 @@ export async function GET(req: NextRequest) {
     where += " AND d.result = ?";
     args.push(result);
   }
+  if (projectId) {
+    where += " AND d.project_id = ?";
+    args.push(projectId);
+  }
+  if (channel === "file" || channel === "link") {
+    where += " AND d.channel = ?";
+    args.push(channel);
+  }
+  where = appendDateRange(where, args, "d.created_at", req.nextUrl.searchParams);
 
   const base =
     "FROM download_logs d LEFT JOIN projects p ON p.id = d.project_id LEFT JOIN users u ON u.id = d.user_id";
@@ -85,5 +97,9 @@ export async function GET(req: NextRequest) {
     )
     .all(...args, pageSize, (page - 1) * pageSize);
 
-  return NextResponse.json({ logs, total, page, pageSize });
+  const projects = db
+    .prepare("SELECT id, title FROM projects ORDER BY updated_at DESC")
+    .all();
+
+  return NextResponse.json({ logs, total, page, pageSize, projects });
 }

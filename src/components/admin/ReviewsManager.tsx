@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import DateRangeFilter from "@/components/admin/DateRangeFilter";
 
 type ReviewRow = {
   id: number;
@@ -44,6 +45,8 @@ export default function ReviewsManager() {
   const [statusFilter, setStatusFilter] = useState("");
   const [ratingFilter, setRatingFilter] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [q, setQ] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [page, setPage] = useState(1);
@@ -59,13 +62,15 @@ export default function ReviewsManager() {
       if (statusFilter) params.set("status", statusFilter);
       if (ratingFilter) params.set("rating", ratingFilter);
       if (projectFilter) params.set("projectId", projectFilter);
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
       if (q) params.set("q", q);
       params.set("page", String(page));
       params.set("pageSize", String(PAGE_SIZE));
       const res = await fetch(`/api/admin/reviews?${params.toString()}`);
       return await res.json();
     },
-    [statusFilter, ratingFilter, projectFilter, q, page],
+    [statusFilter, ratingFilter, projectFilter, from, to, q, page],
     (data: {
       reviews?: ReviewRow[];
       total?: number;
@@ -282,20 +287,37 @@ export default function ReviewsManager() {
           >
             搜索
           </button>
-          {q && (
+          {(ratingFilter || projectFilter || from || to || q) && (
             <button
               type="button"
               onClick={() => {
+                setRatingFilter("");
+                setProjectFilter("");
+                setFrom("");
+                setTo("");
                 setSearchInput("");
                 setQ("");
                 setPage(1);
               }}
               className="rounded-lg border border-line px-2.5 py-1.5 text-xs text-muted hover:text-ink"
             >
-              清空
+              重置筛选
             </button>
           )}
         </form>
+      </div>
+
+      <div className="mt-2.5">
+        <DateRangeFilter
+          label="评价时间："
+          from={from}
+          to={to}
+          onChange={(f, t) => {
+            setFrom(f);
+            setTo(t);
+            setPage(1);
+          }}
+        />
       </div>
 
       {/* 评价列表 */}

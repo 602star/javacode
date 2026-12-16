@@ -4,6 +4,7 @@ import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
+import { appendDateRange } from "@/lib/date-filter";
 
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 200;
@@ -16,6 +17,7 @@ export async function GET(req: NextRequest) {
   const projectId = req.nextUrl.searchParams.get("projectId") || "";
   const status = req.nextUrl.searchParams.get("status") || "";
   const issued = req.nextUrl.searchParams.get("issued") || "";
+  const codeType = (req.nextUrl.searchParams.get("codeType") || "").trim();
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
   const page = Math.max(Number(req.nextUrl.searchParams.get("page") ?? 1) || 1, 1);
   const pageSize = Math.min(
@@ -28,7 +30,7 @@ export async function GET(req: NextRequest) {
   );
 
   let baseWhere = "WHERE 1=1";
-  const baseArgs: string[] = [];
+  const baseArgs: Array<string | number> = [];
   if (projectId) {
     baseWhere +=
       " AND (c.project_id = ? OR (c.code_type = 'bundle' AND c.bundle_project_ids LIKE ?))";
@@ -39,11 +41,16 @@ export async function GET(req: NextRequest) {
   } else if (issued === "issued") {
     baseWhere += " AND c.issued_order_no IS NOT NULL";
   }
+  if (codeType === "single" || codeType === "bundle" || codeType === "any") {
+    baseWhere += " AND COALESCE(c.code_type, 'single') = ?";
+    baseArgs.push(codeType);
+  }
   if (q) {
     baseWhere +=
       " AND (c.code LIKE ? OR p.title LIKE ? OR c.note LIKE ? OR c.issued_order_no LIKE ?)";
     baseArgs.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
+  baseWhere = appendDateRange(baseWhere, baseArgs, "c.created_at", req.nextUrl.searchParams);
 
   let where = baseWhere;
   const args = [...baseArgs];

@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { buildCsv, csvResponse } from "@/lib/csv";
 import { getSiteUrl } from "@/lib/site-url";
+import { appendDateRange } from "@/lib/date-filter";
 
 const STATUS_LABEL: Record<string, string> = {
   unused: "未使用",
@@ -24,6 +25,7 @@ export async function GET(req: NextRequest) {
   const projectId = req.nextUrl.searchParams.get("projectId") || "";
   const status = req.nextUrl.searchParams.get("status") || "";
   const issued = req.nextUrl.searchParams.get("issued") || "";
+  const codeType = (req.nextUrl.searchParams.get("codeType") || "").trim();
   const q = (req.nextUrl.searchParams.get("q") || "").trim();
 
   let sql = `
@@ -33,7 +35,7 @@ export async function GET(req: NextRequest) {
     FROM redeem_codes c
     LEFT JOIN projects p ON p.id = c.project_id
     WHERE 1=1`;
-  const args: string[] = [];
+  const args: Array<string | number> = [];
   if (projectId) {
     sql +=
       " AND (c.project_id = ? OR (c.code_type = 'bundle' AND c.bundle_project_ids LIKE ?))";
@@ -48,11 +50,16 @@ export async function GET(req: NextRequest) {
   } else if (issued === "issued") {
     sql += " AND c.issued_order_no IS NOT NULL";
   }
+  if (codeType === "single" || codeType === "bundle" || codeType === "any") {
+    sql += " AND COALESCE(c.code_type, 'single') = ?";
+    args.push(codeType);
+  }
   if (q) {
     sql +=
       " AND (c.code LIKE ? OR p.title LIKE ? OR c.note LIKE ? OR c.issued_order_no LIKE ?)";
     args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
+  sql = appendDateRange(sql, args, "c.created_at", req.nextUrl.searchParams);
   sql += " ORDER BY c.id DESC";
 
   const rows = db.prepare(sql).all(...args) as Record<string, unknown>[];
