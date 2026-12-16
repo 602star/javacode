@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SETTING_FIELDS, SETTING_DEFAULTS } from "@/lib/site-defaults";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
 export default function SettingsForm() {
+  const { toast, confirmDialog } = useAdminFeedback();
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [importing, setImporting] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({
     ...SETTING_DEFAULTS,
   });
@@ -115,16 +119,86 @@ export default function SettingsForm() {
     }
   }
 
+  async function handleImportFile(file: File) {
+    let parsed: unknown;
+    try {
+      const text = await file.text();
+      parsed = JSON.parse(text);
+    } catch {
+      toast("导入失败：文件不是有效的 JSON", "error");
+      return;
+    }
+
+    const ok = await confirmDialog({
+      title: "导入站点配置 JSON",
+      message:
+        "确定使用该文件覆盖当前站点设置？\n\n注：文件中留空或脱敏的敏感密钥（SMTP 密码、发卡密钥、Bark Key）会自动跳过，不会覆盖现有密钥。",
+      confirmText: "确认导入",
+    });
+    if (!ok) return;
+
+    setImporting(true);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsed),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setValues({ ...SETTING_DEFAULTS, ...(data.settings ?? {}) });
+        toast(`已导入 ${data.updated ?? 0} 项站点设置并立即生效`);
+      } else {
+        toast(data.error || "导入失败", "error");
+      }
+    } catch {
+      toast("网络错误，导入失败", "error");
+    } finally {
+      setImporting(false);
+      if (importInputRef.current) importInputRef.current.value = "";
+    }
+  }
+
   if (loading) {
     return <p className="text-sm text-muted">加载中...</p>;
   }
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-semibold text-ink">站点设置</h1>
-      <p className="mt-1 text-sm text-muted">
-        站点名称、首页文案、页脚与联系方式等，保存后前台立即生效。
-      </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-ink">站点设置</h1>
+          <p className="mt-1 text-sm text-muted">
+            站点名称、首页文案、页脚与联系方式、站长验证与第三方统计等，保存后前台立即生效。
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/api/admin/settings?export=json"
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+          >
+            📤 导出配置 JSON（已脱敏）
+          </a>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleImportFile(f);
+            }}
+          />
+          <button
+            type="button"
+            disabled={importing}
+            onClick={() => importInputRef.current?.click()}
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
+          >
+            {importing ? "导入中..." : "📥 导入配置 JSON"}
+          </button>
+        </div>
+      </div>
 
       <div className="mt-6 space-y-6">
         {groups.map(([group, fields]) => (

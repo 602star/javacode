@@ -76,6 +76,14 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   update_repo: "",
   update_channel: "stable",
   update_keep_releases: "3",
+  // —— SEO 站长验证与白名单第三方统计 ——
+  seo_google_verification: "",
+  seo_baidu_verification: "",
+  seo_bing_verification: "",
+  analytics_ga_id: "",
+  analytics_baidu_id: "",
+  analytics_umami_url: "",
+  analytics_umami_id: "",
 };
 
 // 设置项的展示元数据（后台设置页用）。select 类型需配 options。
@@ -331,5 +339,47 @@ export const SETTING_FIELDS: Array<{
     label: "本地保留历史版本数",
     hint: "默认保留最近 3 个已验证版本供快速回滚",
     group: "系统更新",
+  },
+  {
+    key: "seo_google_verification",
+    label: "Google 站长验证（google-site-verification）",
+    hint: "仅填 content 值即可，例如 abc123XYZ，留空不输出 meta 标签",
+    group: "统计与站长验证",
+  },
+  {
+    key: "seo_baidu_verification",
+    label: "百度搜索资源平台验证（baidu-site-verification）",
+    hint: "仅填 content 值即可，例如 codeva-xxxx",
+    group: "统计与站长验证",
+  },
+  {
+    key: "seo_bing_verification",
+    label: "Bing 站长验证（msvalidate.01）",
+    hint: "仅填 content 值即可，留空不输出",
+    group: "统计与站长验证",
+  },
+  {
+    key: "analytics_ga_id",
+    label: "Google Analytics 4 衡量 ID",
+    hint: "格式如 G-XXXXXXXXXX（仅对前台页面生效，后台 /admin 不上报）",
+    group: "统计与站长验证",
+  },
+  {
+    key: "analytics_baidu_id",
+    label: "百度统计站点 ID",
+    hint: "仅填 hm.js? 后面的 32 位十六进制字符串，无需粘贴整段 script 代码",
+    group: "统计与站长验证",
+  },
+  {
+    key: "analytics_umami_url",
+    label: "Umami 脚本地址（https://）",
+    hint: "如 https://cloud.umami.is/script.js 或自建 Umami 地址，需配合下方 Website ID 使用",
+    group: "统计与站长验证",
+  },
+  {
+    key: "analytics_umami_id",
+    label: "Umami Website ID",
+    hint: "UUID 格式，与上方 Umami 脚本地址同时填写后生效",
+    group: "统计与站长验证",
   },
 ];

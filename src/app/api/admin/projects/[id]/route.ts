@@ -104,11 +104,37 @@ export async function PATCH(
   const session = guard.session;
 
   const { id } = await params;
-  let body: { status?: unknown };
+  let body: { status?: unknown; action?: unknown };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
+  }
+
+  const db = getDb();
+
+  // 从回收站恢复项目（恢复后保持草稿状态，避免未经确认直接对外上架）
+  if (body.action === "restore") {
+    const existing = db
+      .prepare("SELECT id, title, deleted_at FROM projects WHERE id = ?")
+      .get(id) as
+      | { id: string; title: string; deleted_at: string | null }
+      | undefined;
+    if (!existing) {
+      return NextResponse.json({ error: "项目不存在" }, { status: 404 });
+    }
+    db.prepare(
+      "UPDATE projects SET deleted_at = NULL, status = 'draft' WHERE id = ?"
+    ).run(id);
+    logAdmin(
+      session,
+      "project.restore",
+      id,
+      `从回收站恢复项目：${existing.title}`,
+      getClientIp(req)
+    );
+    revalidateProject(id);
+    return NextResponse.json({ ok: true, restored: true });
   }
 
   const nextStatus = body.status;
@@ -116,9 +142,8 @@ export async function PATCH(
     return NextResponse.json({ error: "无效的项目状态" }, { status: 400 });
   }
 
-  const db = getDb();
   const existing = db
-    .prepare("SELECT id, title, status FROM projects WHERE id = ?")
+    .prepare("SELECT id, title, status FROM projects WHERE id = ? AND deleted_at IS NULL")
     .get(id) as { id: string; title: string; status: string } | undefined;
   if (!existing) {
     return NextResponse.json({ error: "项目不存在" }, { status: 404 });
@@ -151,14 +176,38 @@ export async function DELETE(
   const session = guard.session;
 
   const { id } = await params;
+  const permanent = req.nextUrl.searchParams.get("permanent") === "1";
   const db = getDb();
   const row = db
-    .prepare("SELECT title, delivery_file, delivery_files FROM projects WHERE id = ?")
+    .prepare(
+      "SELECT title, delivery_file, delivery_files, deleted_at FROM projects WHERE id = ?"
+    )
     .get(id) as
-    | { title: string; delivery_file: string | null; delivery_files: string | null }
+    | {
+        title: string;
+        delivery_file: string | null;
+        delivery_files: string | null;
+        deleted_at: string | null;
+      }
     | undefined;
   if (!row) {
     return NextResponse.json({ error: "项目不存在" }, { status: 404 });
+  }
+
+  // 默认执行软删除：移入回收站并自动下架，保留全部关联记录与磁盘文件，支持随时恢复
+  if (!permanent) {
+    db.prepare(
+      "UPDATE projects SET deleted_at = datetime('now','localtime'), status = 'draft' WHERE id = ?"
+    ).run(id);
+    logAdmin(
+      session,
+      "project.trash",
+      id,
+      `移入回收站：${row.title}`,
+      getClientIp(req)
+    );
+    revalidateProject(id);
+    return NextResponse.json({ ok: true, trashed: true });
   }
 
   const candidateFiles = normalizeDeliveryFiles(
@@ -230,7 +279,14 @@ export async function DELETE(
     }
   }
 
-  logAdmin(session, "project.delete", id, row.title, getClientIp(req));
+  logAdmin(
+    session,
+    "project.purge",
+    id,
+    `彻底删除项目及专属交付文件：${row.title}`,
+    getClientIp(req),
+    "warn"
+  );
   revalidateProject(id);
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, purged: true });
 }

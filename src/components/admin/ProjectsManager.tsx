@@ -13,6 +13,7 @@ import {
   type DeliveryFileItem,
   type DeliveryLinkItem,
 } from "@/lib/delivery";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 import {
   emptyDetail,
   isEmptyDetail,
@@ -52,6 +53,7 @@ type ProjectRow = {
   detail: ProjectDetail;
   unused_codes_count?: number;
   active_grants_count?: number;
+  deleted_at?: string | null;
 };
 
 type CategoryOption = { slug: string; label: string };
@@ -126,6 +128,9 @@ export default function ProjectsManager({
   const [clMsg, setClMsg] = useState("");
 
   // 外链死链巡检
+  const { toast, confirmDialog } = useAdminFeedback();
+  const [viewMode, setViewMode] = useState<"active" | "trash">("active");
+  const [trashCount, setTrashCount] = useState(0);
   const [checkingLinks, setCheckingLinks] = useState(false);
   const [linkReport, setLinkReport] = useState<{
     total: number;
@@ -143,20 +148,36 @@ export default function ProjectsManager({
   const { refresh: load } = useFetchOnMount(
     async () => {
       const [pRes, cRes, tRes] = await Promise.all([
-        fetch("/api/admin/projects"),
+        fetch(
+          viewMode === "trash"
+            ? "/api/admin/projects?trash=1"
+            : "/api/admin/projects"
+        ),
         fetch("/api/admin/categories"),
         fetch("/api/admin/tags"),
       ]);
       const pData = await pRes.json();
       const cData = await cRes.json();
       const tData = await tRes.json();
-      return { projects: pData.projects || [], categories: cData.categories || [], tags: tData.tags || [] };
+      return {
+        projects: pData.projects || [],
+        trashCount: Number(pData.trashCount ?? 0),
+        categories: cData.categories || [],
+        tags: tData.tags || [],
+      };
     },
-    [],
-    (data: { projects: ProjectRow[]; categories: CategoryOption[]; tags: TagOption[] }) => {
+    [viewMode],
+    (data: {
+      projects: ProjectRow[];
+      trashCount: number;
+      categories: CategoryOption[];
+      tags: TagOption[];
+    }) => {
       setProjects(data.projects);
+      setTrashCount(data.trashCount);
       setCategories(data.categories);
       setTagOptions(data.tags);
+      setSelectedIds([]);
       setLoading(false);
     }
   );
@@ -607,15 +628,55 @@ export default function ProjectsManager({
   }
 
   async function remove(p: ProjectRow) {
-    if (!confirm(`确定删除项目「${p.title}」？该项目的兑换码也会一并删除。`)) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: "移入回收站",
+      message: `确定将项目「${p.title}」移入回收站？\n\n项目将自动下架，历史兑换码、凭证和磁盘文件会保留，可随时在「回收站」一键恢复。`,
+      danger: true,
+      confirmText: "移入回收站",
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/projects/${p.id}`, { method: "DELETE" });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      alert(err.error || "删除失败，请重试");
+      toast(err.error || "操作失败，请重试", "error");
       return;
     }
+    toast(`已将「${p.title}」移入回收站`);
+    load();
+  }
+
+  async function restoreProject(p: ProjectRow) {
+    const res = await fetch(`/api/admin/projects/${p.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "restore" }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      toast(err.error || "恢复失败", "error");
+      return;
+    }
+    toast(`已恢复项目「${p.title}」（当前为草稿状态，确认后可重新上架）`);
+    load();
+  }
+
+  async function purgeProject(p: ProjectRow) {
+    const ok = await confirmDialog({
+      title: "彻底删除项目（不可恢复）",
+      message: `确定永久彻底删除「${p.title}」？\n\n此操作会撤销其名下凭证、清空兑换码/评价/工单，并删除磁盘上该项目的专属托管文件，无法恢复！`,
+      danger: true,
+      confirmText: "彻底删除",
+    });
+    if (!ok) return;
+    const res = await fetch(`/api/admin/projects/${p.id}?permanent=1`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      toast(err.error || "彻底删除失败", "error");
+      return;
+    }
+    toast(`已彻底删除项目「${p.title}」`);
     load();
   }
 
@@ -727,6 +788,43 @@ export default function ProjectsManager({
           )}
         </div>
       )}
+
+      {/* 列表 / 回收站切换 */}
+      <div className="mt-4 flex items-center gap-2 border-b border-line">
+        <button
+          type="button"
+          onClick={() => {
+            setViewMode("active");
+            setSelectedIds([]);
+          }}
+          className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
+            viewMode === "active"
+              ? "border-primary text-primary"
+              : "border-transparent text-muted hover:text-ink"
+          }`}
+        >
+          📦 项目列表
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setViewMode("trash");
+            setSelectedIds([]);
+          }}
+          className={`-mb-px flex items-center gap-1.5 border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
+            viewMode === "trash"
+              ? "border-red-500 text-red-600"
+              : "border-transparent text-muted hover:text-ink"
+          }`}
+        >
+          <span>🗑️ 回收站</span>
+          {trashCount > 0 && (
+            <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-600">
+              {trashCount}
+            </span>
+          )}
+        </button>
+      </div>
 
       {/* 搜索与筛选栏 */}
       <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -1107,57 +1205,85 @@ export default function ProjectsManager({
                       {p.status === "published" ? "已发布" : "草稿"}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-ink-soft">{p.updated_at}</td>
+                  <td className="px-4 py-3 text-ink-soft">
+                    {viewMode === "trash" && p.deleted_at ? (
+                      <div className="text-xs">
+                        <div className="text-red-600">删于 {p.deleted_at}</div>
+                        <div className="text-muted">更于 {p.updated_at}</div>
+                      </div>
+                    ) : (
+                      p.updated_at
+                    )}
+                  </td>
                   <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        onClick={() => toggleStatus(p)}
-                        disabled={togglingId === p.id}
-                        className={`text-sm hover:underline disabled:opacity-50 ${
-                          p.status === "published"
-                            ? "text-amber-600"
-                            : "text-success"
-                        }`}
-                      >
-                        {togglingId === p.id
-                          ? "处理中..."
-                          : p.status === "published"
-                            ? "下架"
-                            : "上架"}
-                      </button>
-                      <a
-                        href={`/project/${p.id}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sm text-ink-soft hover:text-primary hover:underline"
-                      >
-                        预览
-                      </a>
-                      <button
-                        onClick={() => openEdit(p)}
-                        className="text-sm text-primary hover:underline"
-                      >
-                        编辑
-                      </button>
-                      <button
-                        onClick={() => openClone(p)}
-                        className="text-sm text-ink-soft hover:text-primary hover:underline"
-                      >
-                        复制
-                      </button>
-                      <button
-                        onClick={() => openChangelog(p)}
-                        className="text-sm text-ink-soft hover:text-primary hover:underline"
-                      >
-                        日志
-                      </button>
-                      <button
-                        onClick={() => remove(p)}
-                        className="text-sm text-red-500 hover:underline"
-                      >
-                        删除
-                      </button>
-                    </div>
+                    {viewMode === "trash" ? (
+                      <div className="flex flex-wrap gap-3">
+                        <button
+                          type="button"
+                          onClick={() => restoreProject(p)}
+                          className="text-sm font-medium text-success hover:underline"
+                        >
+                          恢复项目
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => purgeProject(p)}
+                          className="text-sm text-red-600 hover:underline"
+                        >
+                          彻底删除
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          onClick={() => toggleStatus(p)}
+                          disabled={togglingId === p.id}
+                          className={`text-sm hover:underline disabled:opacity-50 ${
+                            p.status === "published"
+                              ? "text-amber-600"
+                              : "text-success"
+                          }`}
+                        >
+                          {togglingId === p.id
+                            ? "处理中..."
+                            : p.status === "published"
+                              ? "下架"
+                              : "上架"}
+                        </button>
+                        <a
+                          href={`/project/${p.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-sm text-ink-soft hover:text-primary hover:underline"
+                        >
+                          预览
+                        </a>
+                        <button
+                          onClick={() => openEdit(p)}
+                          className="text-sm text-primary hover:underline"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          onClick={() => openClone(p)}
+                          className="text-sm text-ink-soft hover:text-primary hover:underline"
+                        >
+                          复制
+                        </button>
+                        <button
+                          onClick={() => openChangelog(p)}
+                          className="text-sm text-ink-soft hover:text-primary hover:underline"
+                        >
+                          日志
+                        </button>
+                        <button
+                          onClick={() => remove(p)}
+                          className="text-sm text-red-500 hover:underline"
+                        >
+                          移入回收站
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))

@@ -611,6 +611,8 @@ function migrate(db: Database.Database) {
 
   // 定时上架时间（选填，到点自动对外展示）
   ensureColumn(db, "projects", "publish_at", "publish_at TEXT");
+  // 项目软删除时间（进入回收站，彻底清理时才删除磁盘文件）
+  ensureColumn(db, "projects", "deleted_at", "deleted_at TEXT");
   // 限时特价与截止时间（选填，到点自动恢复原价）
   ensureColumn(db, "projects", "promo_price", "promo_price TEXT");
   ensureColumn(db, "projects", "promo_ends_at", "promo_ends_at TEXT");

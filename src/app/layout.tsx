@@ -7,6 +7,7 @@ import AnnouncementBar from "@/components/AnnouncementBar";
 import FloatingContact from "@/components/FloatingContact";
 import SiteChrome from "@/components/SiteChrome";
 import ViewTracker from "@/components/ViewTracker";
+import SiteAnalytics from "@/components/SiteAnalytics";
 import JsonLd from "@/components/JsonLd";
 import { getSettings } from "@/lib/settings";
 import { getSiteUrl } from "@/lib/site-url";
@@ -30,10 +31,27 @@ export function generateMetadata(): Metadata {
   // metadataBase 决定相对 URL（如 OG 图）如何解析；不设会回落到 localhost，
   // 导致分享卡片图片指向本机地址而失效。
   const siteUrl = getSiteUrl();
+  const googleVer = (s.seo_google_verification || "").trim();
+  const baiduVer = (s.seo_baidu_verification || "").trim();
+  const bingVer = (s.seo_bing_verification || "").trim();
+  const verificationOther: Record<string, string> = {};
+  if (baiduVer) verificationOther["baidu-site-verification"] = baiduVer;
+  if (bingVer) verificationOther["msvalidate.01"] = bingVer;
+
   return {
     metadataBase: new URL(siteUrl),
     title: `${name} - ${tagline}`,
     description: tagline,
+    ...(googleVer || Object.keys(verificationOther).length > 0
+      ? {
+          verification: {
+            ...(googleVer ? { google: googleVer } : {}),
+            ...(Object.keys(verificationOther).length > 0
+              ? { other: verificationOther }
+              : {}),
+          },
+        }
+      : {}),
     openGraph: {
       title: `${name} - ${tagline}`,
       description: tagline,
@@ -103,6 +121,12 @@ export default function RootLayout({
           {children}
         </SiteChrome>
         <ViewTracker />
+        <SiteAnalytics
+          gaId={s.analytics_ga_id}
+          baiduId={s.analytics_baidu_id}
+          umamiUrl={s.analytics_umami_url}
+          umamiId={s.analytics_umami_id}
+        />
       </body>
     </html>
   );

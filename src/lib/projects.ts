@@ -148,9 +148,9 @@ export function withDelivery(row: ProjectRow): Project {
  * 仅供已通过核销 / 凭证校验的调用方使用（详情页解锁后、兑换接口）。
  * 常规页面渲染一律用 getProjectById()，避免交付信息进入 RSC 载荷。
  */
-// 定时上架守卫：已发布且未设未来 publish_at（或已到点）才对前台公开
+// 定时上架守卫：已发布、未进入回收站且未设未来 publish_at（或已到点）才对前台公开
 const PUBLIC_PUBLISHED_WHERE =
-  "status = 'published' AND (publish_at IS NULL OR publish_at = '' OR publish_at <= datetime('now','localtime'))";
+  "status = 'published' AND deleted_at IS NULL AND (publish_at IS NULL OR publish_at = '' OR publish_at <= datetime('now','localtime'))";
 
 export function getProjectForDelivery(id: string): Project | undefined {
   const db = getDb();
@@ -315,6 +315,7 @@ export function getRelatedProjects(
     .prepare(
       `SELECT ${CARD_COLUMNS} FROM projects p
         WHERE p.status = 'published'
+          AND p.deleted_at IS NULL
           AND (p.publish_at IS NULL OR p.publish_at = '' OR p.publish_at <= datetime('now','localtime'))
           AND p.id <> ?
           AND EXISTS (
@@ -343,7 +344,7 @@ export function getProjectByIdAnyStatus(
 ): (Project & { status: string }) | undefined {
   const db = getDb();
   const row = db
-    .prepare("SELECT * FROM projects WHERE id = ?")
+    .prepare("SELECT * FROM projects WHERE id = ? AND deleted_at IS NULL")
     .get(id) as ProjectRow | undefined;
   return row ? { ...rowToProject(row), status: row.status } : undefined;
 }

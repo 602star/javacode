@@ -20,11 +20,19 @@ function parseJsonArray(v: unknown): string[] {
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const session = await requireAdmin();
   if (!session) return unauthorized();
 
+  const isTrash = req.nextUrl.searchParams.get("trash") === "1";
   const db = getDb();
+  const whereClause = isTrash
+    ? "WHERE p.deleted_at IS NOT NULL"
+    : "WHERE p.deleted_at IS NULL";
+  const orderClause = isTrash
+    ? "ORDER BY p.deleted_at DESC"
+    : "ORDER BY p.sort_order DESC, p.updated_at DESC";
+
   const rows = db
     .prepare(
       `SELECT p.*,
@@ -50,9 +58,16 @@ export async function GET() {
                     )
                   )) AS active_grants_count
          FROM projects p
-        ORDER BY p.sort_order DESC, p.updated_at DESC`
+        ${whereClause}
+        ${orderClause}`
     )
     .all() as Array<Record<string, unknown>>;
+
+  const trashCount = (
+    db
+      .prepare("SELECT COUNT(*) AS c FROM projects WHERE deleted_at IS NOT NULL")
+      .get() as { c: number }
+  ).c;
 
   const projects = rows.map((r) => ({
     ...r,
@@ -70,7 +85,7 @@ export async function GET() {
     ),
   }));
 
-  return NextResponse.json({ projects });
+  return NextResponse.json({ projects, trashCount });
 }
 
 export async function POST(req: NextRequest) {
