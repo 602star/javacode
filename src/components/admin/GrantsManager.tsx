@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import CopyButton from "@/components/CopyButton";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
@@ -68,6 +69,7 @@ export default function GrantsManager({
   initialQuery?: string;
   initialStatus?: string;
 }) {
+  const router = useRouter();
   const { toast, confirmDialog } = useAdminFeedback();
   const [grants, setGrants] = useState<GrantRow[]>([]);
   const [status, setStatus] = useState(() => readUrlParam("status", initialStatus));
@@ -151,7 +153,7 @@ export default function GrantsManager({
       if (input === null) return;
       const parsed = Math.floor(Number(input.trim()));
       if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 3650) {
-        alert("请输入 1 ~ 3650 之间的正整数天数");
+        toast("请输入 1 ~ 3650 之间的正整数天数", "error");
         return;
       }
       days = parsed;
@@ -171,11 +173,13 @@ export default function GrantsManager({
         body: JSON.stringify({ decision, days, adminNote }),
       });
       if (res.ok) {
+        toast(decision === "approve" ? `已同意续期申请并延长 ${days} 天` : "已拒绝该续期申请");
         loadRenewals();
         load();
+        router.refresh();
       } else {
         const d = await res.json().catch(() => ({}));
-        alert(d.error || "处理失败");
+        toast(d.error || "处理失败", "error");
       }
     } finally {
       setHandlingRenewalId(null);
@@ -217,6 +221,28 @@ export default function GrantsManager({
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
+  }
+
+  async function copyDownloadLink(token: string) {
+    const url = `${window.location.origin}/api/download/${token}`;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = url;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(textarea);
+        if (!ok) throw new Error("execCommand failed");
+      }
+      toast("已复制下载链接");
+    } catch {
+      toast("复制失败，请手动复制", "error");
+    }
   }
 
   async function bulkAct(
@@ -572,13 +598,14 @@ export default function GrantsManager({
           <option value="expires_asc">按最快过期</option>
         </select>
 
-        {(status || projectId || source || from || to || query) && (
+        {(status || projectId || source || sort || from || to || query) && (
           <button
             type="button"
             onClick={() => {
               setStatus("");
               setProjectId("");
               setSource("");
+              setSort("");
               setFrom("");
               setTo("");
               setQ("");
@@ -741,6 +768,15 @@ export default function GrantsManager({
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-x-3 gap-y-1">
+                      {g.status === "active" && (
+                        <button
+                          type="button"
+                          onClick={() => copyDownloadLink(g.token)}
+                          className="text-sm font-medium text-primary hover:underline"
+                        >
+                          复制链接
+                        </button>
+                      )}
                       {g.revoked ? (
                         <button
                           onClick={() => act(g, "restore")}

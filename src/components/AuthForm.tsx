@@ -95,7 +95,11 @@ export default function AuthForm({
             </label>
             {!isRegister && (
               <Link
-                href="/forgot-password"
+                href={
+                  nextUrl
+                    ? `/forgot-password?next=${encodeURIComponent(safeNext)}`
+                    : "/forgot-password"
+                }
                 className="text-xs text-primary hover:underline"
               >
                 忘记密码？
@@ -107,6 +111,7 @@ export default function AuthForm({
             name="password"
             type="password"
             required
+            minLength={isRegister ? 6 : undefined}
             ref={passwordRef}
             defaultValue=""
             placeholder={isRegister ? "至少 6 位" : "请输入密码"}

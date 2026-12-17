@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
 type CategoryRow = {
   slug: string;
@@ -18,6 +19,7 @@ type TagRow = {
 };
 
 export default function TaxonomyManager() {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [tags, setTags] = useState<TagRow[]>([]);
   const [error, setError] = useState("");
@@ -54,7 +56,9 @@ export default function TaxonomyManager() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setError(data.error || "操作失败");
+      const msg = data.error || "操作失败";
+      setError(msg);
+      toast(msg, "error");
       return false;
     }
     await load();
@@ -139,11 +143,18 @@ export default function TaxonomyManager() {
                   </button>
                   <button
                     onClick={async () => {
-                      if (!confirm(`确定删除分类「${c.label}」？`)) return;
-                      await api(
+                      const ok = await confirmDialog({
+                        title: "删除分类",
+                        message: `确定删除分类「${c.label}」？`,
+                        danger: true,
+                        confirmText: "删除",
+                      });
+                      if (!ok) return;
+                      const deleted = await api(
                         `/api/admin/categories/${encodeURIComponent(c.slug)}`,
                         "DELETE"
                       );
+                      if (deleted) toast(`已删除分类「${c.label}」`);
                     }}
                     className="text-xs text-red-500 hover:underline"
                   >
@@ -245,13 +256,18 @@ export default function TaxonomyManager() {
                       </button>
                       <button
                         onClick={async () => {
-                          if (
-                            !confirm(
-                              `确定删除标签「${t.name}」？\n\n已使用该标签的项目不会被修改（标签仍保留在项目上）。`
-                            )
-                          )
-                            return;
-                          await api(`/api/admin/tags/${t.id}`, "DELETE");
+                          const ok = await confirmDialog({
+                            title: "删除标签",
+                            message: `确定删除标签「${t.name}」？\n\n已使用该标签的项目不会被修改（标签仍保留在项目上）。`,
+                            danger: true,
+                            confirmText: "删除",
+                          });
+                          if (!ok) return;
+                          const deleted = await api(
+                            `/api/admin/tags/${t.id}`,
+                            "DELETE"
+                          );
+                          if (deleted) toast(`已删除标签「${t.name}」`);
                         }}
                         className="text-xs text-red-500 hover:underline"
                       >

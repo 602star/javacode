@@ -4,6 +4,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -51,12 +52,27 @@ export function AdminFeedbackProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  function closeConfirm(result: boolean) {
+  const closeConfirm = useCallback(
+    (result: boolean) => {
+      if (!confirmState) return;
+      const { resolve } = confirmState;
+      setConfirmState(null);
+      resolve(result);
+    },
+    [confirmState]
+  );
+
+  useEffect(() => {
     if (!confirmState) return;
-    const { resolve } = confirmState;
-    setConfirmState(null);
-    resolve(result);
-  }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeConfirm(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmState, closeConfirm]);
 
   return (
     <AdminFeedbackContext.Provider value={{ toast, confirmDialog }}>

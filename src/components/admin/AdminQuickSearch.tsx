@@ -67,12 +67,12 @@ export default function AdminQuickSearch() {
     return () => clearTimeout(timer);
   }, [q, open]);
 
-  const totalHits = data
-    ? data.projects.length +
-      data.users.length +
-      data.codes.length +
-      data.grants.length
-    : 0;
+  const projects = data?.projects ?? [];
+  const users = data?.users ?? [];
+  const codes = data?.codes ?? [];
+  const grants = data?.grants ?? [];
+  const totalHits =
+    projects.length + users.length + codes.length + grants.length;
 
   return (
     <>
@@ -130,13 +130,13 @@ export default function AdminQuickSearch() {
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {data.users.length > 0 && (
+                  {users.length > 0 && (
                     <div>
                       <div className="mb-1.5 px-2 font-semibold text-muted">
-                        👥 用户（{data.users.length}）
+                        👥 用户（{users.length}）
                       </div>
                       <div className="space-y-1">
-                        {data.users.map((u) => (
+                        {users.map((u) => (
                           <Link
                             key={u.id}
                             href={`/admin/users/${u.id}`}
@@ -154,13 +154,13 @@ export default function AdminQuickSearch() {
                     </div>
                   )}
 
-                  {data.codes.length > 0 && (
+                  {codes.length > 0 && (
                     <div>
                       <div className="mb-1.5 px-2 font-semibold text-muted">
-                        🎟️ 兑换码（{data.codes.length}）
+                        🎟️ 兑换码（{codes.length}）
                       </div>
                       <div className="space-y-1">
-                        {data.codes.map((c) => (
+                        {codes.map((c) => (
                           <Link
                             key={c.id}
                             href={`/admin/redeem-codes?q=${encodeURIComponent(c.code)}`}
@@ -183,13 +183,13 @@ export default function AdminQuickSearch() {
                     </div>
                   )}
 
-                  {data.grants.length > 0 && (
+                  {grants.length > 0 && (
                     <div>
                       <div className="mb-1.5 px-2 font-semibold text-muted">
-                        🔑 交付凭证（{data.grants.length}）
+                        🔑 交付凭证（{grants.length}）
                       </div>
                       <div className="space-y-1">
-                        {data.grants.map((g) => (
+                        {grants.map((g) => (
                           <Link
                             key={g.id}
                             href={`/admin/grants?q=${encodeURIComponent(g.code || g.email || g.project_title || g.project_id)}`}
@@ -214,13 +214,13 @@ export default function AdminQuickSearch() {
                     </div>
                   )}
 
-                  {data.projects.length > 0 && (
+                  {projects.length > 0 && (
                     <div>
                       <div className="mb-1.5 px-2 font-semibold text-muted">
-                        📦 项目（{data.projects.length}）
+                        📦 项目（{projects.length}）
                       </div>
                       <div className="space-y-1">
-                        {data.projects.map((p) => (
+                        {projects.map((p) => (
                           <Link
                             key={p.id}
                             href={`/admin/projects?q=${encodeURIComponent(p.title)}`}

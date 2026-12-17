@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
 import AdminPagination from "@/components/admin/AdminPagination";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 import {
   readUrlInt,
   readUrlParam,
@@ -38,7 +39,10 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
   failed: { label: "发送失败", cls: "bg-red-100 text-red-600" },
 };
 
-export default function EmailsTable() {
+export default function EmailsTable({ role = "support" }: { role?: string }) {
+  const { toast, confirmDialog } = useAdminFeedback();
+  const canManageBroadcast = role !== "support";
+  const isSuper = role === "super";
   const [activeTab, setActiveTab] = useState<"outbox" | "broadcast" | "templates">("outbox");
   const [emails, setEmails] = useState<EmailRow[]>([]);
   const [filter, setFilter] = useState(() => readUrlParam("status"));
@@ -117,13 +121,14 @@ export default function EmailsTable() {
   }
 
   useEffect(() => {
+    if (!canManageBroadcast) return;
     if (activeTab === "templates" || activeTab === "broadcast") {
       void loadTemplates();
     }
-  }, [activeTab]);
+  }, [activeTab, canManageBroadcast]);
 
   useEffect(() => {
-    if (activeTab !== "broadcast") return;
+    if (!canManageBroadcast || activeTab !== "broadcast") return;
     let cancelled = false;
     const params = new URLSearchParams({ audience });
     if (audience === "project_buyers" && projectId) {
@@ -144,7 +149,12 @@ export default function EmailsTable() {
   }, [activeTab, audience, projectId]);
 
   async function handleResend(m: EmailRow) {
-    if (!confirm(`确定重新发送邮件给「${m.recipient}」？`)) return;
+    const ok = await confirmDialog({
+      title: "重新发送邮件",
+      message: `确定重新发送邮件给「${m.recipient}」？`,
+      confirmText: "重发",
+    });
+    if (!ok) return;
     setResendingId(m.id);
     setNotice(null);
     try {
@@ -154,20 +164,29 @@ export default function EmailsTable() {
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setNotice({ ok: true, text: `已重新发送至 ${m.recipient}` });
+        toast(`已重新发送至 ${m.recipient}`);
         load();
       } else {
-        setNotice({ ok: false, text: data.error || "重发失败" });
+        const msg = data.error || "重发失败";
+        setNotice({ ok: false, text: msg });
+        toast(msg, "error");
         load();
       }
     } catch {
       setNotice({ ok: false, text: "网络错误，重发失败" });
+      toast("网络错误，重发失败", "error");
     } finally {
       setResendingId(null);
     }
   }
 
   async function handleBulkResend() {
-    if (!confirm("确定一键重发最近 30 封失败/未发送的邮件？")) return;
+    const ok = await confirmDialog({
+      title: "一键重发邮件",
+      message: "确定一键重发最近 30 封失败/未发送的邮件？",
+      confirmText: "开始重发",
+    });
+    if (!ok) return;
     setBulkResending(true);
     setNotice(null);
     try {
@@ -229,12 +248,20 @@ export default function EmailsTable() {
   }
 
   async function deleteTemplate(t: TemplateRow) {
-    if (!confirm(`确定删除模板「${t.name}」？`)) return;
+    const ok = await confirmDialog({
+      title: "删除邮件模板",
+      message: `确定删除模板「${t.name}」？此操作不可恢复。`,
+      danger: true,
+      confirmText: "删除",
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/emails/templates/${t.id}`, {
       method: "DELETE",
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
       setNotice({ ok: true, text: `已删除模板「${t.name}」` });
+      toast(`已删除模板「${t.name}」`);
       if (editingTpl?.id === t.id) {
         setEditingTpl(null);
         setTplName("");
@@ -242,6 +269,10 @@ export default function EmailsTable() {
         setTplBody("");
       }
       await loadTemplates();
+    } else {
+      const errMsg = data.error || "删除模板失败";
+      setNotice({ ok: false, text: errMsg });
+      toast(errMsg, "error");
     }
   }
 
@@ -258,13 +289,12 @@ export default function EmailsTable() {
       setNotice({ ok: false, text: "当前筛选条件下没有可发送的收件人" });
       return;
     }
-    if (
-      !confirm(
-        `确定向 ${recipientCount} 位用户群发通知邮件？\n\n主题：${bcSubject}`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: "确认发起群发",
+      message: `确定向 ${recipientCount} 位用户群发通知邮件？\n\n主题：${bcSubject}`,
+      confirmText: "确认群发",
+    });
+    if (!ok) return;
     setSendingBc(true);
     setNotice(null);
     try {
@@ -318,8 +348,12 @@ export default function EmailsTable() {
       <div className="mt-5 flex gap-1 border-b border-line">
         {[
           { key: "outbox", label: `发件箱 (${total})` },
-          { key: "broadcast", label: "📣 主动群发" },
-          { key: "templates", label: "📝 邮件模板" },
+          ...(canManageBroadcast
+            ? [
+                { key: "broadcast", label: "📣 主动群发" },
+                { key: "templates", label: "📝 邮件模板" },
+              ]
+            : []),
         ].map((t) => (
           <button
             key={t.key}
@@ -341,14 +375,21 @@ export default function EmailsTable() {
 
       {!configured && (
         <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          未配置 SMTP：邮件将存入发件箱但不会实际发送。请到
-          <a
-            href="/admin/settings"
-            className="mx-1 font-medium underline underline-offset-2"
-          >
-            站点设置 → 邮件发送（SMTP）
-          </a>
-          填写并保存，保存后立即生效。
+          未配置 SMTP：邮件将存入发件箱但不会实际发送。
+          {isSuper ? (
+            <>
+              请到
+              <a
+                href="/admin/settings"
+                className="mx-1 font-medium underline underline-offset-2"
+              >
+                站点设置 → 邮件发送（SMTP）
+              </a>
+              填写并保存，保存后立即生效。
+            </>
+          ) : (
+            <span>请联系超级管理员配置 SMTP。</span>
+          )}
         </div>
       )}
 
@@ -370,7 +411,7 @@ export default function EmailsTable() {
           <div className="mt-5 space-y-2.5 rounded-2xl border border-line bg-surface p-3.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted">状态：</span>
-              {["", "sent", "skipped", "failed"].map((s) => (
+              {["", "sent", "pending", "skipped", "failed"].map((s) => (
                 <button
                   key={s || "all"}
                   onClick={() => {
@@ -536,7 +577,7 @@ export default function EmailsTable() {
       )}
 
       {/* ========== Tab 2: 主动群发 ========== */}
-      {activeTab === "broadcast" && (
+      {canManageBroadcast && activeTab === "broadcast" && (
         <form
           onSubmit={handleBroadcast}
           className="mt-5 space-y-4 rounded-2xl border border-line bg-surface p-5"
@@ -662,7 +703,7 @@ export default function EmailsTable() {
       )}
 
       {/* ========== Tab 3: 邮件模板 ========== */}
-      {activeTab === "templates" && (
+      {canManageBroadcast && activeTab === "templates" && (
         <div className="mt-5 grid gap-5 lg:grid-cols-2">
           <div className="space-y-3">
             <div className="text-xs font-semibold text-muted">

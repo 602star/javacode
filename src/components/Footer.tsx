@@ -8,7 +8,7 @@ export default function Footer() {
 
   return (
     <footer className="border-t border-line bg-surface">
-      <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+      <div className="mx-auto max-w-6xl px-4 pb-20 pt-12 sm:px-6 sm:pb-16">
         <div className="flex flex-col items-center justify-between gap-8 md:flex-row md:items-start">
           {/* 品牌 */}
           <div className="text-center md:text-left">

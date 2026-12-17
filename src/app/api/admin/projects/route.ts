@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
+import fs from "node:fs";
+import path from "node:path";
 import { getDb } from "@/lib/db";
 import { requireAdmin, requireOperator, unauthorized } from "@/lib/auth";
 import { normalizeDetail } from "@/lib/detail";
@@ -198,7 +200,9 @@ export async function PATCH(req: NextRequest) {
   if (action === "publish" || action === "unpublish") {
     const nextStatus = action === "publish" ? "published" : "draft";
     const r = db
-      .prepare(`UPDATE projects SET status = ? WHERE id IN (${placeholders})`)
+      .prepare(
+        `UPDATE projects SET status = ? WHERE id IN (${placeholders}) AND deleted_at IS NULL`
+      )
       .run(nextStatus, ...ids);
     logAdmin(
       session,
@@ -215,7 +219,9 @@ export async function PATCH(req: NextRequest) {
   if (action === "set_price") {
     const price = String(body.price ?? "").trim().slice(0, 32) || null;
     const r = db
-      .prepare(`UPDATE projects SET price = ? WHERE id IN (${placeholders})`)
+      .prepare(
+        `UPDATE projects SET price = ? WHERE id IN (${placeholders}) AND deleted_at IS NULL`
+      )
       .run(price, ...ids);
     logAdmin(
       session,
@@ -229,26 +235,30 @@ export async function PATCH(req: NextRequest) {
   }
 
   if (action === "set_delivery_limits") {
-    const expireDays =
-      body.deliveryExpireDays === null || body.deliveryExpireDays === undefined
-        ? null
-        : Math.max(0, Math.min(Math.floor(Number(body.deliveryExpireDays) || 0), 3650));
-    const maxDownloads =
-      body.deliveryMaxDownloads === null || body.deliveryMaxDownloads === undefined
-        ? null
-        : Math.max(0, Math.min(Math.floor(Number(body.deliveryMaxDownloads) || 0), 10000));
+    const parseLimit = (v: unknown, max: number): number => {
+      if (v === null || v === undefined || String(v).trim() === "") return 0;
+      const n = Math.floor(Number(v));
+      if (!Number.isFinite(n)) return 0;
+      return Math.max(-1, Math.min(n, max));
+    };
+    const expireDays = parseLimit(body.deliveryExpireDays, 3650);
+    const maxDownloads = parseLimit(body.deliveryMaxDownloads, 10000);
     const r = db
       .prepare(
         `UPDATE projects
             SET delivery_expire_days = ?, delivery_max_downloads = ?
-          WHERE id IN (${placeholders})`
+          WHERE id IN (${placeholders}) AND deleted_at IS NULL`
       )
       .run(expireDays, maxDownloads, ...ids);
+    const expireLabel =
+      expireDays === -1 ? "永久有效" : expireDays === 0 ? "跟随站点默认" : `${expireDays} 天`;
+    const maxLabel =
+      maxDownloads === -1 ? "不限次" : maxDownloads === 0 ? "跟随站点默认" : `${maxDownloads} 次`;
     logAdmin(
       session,
       "project.bulk_delivery_limits",
       `${ids.length} 个项目`,
-      `批量改交付限制（有效期 ${expireDays ?? "默认"} 天 / 限次 ${maxDownloads ?? "默认"} 次）`,
+      `批量改交付限制（有效期 ${expireLabel} / 限次 ${maxLabel}），影响 ${r.changes} 个项目`,
       getClientIp(req)
     );
     return NextResponse.json({ ok: true, affected: r.changes });
@@ -258,7 +268,7 @@ export async function PATCH(req: NextRequest) {
     const publishAt = String(body.publishAt ?? "").trim().slice(0, 32) || null;
     const r = db
       .prepare(
-        `UPDATE projects SET publish_at = ?, status = 'published' WHERE id IN (${placeholders})`
+        `UPDATE projects SET publish_at = ?, status = 'published' WHERE id IN (${placeholders}) AND deleted_at IS NULL`
       )
       .run(publishAt, ...ids);
     logAdmin(
@@ -278,7 +288,9 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "请选择目标分类" }, { status: 400 });
     }
     const r = db
-      .prepare(`UPDATE projects SET category = ? WHERE id IN (${placeholders})`)
+      .prepare(
+        `UPDATE projects SET category = ? WHERE id IN (${placeholders}) AND deleted_at IS NULL`
+      )
       .run(cat, ...ids);
     logAdmin(
       session,
@@ -289,6 +301,143 @@ export async function PATCH(req: NextRequest) {
     );
     revalidatePath("/");
     return NextResponse.json({ ok: true, affected: r.changes });
+  }
+
+  if (action === "bulk_restore") {
+    const r = db
+      .prepare(
+        `UPDATE projects SET deleted_at = NULL, status = 'draft' WHERE id IN (${placeholders}) AND deleted_at IS NOT NULL`
+      )
+      .run(...ids);
+    logAdmin(
+      session,
+      "project.bulk_restore",
+      `${ids.length} 个项目`,
+      `批量从回收站恢复，影响 ${r.changes} 个项目`,
+      getClientIp(req)
+    );
+    revalidatePath("/");
+    revalidatePath("/sitemap.xml");
+    return NextResponse.json({ ok: true, affected: r.changes });
+  }
+
+  if (action === "bulk_purge") {
+    const targetRows = db
+      .prepare(
+        `SELECT id, title, delivery_file, delivery_files
+           FROM projects
+          WHERE id IN (${placeholders}) AND deleted_at IS NOT NULL`
+      )
+      .all(...ids) as Array<{
+      id: string;
+      title: string;
+      delivery_file: string | null;
+      delivery_files: string | null;
+    }>;
+
+    if (targetRows.length === 0) {
+      return NextResponse.json({ ok: true, affected: 0 });
+    }
+
+    const targetIds = targetRows.map((r) => r.id);
+    const targetPlaceholders = targetIds.map(() => "?").join(",");
+    const candidateFiles = new Set<string>();
+    for (const row of targetRows) {
+      for (const f of normalizeDeliveryFiles(row.delivery_files, row.delivery_file)) {
+        candidateFiles.add(f.path);
+      }
+    }
+
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE access_grants SET revoked = 1 WHERE project_id IN (${targetPlaceholders})`
+      ).run(...targetIds);
+      db.prepare(
+        `DELETE FROM redeem_codes WHERE project_id IN (${targetPlaceholders})`
+      ).run(...targetIds);
+      db.prepare(
+        `DELETE FROM project_changelogs WHERE project_id IN (${targetPlaceholders})`
+      ).run(...targetIds);
+      db.prepare(
+        `DELETE FROM user_favorites WHERE project_id IN (${targetPlaceholders})`
+      ).run(...targetIds);
+      db.prepare(
+        `DELETE FROM grant_renewal_requests WHERE project_id IN (${targetPlaceholders})`
+      ).run(...targetIds);
+      db.prepare(
+        `DELETE FROM project_reviews WHERE project_id IN (${targetPlaceholders})`
+      ).run(...targetIds);
+      db.prepare(
+        `DELETE FROM delivery_issue_reports WHERE project_id IN (${targetPlaceholders})`
+      ).run(...targetIds);
+      db.prepare(
+        `DELETE FROM projects WHERE id IN (${targetPlaceholders}) AND deleted_at IS NOT NULL`
+      ).run(...targetIds);
+    })();
+
+    const storageRoot = process.env.APP_STORAGE_DIR
+      ? path.resolve(process.env.APP_STORAGE_DIR)
+      : path.join(process.cwd(), "storage");
+    const deliveryRoot = path.join(storageRoot, "delivery");
+
+    if (candidateFiles.size > 0) {
+      const otherRows = db
+        .prepare("SELECT delivery_file, delivery_files FROM projects")
+        .all() as Array<{
+        delivery_file: string | null;
+        delivery_files: string | null;
+      }>;
+      const stillUsed = new Set<string>();
+      for (const o of otherRows) {
+        for (const f of normalizeDeliveryFiles(o.delivery_files, o.delivery_file)) {
+          stillUsed.add(f.path);
+        }
+      }
+
+      for (const relPath of candidateFiles) {
+        if (stillUsed.has(relPath)) continue;
+        if (relPath.startsWith("delivery/shared/")) continue;
+        const fileAbs = path.resolve(storageRoot, relPath);
+        const rel = path.relative(deliveryRoot, fileAbs);
+        if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+          try {
+            fs.rmSync(/*turbopackIgnore: true*/ fileAbs, { force: true });
+          } catch (e) {
+            console.error("[cleanup] 批量彻底删除交付文件失败", fileAbs, e);
+          }
+        }
+      }
+
+      for (const tid of targetIds) {
+        const projDir = path.join(deliveryRoot, tid);
+        try {
+          if (
+            fs.existsSync(/*turbopackIgnore: true*/ projDir) &&
+            fs.readdirSync(/*turbopackIgnore: true*/ projDir).length === 0
+          ) {
+            fs.rmdirSync(/*turbopackIgnore: true*/ projDir);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const previewNames = targetRows
+      .slice(0, 5)
+      .map((r) => r.title)
+      .join("、");
+    logAdmin(
+      session,
+      "project.bulk_purge",
+      `${targetRows.length} 个项目`,
+      `批量彻底删除项目及专属交付文件：${previewNames}${targetRows.length > 5 ? " 等" : ""}`,
+      getClientIp(req),
+      "warn"
+    );
+    revalidatePath("/");
+    revalidatePath("/sitemap.xml");
+    return NextResponse.json({ ok: true, affected: targetRows.length });
   }
 
   return NextResponse.json({ error: "不支持的批量操作" }, { status: 400 });

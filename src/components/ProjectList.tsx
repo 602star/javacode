@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { ProjectCardData } from "@/lib/projects";
 import { SORT_OPTIONS } from "@/lib/constants";
 import { INFRA_ORDER, scoreProjectSearch } from "@/lib/project-search";
+import { resolveProjectPrice } from "@/lib/promo";
 import ProjectCard from "@/components/ProjectCard";
 
 const PAGE_SIZE = 12;
@@ -59,6 +60,38 @@ export default function ProjectList({
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchParamsKey = searchParams.toString();
+
+  // 当 URL 参数变化时（例如浏览器前进/后退或点击标签/头部链接），同步筛选状态
+  useEffect(() => {
+    const sp = new URLSearchParams(searchParamsKey);
+    setTag(sp.get("tag") || "全部");
+    setCat(sp.get("cat") || "");
+    setDiff(sp.get("diff") || "");
+    setJdk(sp.get("jdk") || "");
+    setSb(sp.get("sb") || "");
+    setSelectedInfra(
+      (sp.get("infra") || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
+    setQuery(sp.get("q") || "");
+    setSort(sp.get("sort") || "latest");
+    setOnlyDemo(sp.get("demo") === "1");
+    setOnlyVideo(sp.get("video") === "1");
+    setVisibleCount(PAGE_SIZE);
+  }, [searchParamsKey]);
+
+  // 组件卸载时清理防抖定时器
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+    };
+  }, []);
 
   // 分类（仅展示当前有项目的分类）
   const categories = useMemo(() => {
@@ -175,12 +208,14 @@ export default function ProjectList({
       scored.sort((a, b) => b.project.views - a.project.views);
     } else if (sort === "price_asc") {
       scored.sort(
-        (a, b) => parsePriceNum(a.project.price) - parsePriceNum(b.project.price)
+        (a, b) =>
+          parsePriceNum(resolveProjectPrice(a.project).currentPrice) -
+          parsePriceNum(resolveProjectPrice(b.project).currentPrice)
       );
     } else if (sort === "price_desc") {
       scored.sort((a, b) => {
-        const pa = parsePriceNum(a.project.price);
-        const pb = parsePriceNum(b.project.price);
+        const pa = parsePriceNum(resolveProjectPrice(a.project).currentPrice);
+        const pb = parsePriceNum(resolveProjectPrice(b.project).currentPrice);
         const va = Number.isFinite(pa) ? pa : -1;
         const vb = Number.isFinite(pb) ? pb : -1;
         return vb - va;
@@ -231,10 +266,15 @@ export default function ProjectList({
       selectedInfra.length > 0 ||
       onlyDemo ||
       onlyVideo ||
-      query.trim()
+      query.trim() ||
+      sort !== "latest"
   );
 
   const resetFilters = () => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
     setCat("");
     setDiff("");
     setTag("全部");
@@ -244,6 +284,7 @@ export default function ProjectList({
     setOnlyDemo(false);
     setOnlyVideo(false);
     setQuery("");
+    setSort("latest");
     setVisibleCount(PAGE_SIZE);
     updateParams({
       cat: { value: "", omitWhen: "" },
@@ -255,6 +296,7 @@ export default function ProjectList({
       demo: { value: "", omitWhen: "" },
       video: { value: "", omitWhen: "" },
       q: { value: "", omitWhen: "" },
+      sort: { value: "latest", omitWhen: "latest" },
     });
   };
 
@@ -277,7 +319,7 @@ export default function ProjectList({
   return (
     <section id="projects" className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
       {/* 标题与搜索排序 */}
-      <div className="mb-6 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-end">
+      <div className="mb-6 flex flex-col items-start justify-between gap-4 lg:flex-row lg:items-end">
         <div>
           <h2 className="font-display text-3xl font-semibold text-ink sm:text-4xl">
             精选项目
@@ -286,9 +328,9 @@ export default function ProjectList({
             支持多词搜索（如 Java17 SpringBoot3 Redis），或按技术栈、版本与基础设施筛选
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:shrink-0 lg:flex-nowrap">
           {/* 搜索框 */}
-          <div className="relative">
+          <div className="relative flex-1 sm:flex-none">
             <svg
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
               fill="none"
@@ -306,9 +348,9 @@ export default function ProjectList({
               type="text"
               value={query}
               onChange={(e) => handleQueryChange(e.target.value)}
-              placeholder="搜项目、Java8、SpringBoot3、Redis..."
+              placeholder="搜项目或技术栈"
               aria-label="搜索项目"
-              className="w-56 rounded-lg border border-line bg-surface py-2 pl-9 pr-8 text-sm text-ink placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 sm:w-72"
+              className="w-full rounded-lg border border-line bg-surface py-2 pl-9 pr-8 text-sm text-ink placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 sm:w-72 lg:w-80"
             />
             {query && (
               <button
@@ -332,7 +374,7 @@ export default function ProjectList({
                 updateParams({ diff: { value: e.target.value, omitWhen: "" } });
               }}
               aria-label="难度筛选"
-              className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-soft focus:border-primary focus:outline-none"
+              className="shrink-0 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-soft focus:border-primary focus:outline-none"
             >
               <option value="">全部难度</option>
               {availableDiffs.map((d) => (
@@ -351,7 +393,7 @@ export default function ProjectList({
               updateParams({ sort: { value: e.target.value, omitWhen: "latest" } });
             }}
             aria-label="排序方式"
-            className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-soft focus:border-primary focus:outline-none"
+            className="shrink-0 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-soft focus:border-primary focus:outline-none"
           >
             {SORT_OPTIONS.map((o) => (
               <option key={o.key} value={o.key}>
@@ -597,44 +639,66 @@ export default function ProjectList({
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {visibleProjects.map((p) => {
               const inCompare = compareIds.includes(p.id);
+              const compareLimitReached = !inCompare && compareIds.length >= 3;
               return (
-                <div key={p.id} className="relative flex flex-col">
-                  <ProjectCard project={p} categoryLabels={categoryLabels} />
-                  <button
-                    type="button"
-                    onClick={() => toggleCompare(p.id)}
-                    disabled={!inCompare && compareIds.length >= 3}
-                    className={`mt-1.5 self-end rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-35 ${
-                      inCompare
-                        ? "border-primary bg-primary-soft text-primary"
-                        : "border-line bg-surface text-muted hover:border-primary hover:text-primary"
-                    }`}
-                  >
-                    {inCompare ? "✓ 已加入对比" : "+ 加入对比"}
-                  </button>
-                </div>
+                <ProjectCard
+                  key={p.id}
+                  project={p}
+                  categoryLabels={categoryLabels}
+                  footerAction={
+                    <button
+                      type="button"
+                      onClick={() => toggleCompare(p.id)}
+                      disabled={compareLimitReached}
+                      title={
+                        compareLimitReached
+                          ? "最多同时对比 3 个项目，请先取消已选项目"
+                          : inCompare
+                            ? "点击移出对比列表"
+                            : "选择 2～3 个项目进行横向对比"
+                      }
+                      className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                        inCompare
+                          ? "border-primary bg-primary-soft text-primary"
+                          : "border-line bg-bg text-muted hover:border-primary hover:text-primary"
+                      }`}
+                    >
+                      {inCompare ? "✓ 已选对比" : "+ 对比"}
+                    </button>
+                  }
+                />
               );
             })}
           </div>
 
           {/* 底部对比浮条（移动端上移避开右下角悬浮客服按钮） */}
           {compareProjects.length > 0 && (
-            <div className="fixed bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-primary/40 bg-surface px-4 py-2 text-xs shadow-xl sm:bottom-5">
-              <span className="font-medium text-ink">
+            <div className="fixed bottom-20 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-full border border-primary/40 bg-surface px-4 py-2 text-xs shadow-xl sm:bottom-5 sm:gap-3">
+              <span className="whitespace-nowrap font-medium text-ink">
                 已选对比 ({compareProjects.length}/3)
+                {compareProjects.length < 2 && (
+                  <span className="ml-1 font-normal text-muted">
+                    · 再选 1 个可对比
+                  </span>
+                )}
               </span>
               <button
                 type="button"
                 disabled={compareProjects.length < 2}
+                title={
+                  compareProjects.length < 2
+                    ? "请至少选择 2 个项目（最多 3 个）开始对比"
+                    : "打开项目横向对比表"
+                }
                 onClick={() => setCompareOpen(true)}
-                className="rounded-full bg-primary px-3.5 py-1 font-semibold text-white hover:bg-primary-hover disabled:opacity-40"
+                className="shrink-0 rounded-full bg-primary px-3.5 py-1 font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40"
               >
                 开始横向对比
               </button>
               <button
                 type="button"
                 onClick={() => setCompareIds([])}
-                className="text-muted hover:text-ink"
+                className="shrink-0 text-muted hover:text-ink"
               >
                 清空
               </button>
@@ -683,11 +747,31 @@ export default function ProjectList({
                   <tbody className="divide-y divide-line text-ink-soft">
                     <tr>
                       <td className="py-2.5 font-medium text-muted">价格</td>
-                      {compareProjects.map((p) => (
-                        <td key={p.id} className="px-3 py-2.5 font-bold text-primary">
-                          {p.price || "咨询"}
-                        </td>
-                      ))}
+                      {compareProjects.map((p) => {
+                        const pi = resolveProjectPrice(p);
+                        return (
+                          <td key={p.id} className="px-3 py-2.5">
+                            {pi.currentPrice ? (
+                              <span className="inline-flex flex-wrap items-baseline gap-1.5">
+                                <span
+                                  className={`font-bold ${
+                                    pi.isPromoActive ? "text-red-600" : "text-primary"
+                                  }`}
+                                >
+                                  {pi.currentPrice}
+                                </span>
+                                {pi.originalPrice && (
+                                  <span className="text-[11px] text-muted line-through">
+                                    {pi.originalPrice}
+                                  </span>
+                                )}
+                              </span>
+                            ) : (
+                              <span className="font-bold text-primary">咨询</span>
+                            )}
+                          </td>
+                        );
+                      })}
                     </tr>
                     <tr>
                       <td className="py-2.5 font-medium text-muted">难度等级</td>

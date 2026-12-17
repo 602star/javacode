@@ -5,10 +5,15 @@ import ThemeToggle from "@/components/ThemeToggle";
 import { getSettings } from "@/lib/settings";
 import { getUserSession } from "@/lib/user-auth";
 
-const NAV = [
+const DESKTOP_NAV = [
   { label: "精选项目", href: "/#projects" },
   { label: "定制服务", href: "/#custom" },
-  { label: "兑换码", href: "/redeem" },
+];
+
+const MOBILE_NAV = [
+  { label: "精选项目", href: "/#projects" },
+  { label: "定制服务", href: "/#custom" },
+  { label: "兑换项目", href: "/redeem" },
 ];
 
 export default async function Header() {
@@ -30,7 +35,7 @@ export default async function Header() {
 
         {/* 导航 */}
         <nav className="hidden items-center gap-1 md:flex">
-          {NAV.map((item) => (
+          {DESKTOP_NAV.map((item) => (
             <Link
               key={item.label}
               href={item.href}
@@ -52,7 +57,7 @@ export default async function Header() {
             兑换项目
           </Link>
           <MobileNav
-            items={NAV}
+            items={MOBILE_NAV}
             loggedIn={Boolean(user)}
             userLabel={user ? user.nickname || user.email : undefined}
           />

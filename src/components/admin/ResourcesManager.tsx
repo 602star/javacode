@@ -3,6 +3,11 @@
 import { useRef, useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import { formatFileSize } from "@/lib/delivery";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
+
+const MAX_DELIVERY_BYTES = 500 * 1024 * 1024;
+const CHUNK_THRESHOLD_BYTES = 10 * 1024 * 1024;
+const CHUNK_SIZE_BYTES = 5 * 1024 * 1024;
 
 type ResourceItem = {
   path: string;
@@ -15,14 +20,24 @@ type ResourceItem = {
 };
 
 export default function ResourcesManager() {
+  const { confirmDialog } = useAdminFeedback();
   const [files, setFiles] = useState<ResourceItem[]>([]);
   const [q, setQ] = useState("");
   const [onlyShared, setOnlyShared] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [replacingPath, setReplacingPath] = useState<string | null>(null);
+  const [progress, setProgress] = useState<{
+    percent: number;
+    loaded: number;
+    total: number;
+    fileName: string;
+  } | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
   const pendingReplaceTarget = useRef<string | null>(null);
+  const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const abortChunkRef = useRef<AbortController | null>(null);
+  const activeUploadIdRef = useRef<string | null>(null);
 
   const { loading, refresh: load } = useFetchOnMount(
     async () => {
@@ -35,47 +50,138 @@ export default function ResourcesManager() {
     }
   );
 
-  async function uploadChunked(file: File, shared = false): Promise<{ path: string; name?: string }> {
-    const CHUNK_SIZE = 5 * 1024 * 1024;
-    const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
-    const uploadId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-    let lastData: { path?: string; name?: string; error?: string } = {};
-    for (let i = 0; i < totalChunks; i++) {
-      const start = i * CHUNK_SIZE;
-      const blob = file.slice(start, Math.min(file.size, start + CHUNK_SIZE));
-      const fd = new FormData();
-      fd.append("uploadId", uploadId);
-      fd.append("chunkIndex", String(i));
-      fd.append("totalChunks", String(totalChunks));
-      fd.append("fileName", file.name);
-      fd.append("totalSize", String(file.size));
-      if (shared) fd.append("shared", "1");
-      fd.append("chunk", blob, file.name);
-      const res = await fetch("/api/admin/delivery-upload/chunk", {
-        method: "POST",
-        body: fd,
-      });
-      lastData = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(lastData.error || `第 ${i + 1}/${totalChunks} 分片上传失败`);
+  function cancelUpload() {
+    if (xhrRef.current) {
+      xhrRef.current.abort();
+      xhrRef.current = null;
+    }
+    if (abortChunkRef.current) {
+      abortChunkRef.current.abort();
+      abortChunkRef.current = null;
+      const uid = activeUploadIdRef.current;
+      activeUploadIdRef.current = null;
+      if (uid) {
+        void fetch(
+          `/api/admin/delivery-upload/chunk?uploadId=${encodeURIComponent(uid)}`,
+          { method: "DELETE" }
+        ).catch(() => {});
       }
     }
-    if (!lastData.path) {
-      throw new Error("分片合并未返回文件路径");
+    setProgress(null);
+    setNotice({ ok: false, text: "已取消上传" });
+  }
+
+  function uploadViaXhr(
+    url: string,
+    method: "POST" | "PUT",
+    fd: FormData,
+    file: File
+  ): Promise<{ ok: boolean; status: number; data: { name?: string; path?: string; updatedProjects?: number; error?: string } }> {
+    return new Promise((resolve, reject) => {
+      if (xhrRef.current) xhrRef.current.abort();
+      const xhr = new XMLHttpRequest();
+      xhrRef.current = xhr;
+      setProgress({ percent: 0, loaded: 0, total: file.size, fileName: file.name });
+
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable) {
+          setProgress({
+            percent: Math.min(100, Math.round((ev.loaded / ev.total) * 100)),
+            loaded: ev.loaded,
+            total: ev.total,
+            fileName: file.name,
+          });
+        }
+      };
+
+      xhr.onload = () => {
+        xhrRef.current = null;
+        let data: { name?: string; path?: string; updatedProjects?: number; error?: string } = {};
+        try {
+          data = JSON.parse(xhr.responseText || "{}");
+        } catch {
+          data = {};
+        }
+        resolve({
+          ok: xhr.status >= 200 && xhr.status < 300,
+          status: xhr.status,
+          data,
+        });
+      };
+
+      xhr.onerror = () => {
+        xhrRef.current = null;
+        reject(new Error("网络错误，上传失败"));
+      };
+
+      xhr.onabort = () => {
+        xhrRef.current = null;
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+
+      xhr.open(method, url);
+      xhr.send(fd);
+    });
+  }
+
+  async function uploadChunked(file: File, shared = false): Promise<{ path: string; name?: string }> {
+    const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE_BYTES));
+    const uploadId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const ac = new AbortController();
+    abortChunkRef.current = ac;
+    activeUploadIdRef.current = uploadId;
+    setProgress({ percent: 0, loaded: 0, total: file.size, fileName: file.name });
+
+    let lastData: { path?: string; name?: string; error?: string } = {};
+    try {
+      for (let i = 0; i < totalChunks; i++) {
+        const start = i * CHUNK_SIZE_BYTES;
+        const end = Math.min(file.size, start + CHUNK_SIZE_BYTES);
+        const blob = file.slice(start, end);
+        const fd = new FormData();
+        fd.append("uploadId", uploadId);
+        fd.append("chunkIndex", String(i));
+        fd.append("totalChunks", String(totalChunks));
+        fd.append("fileName", file.name);
+        fd.append("totalSize", String(file.size));
+        if (shared) fd.append("shared", "1");
+        fd.append("chunk", blob, file.name);
+        const res = await fetch("/api/admin/delivery-upload/chunk", {
+          method: "POST",
+          body: fd,
+          signal: ac.signal,
+        });
+        lastData = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(lastData.error || `第 ${i + 1}/${totalChunks} 分片上传失败`);
+        }
+        setProgress({
+          percent: Math.min(100, Math.round((end / file.size) * 100)),
+          loaded: end,
+          total: file.size,
+          fileName: file.name,
+        });
+      }
+      if (!lastData.path) {
+        throw new Error("分片合并未返回文件路径");
+      }
+      return { path: lastData.path, name: lastData.name };
+    } finally {
+      abortChunkRef.current = null;
+      activeUploadIdRef.current = null;
     }
-    return { path: lastData.path, name: lastData.name };
   }
 
   async function uploadShared(file: File) {
     if (file.size === 0) return;
-    if (file.size > 500 * 1024 * 1024) {
+    if (file.size > MAX_DELIVERY_BYTES) {
       setNotice({ ok: false, text: "单文件不能超过 500MB" });
       return;
     }
     setUploading(true);
     setNotice(null);
     try {
-      if (file.size > 20 * 1024 * 1024) {
+      if (file.size > CHUNK_THRESHOLD_BYTES) {
         const uploaded = await uploadChunked(file, true);
         setNotice({
           ok: true,
@@ -86,12 +192,8 @@ export default function ResourcesManager() {
         const fd = new FormData();
         fd.append("file", file);
         fd.append("shared", "1");
-        const res = await fetch("/api/admin/delivery-upload", {
-          method: "POST",
-          body: fd,
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok) {
+        const { ok, data } = await uploadViaXhr("/api/admin/delivery-upload", "POST", fd, file);
+        if (ok) {
           setNotice({
             ok: true,
             text: `已上传通用共享资源「${data.name || file.name}」，可在任意项目的交付设置中复选。`,
@@ -102,9 +204,12 @@ export default function ResourcesManager() {
         }
       }
     } catch (e) {
-      setNotice({ ok: false, text: e instanceof Error ? e.message : "网络错误，上传失败" });
+      if (!(e instanceof DOMException && e.name === "AbortError")) {
+        setNotice({ ok: false, text: e instanceof Error ? e.message : "网络错误，上传失败" });
+      }
     } finally {
       setUploading(false);
+      setProgress(null);
     }
   }
 
@@ -117,32 +222,33 @@ export default function ResourcesManager() {
     const targetPath = pendingReplaceTarget.current;
     pendingReplaceTarget.current = null;
     if (!targetPath) return;
-    if (file.size > 500 * 1024 * 1024) {
+    if (file.size > MAX_DELIVERY_BYTES) {
       setNotice({ ok: false, text: "替换文件不能超过 500MB" });
       return;
     }
     setReplacingPath(targetPath);
     setNotice(null);
     try {
-      let res: Response;
-      if (file.size > 20 * 1024 * 1024) {
+      let ok = false;
+      let data: { updatedProjects?: number; error?: string } = {};
+      if (file.size > CHUNK_THRESHOLD_BYTES) {
         const uploaded = await uploadChunked(file, false);
-        res = await fetch("/api/admin/delivery-files", {
+        const res = await fetch("/api/admin/delivery-files", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ targetPath, uploadedPath: uploaded.path }),
         });
+        ok = res.ok;
+        data = await res.json().catch(() => ({}));
       } else {
         const fd = new FormData();
         fd.append("targetPath", targetPath);
         fd.append("file", file);
-        res = await fetch("/api/admin/delivery-files", {
-          method: "PUT",
-          body: fd,
-        });
+        const result = await uploadViaXhr("/api/admin/delivery-files", "PUT", fd, file);
+        ok = result.ok;
+        data = result.data;
       }
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
+      if (ok) {
         setNotice({
           ok: true,
           text: `已原地替换「${targetPath}」，已自动同步 ${data.updatedProjects ?? 0} 个关联项目。`,
@@ -152,9 +258,12 @@ export default function ResourcesManager() {
         setNotice({ ok: false, text: data.error || "替换失败" });
       }
     } catch (e) {
-      setNotice({ ok: false, text: e instanceof Error ? e.message : "网络错误，替换失败" });
+      if (!(e instanceof DOMException && e.name === "AbortError")) {
+        setNotice({ ok: false, text: e instanceof Error ? e.message : "网络错误，替换失败" });
+      }
     } finally {
       setReplacingPath(null);
+      setProgress(null);
     }
   }
 
@@ -179,7 +288,13 @@ export default function ResourcesManager() {
   }
 
   async function handleDelete(item: ResourceItem) {
-    if (!confirm(`确定永久删除未引用的文件「${item.label}」？`)) return;
+    const ok = await confirmDialog({
+      title: "删除未引用文件",
+      message: `确定永久删除未引用的文件「${item.label}」？此操作不可恢复。`,
+      danger: true,
+      confirmText: "删除",
+    });
+    if (!ok) return;
     const res = await fetch("/api/admin/delivery-files", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
@@ -247,6 +362,30 @@ export default function ResourcesManager() {
           e.target.value = "";
         }}
       />
+
+      {progress && (
+        <div className="mt-4 rounded-xl border border-primary/30 bg-surface p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="truncate font-medium text-ink">
+              正在上传：{progress.fileName}（{progress.percent}% ·{" "}
+              {formatFileSize(progress.loaded)} / {formatFileSize(progress.total)}）
+            </span>
+            <button
+              type="button"
+              onClick={cancelUpload}
+              className="shrink-0 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 font-medium text-red-600 hover:bg-red-100"
+            >
+              取消上传
+            </button>
+          </div>
+          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-line">
+            <div
+              className="h-full rounded-full bg-primary transition-all duration-150"
+              style={{ width: `${progress.percent}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {notice && (
         <div

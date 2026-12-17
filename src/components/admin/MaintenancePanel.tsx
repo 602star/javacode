@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import { formatBytes } from "@/lib/format";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
 type BackupItem = {
   name: string;
@@ -35,6 +36,7 @@ type IpRule = {
 };
 
 export default function MaintenancePanel() {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [backups, setBackups] = useState<BackupItem[]>([]);
   const [diskUsage, setDiskUsage] = useState<DiskUsage | null>(null);
   const [creatingBackup, setCreatingBackup] = useState(false);
@@ -76,13 +78,13 @@ export default function MaintenancePanel() {
   );
 
   async function restoreBackup(name: string) {
-    if (
-      !confirm(
-        `确定将当前数据库恢复为「${name}」？\n\n系统会先校验备份完整性并自动保存一份当前库的回滚点（pre-restore-*.db）。`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: "恢复历史数据库备份",
+      message: `确定将当前数据库恢复为「${name}」？\n\n系统会先校验备份完整性并自动保存一份当前库的回滚点（pre-restore-*.db）。`,
+      danger: true,
+      confirmText: "确认恢复",
+    });
+    if (!ok) return;
     setRestoringName(name);
     setBackupMsg("");
     try {
@@ -92,10 +94,14 @@ export default function MaintenancePanel() {
       );
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setBackupMsg(data.message || `已恢复至 ${name}`);
+        const msg = data.message || `已恢复至 ${name}`;
+        setBackupMsg(msg);
+        toast(msg);
         loadBackups();
       } else {
-        setBackupMsg(data.error || "恢复失败");
+        const err = data.error || "恢复失败";
+        setBackupMsg(err);
+        toast(err, "error");
       }
     } finally {
       setRestoringName(null);
@@ -112,12 +118,14 @@ export default function MaintenancePanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ip: newIp.trim(), reason: newIpReason.trim() }),
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        toast(`已拉黑 IP ${newIp.trim()}`);
         setNewIp("");
         setNewIpReason("");
         loadIpList();
       } else {
-        alert((await res.json().catch(() => ({}))).error || "添加失败");
+        toast(data.error || "添加失败", "error");
       }
     } finally {
       setIpBusy(false);
@@ -125,11 +133,17 @@ export default function MaintenancePanel() {
   }
 
   async function removeIpBlock(ip: string) {
-    await fetch(
+    const res = await fetch(
       `/api/admin/system/ip-blacklist?ip=${encodeURIComponent(ip)}`,
       { method: "DELETE" }
     );
-    loadIpList();
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      toast(`已解封 IP ${ip}`);
+      loadIpList();
+    } else {
+      toast(data.error || "解封失败", "error");
+    }
   }
 
   async function createBackup() {
@@ -139,10 +153,14 @@ export default function MaintenancePanel() {
       const res = await fetch("/api/admin/system/backups", { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setBackupMsg(`已生成备份 ${data.backup?.name}（${formatBytes(data.backup?.sizeBytes || 0)}）`);
+        const msg = `已生成备份 ${data.backup?.name}（${formatBytes(data.backup?.sizeBytes || 0)}）`;
+        setBackupMsg(msg);
+        toast(msg);
         loadBackups();
       } else {
-        setBackupMsg(data.error || "备份失败");
+        const err = data.error || "备份失败";
+        setBackupMsg(err);
+        toast(err, "error");
       }
     } finally {
       setCreatingBackup(false);
@@ -150,11 +168,23 @@ export default function MaintenancePanel() {
   }
 
   async function deleteBackup(name: string) {
-    if (!confirm(`确定删除历史备份「${name}」？`)) return;
+    const ok = await confirmDialog({
+      title: "删除历史备份",
+      message: `确定删除历史备份「${name}」？此操作不可恢复。`,
+      danger: true,
+      confirmText: "删除",
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/system/backups/${encodeURIComponent(name)}`, {
       method: "DELETE",
     });
-    if (res.ok) loadBackups();
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      toast(`已删除备份「${name}」`);
+      loadBackups();
+    } else {
+      toast(data.error || "删除备份失败", "error");
+    }
   }
 
   async function scanOrphans() {
@@ -180,13 +210,13 @@ export default function MaintenancePanel() {
 
   async function cleanOrphans() {
     if (selectedOrphans.length === 0) return;
-    if (
-      !confirm(
-        `确定永久删除选中的 ${selectedOrphans.length} 个未引用文件？此操作不可撤销。`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: "清理闲置文件",
+      message: `确定永久删除选中的 ${selectedOrphans.length} 个未引用文件？此操作不可撤销。`,
+      danger: true,
+      confirmText: "确认清理",
+    });
+    if (!ok) return;
     setCleaning(true);
     setOrphanMsg("");
     try {
@@ -197,12 +227,14 @@ export default function MaintenancePanel() {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setOrphanMsg(
-          `已清理 ${data.deleted ?? 0} 个闲置文件，释放 ${formatBytes(data.reclaimedBytes || 0)}`
-        );
+        const msg = `已清理 ${data.deleted ?? 0} 个闲置文件，释放 ${formatBytes(data.reclaimedBytes || 0)}`;
+        setOrphanMsg(msg);
+        toast(msg);
         await scanOrphans();
       } else {
-        setOrphanMsg(data.error || "清理失败");
+        const err = data.error || "清理失败";
+        setOrphanMsg(err);
+        toast(err, "error");
       }
     } finally {
       setCleaning(false);

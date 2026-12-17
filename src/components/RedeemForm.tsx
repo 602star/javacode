@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import CopyButton from "@/components/CopyButton";
 import { formatFileSize } from "@/lib/delivery";
@@ -66,6 +66,18 @@ export default function RedeemForm({
   const [selectedProjectId, setSelectedProjectId] = useState(defaultProjectId);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<RedeemResult | null>(null);
+  const formWrapperRef = useRef<HTMLDivElement>(null);
+  const codeInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const normalized = initialCode.trim();
+    if (!normalized) return;
+    setCode(normalized);
+    setSelectedProjectId(defaultProjectId);
+    setResult(null);
+    formWrapperRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    codeInputRef.current?.focus({ preventScroll: true });
+  }, [initialCode, defaultProjectId]);
 
   async function submitRedeem(
     confirmDuplicate = false,
@@ -102,8 +114,17 @@ export default function RedeemForm({
     await submitRedeem(false);
   }
 
+  const isOwnedWarning = Boolean(
+    result?.ok &&
+      result.alreadyOwned &&
+      ((!result.isBundle && !result.delivery) ||
+        (result.isBundle &&
+          (result.bundleItems?.length ?? 0) > 0 &&
+          result.bundleItems?.every((item) => !item.delivery)))
+  );
+
   return (
-    <div className="mx-auto w-full max-w-md">
+    <div id="redeem-form" ref={formWrapperRef} className="mx-auto w-full max-w-md scroll-mt-24">
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label
@@ -113,6 +134,7 @@ export default function RedeemForm({
             兑换码
           </label>
           <input
+            ref={codeInputRef}
             id="code"
             type="text"
             value={code}
@@ -155,13 +177,15 @@ export default function RedeemForm({
       {result && (
         <div
           className={`mt-4 rounded-lg border px-4 py-3 text-sm ${
-            result.ok
-              ? "border-success/30 bg-success/10 text-success"
-              : result.needsProjectSelect
-                ? "border-primary/30 bg-primary-soft/40 text-ink"
-                : result.duplicateWarning
-                  ? "border-amber-300 bg-amber-50 text-amber-800"
-                  : "border-red-300 bg-red-50 text-red-600"
+            isOwnedWarning
+              ? "border-amber-300 bg-amber-50 text-amber-800"
+              : result.ok
+                ? "border-success/30 bg-success/10 text-success"
+                : result.needsProjectSelect
+                  ? "border-primary/30 bg-primary-soft/40 text-ink"
+                  : result.duplicateWarning
+                    ? "border-amber-300 bg-amber-50 text-amber-800"
+                    : "border-red-300 bg-red-50 text-red-600"
           }`}
         >
           {result.message}
@@ -187,42 +211,50 @@ export default function RedeemForm({
 
           {result.needsProjectSelect && result.availableProjects && (
             <div className="mt-3 space-y-2 rounded-lg bg-surface p-3 text-ink">
-              <div className="max-h-60 space-y-1.5 overflow-y-auto">
-                {result.availableProjects.map((p) => (
-                  <label
-                    key={p.id}
-                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
-                      selectedProjectId === p.id
-                        ? "border-primary bg-primary-soft/30"
-                        : "border-line hover:border-primary/50"
-                    }`}
+              {result.availableProjects.length === 0 ? (
+                <div className="py-3 text-center text-xs text-muted">
+                  暂无可兑换的已上架项目，请联系管理员
+                </div>
+              ) : (
+                <>
+                  <div className="max-h-60 space-y-1.5 overflow-y-auto">
+                    {result.availableProjects.map((p) => (
+                      <label
+                        key={p.id}
+                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
+                          selectedProjectId === p.id
+                            ? "border-primary bg-primary-soft/30"
+                            : "border-line hover:border-primary/50"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <input
+                            type="radio"
+                            name="any-project"
+                            value={p.id}
+                            checked={selectedProjectId === p.id}
+                            onChange={() => setSelectedProjectId(p.id)}
+                          />
+                          <span className="truncate font-medium">{p.title}</span>
+                        </div>
+                        {p.price && (
+                          <span className="shrink-0 font-semibold text-primary">
+                            {p.price}
+                          </span>
+                        )}
+                      </label>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loading || !selectedProjectId}
+                    onClick={() => submitRedeem(false, selectedProjectId)}
+                    className="w-full rounded-lg bg-primary py-2 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
                   >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <input
-                        type="radio"
-                        name="any-project"
-                        value={p.id}
-                        checked={selectedProjectId === p.id}
-                        onChange={() => setSelectedProjectId(p.id)}
-                      />
-                      <span className="truncate font-medium">{p.title}</span>
-                    </div>
-                    {p.price && (
-                      <span className="shrink-0 font-semibold text-primary">
-                        {p.price}
-                      </span>
-                    )}
-                  </label>
-                ))}
-              </div>
-              <button
-                type="button"
-                disabled={loading || !selectedProjectId}
-                onClick={() => submitRedeem(false, selectedProjectId)}
-                className="w-full rounded-lg bg-primary py-2 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
-              >
-                {loading ? "核销中..." : "确认兑换选中项目"}
-              </button>
+                    {loading ? "核销中..." : "确认兑换选中项目"}
+                  </button>
+                </>
+              )}
             </div>
           )}
 
@@ -245,66 +277,80 @@ export default function RedeemForm({
                     </Link>
                   </div>
                   <div className="mt-2 space-y-1.5">
-                    {(item.delivery?.files ?? []).length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {(item.delivery?.files ?? []).map((f, i) =>
-                          f.downloadUrl ? (
-                            <a
-                              key={`${f.label}-${i}`}
-                              href={f.downloadUrl}
-                              className="rounded-md bg-success px-2.5 py-1 text-xs font-semibold text-white hover:opacity-90"
-                            >
-                              ⬇ {f.label}
-                              {f.size ? ` (${formatFileSize(f.size)})` : ""}
-                            </a>
-                          ) : null
-                        )}
+                    {!item.delivery ? (
+                      <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-800">
+                        <div>该项目的下载凭证已过期或已被撤销，无法直接下载。</div>
+                        <Link
+                          href="/account"
+                          className="mt-1 inline-block font-semibold text-amber-900 underline hover:opacity-80"
+                        >
+                          前往「我的兑换」申请续期 →
+                        </Link>
                       </div>
-                    )}
-                    {(item.delivery?.links ?? []).map((l, i) => (
-                      <div
-                        key={`${l.label}-${i}`}
-                        className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-bg px-2 py-1.5 text-xs"
-                      >
-                        {l.downloadUrl && (
-                          <a
-                            href={l.downloadUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="rounded bg-primary px-2 py-0.5 font-semibold text-white hover:bg-primary-hover"
+                    ) : (
+                      <>
+                        {(item.delivery.files ?? []).length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {(item.delivery.files ?? []).map((f, i) =>
+                              f.downloadUrl ? (
+                                <a
+                                  key={`${f.label}-${i}`}
+                                  href={f.downloadUrl}
+                                  className="rounded-md bg-success px-2.5 py-1 text-xs font-semibold text-white hover:opacity-90"
+                                >
+                                  ⬇ {f.label}
+                                  {f.size ? ` (${formatFileSize(f.size)})` : ""}
+                                </a>
+                              ) : null
+                            )}
+                          </div>
+                        )}
+                        {(item.delivery.links ?? []).map((l, i) => (
+                          <div
+                            key={`${l.label}-${i}`}
+                            className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-bg px-2 py-1.5 text-xs"
                           >
-                            🔗 {l.label}
-                          </a>
+                            {l.downloadUrl && (
+                              <a
+                                href={l.downloadUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded bg-primary px-2 py-0.5 font-semibold text-white hover:bg-primary-hover"
+                              >
+                                🔗 {l.label}
+                              </a>
+                            )}
+                            {l.code && (
+                              <span className="inline-flex items-center gap-1">
+                                <span>提取码：</span>
+                                <span className="font-mono font-semibold text-ink">
+                                  {l.code}
+                                </span>
+                                <CopyButton text={l.code} />
+                              </span>
+                            )}
+                            {l.note && <span className="text-muted">{l.note}</span>}
+                          </div>
+                        ))}
+                        {(item.delivery.expiresAt ||
+                          (item.delivery.maxDownloads ?? 0) > 0) && (
+                          <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
+                            {item.delivery.expiresAt && (
+                              <span>有效期至 {item.delivery.expiresAt}</span>
+                            )}
+                            {(item.delivery.maxDownloads ?? 0) > 0 && (
+                              <span>
+                                每文件/渠道限下载 {item.delivery.maxDownloads} 次
+                              </span>
+                            )}
+                          </div>
                         )}
-                        {l.code && (
-                          <span className="inline-flex items-center gap-1">
-                            <span>提取码：</span>
-                            <span className="font-mono font-semibold text-ink">
-                              {l.code}
-                            </span>
-                            <CopyButton text={l.code} />
-                          </span>
+                        {item.delivery.note && (
+                          <div className="whitespace-pre-line text-xs text-muted">
+                            {item.delivery.note}
+                          </div>
                         )}
-                        {l.note && <span className="text-muted">{l.note}</span>}
-                      </div>
-                    ))}
-                    {(item.delivery?.expiresAt ||
-                      (item.delivery?.maxDownloads ?? 0) > 0) && (
-                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
-                        {item.delivery?.expiresAt && (
-                          <span>有效期至 {item.delivery.expiresAt}</span>
-                        )}
-                        {(item.delivery?.maxDownloads ?? 0) > 0 && (
-                          <span>
-                            每文件/渠道限下载 {item.delivery?.maxDownloads} 次
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    {item.delivery?.note && (
-                      <div className="whitespace-pre-line text-xs text-muted">
-                        {item.delivery.note}
-                      </div>
+                      </>
                     )}
                   </div>
                 </div>
@@ -460,10 +506,20 @@ export default function RedeemForm({
                   )}
                 </div>
               ) : (
-                <div className="text-xs">
-                  {result.alreadyOwned
-                    ? "该项目的下载凭证已失效，请联系管理员重新发放。"
-                    : "该项目暂未配置在线交付内容，请留意管理员通知。"}
+                <div className="space-y-2 text-xs">
+                  <div>
+                    {result.alreadyOwned
+                      ? "该项目的下载凭证已过期或已被撤销，无法直接下载。"
+                      : "该项目暂未配置在线交付内容，请留意管理员通知。"}
+                  </div>
+                  {result.alreadyOwned && (
+                    <Link
+                      href="/account"
+                      className="inline-block rounded-md bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                    >
+                      前往「我的兑换」申请续期 →
+                    </Link>
+                  )}
                 </div>
               )}
 
@@ -502,7 +558,11 @@ export default function RedeemForm({
               {result.projectUrl && (
                 <Link
                   href={result.projectUrl}
-                  className="inline-block rounded-md border border-success/40 px-3 py-1.5 text-xs font-semibold text-success hover:bg-success/10"
+                  className={`inline-block rounded-md border px-3 py-1.5 text-xs font-semibold ${
+                    isOwnedWarning
+                      ? "border-amber-400 text-amber-800 hover:bg-amber-100"
+                      : "border-success/40 text-success hover:bg-success/10"
+                  }`}
                 >
                   查看项目页 →
                 </Link>

@@ -176,11 +176,19 @@ export async function POST(req: NextRequest) {
             delivery: st.ok ? deliveryPayload(project, g, base) : null,
           };
         });
+        const validCount = bundleItems.filter((item) => Boolean(item.delivery)).length;
+        const invalidCount = bundleItems.length - validCount;
+        const bundleMessage =
+          validCount === 0
+            ? `你此前已兑换过该套餐码（共 ${bundleItems.length} 个项目），但当前凭证均已失效`
+            : invalidCount > 0
+              ? `你此前已兑换过该套餐码（共 ${bundleItems.length} 个项目，${validCount} 个可直接下载，${invalidCount} 个凭证已失效）`
+              : `你此前已兑换过该套餐码（共 ${bundleItems.length} 个项目），可直接下载`;
         return NextResponse.json({
           ok: true,
           alreadyOwned: true,
           isBundle: true,
-          message: `你此前已兑换过该套餐码（共 ${bundleItems.length} 个项目），可直接下载`,
+          message: bundleMessage,
           bundleItems,
           boundToAccount: true,
           mailStatus: "none",

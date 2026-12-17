@@ -20,15 +20,30 @@ export default function QuickRedeemModal({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [succeeded, setSucceeded] = useState(false);
+
+  const handleClose = () => {
+    setOpen(false);
+    if (succeeded) {
+      setSucceeded(false);
+      router.refresh();
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        if (succeeded) {
+          setSucceeded(false);
+          router.refresh();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, succeeded, router]);
 
   const btnClass =
     variant === "solid"
@@ -37,14 +52,21 @@ export default function QuickRedeemModal({
 
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className={btnClass}>
+      <button
+        type="button"
+        onClick={() => {
+          setSucceeded(false);
+          setOpen(true);
+        }}
+        className={btnClass}
+      >
         {label}
       </button>
 
       {open && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          onClick={() => setOpen(false)}
+          onClick={handleClose}
           role="dialog"
           aria-modal="true"
           aria-label="快捷兑换"
@@ -64,7 +86,7 @@ export default function QuickRedeemModal({
               </div>
               <button
                 type="button"
-                onClick={() => setOpen(false)}
+                onClick={handleClose}
                 aria-label="关闭"
                 className="rounded-lg p-1.5 text-muted transition-colors hover:bg-bg hover:text-ink"
               >
@@ -76,14 +98,27 @@ export default function QuickRedeemModal({
               initialEmail={initialEmail}
               defaultProjectId={projectId}
               onSuccess={() => {
-                router.refresh();
+                setSucceeded(true);
               }}
             />
+
+            {succeeded && (
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="w-full rounded-xl bg-success px-4 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+                >
+                  完成并刷新页面 / 查看已解锁内容
+                </button>
+              </div>
+            )}
 
             <div className="mt-5 flex items-center justify-between border-t border-line pt-3 text-xs text-muted">
               <span>需要自助查单或找回历史访客凭证？</span>
               <Link
                 href="/redeem"
+                onClick={handleClose}
                 className="font-medium text-primary hover:underline"
               >
                 前往完整兑换页 →

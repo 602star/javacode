@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import DateRangeFilter from "@/components/admin/DateRangeFilter";
 
 type FinanceSummary = {
   order_count: number;
@@ -30,9 +31,19 @@ type ReconRow = {
   amount: number;
 };
 
+function fmtLocalDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 function defaultRange() {
-  const to = new Date().toISOString().slice(0, 10);
-  const from = new Date(Date.now() - 29 * 86400 * 1000).toISOString().slice(0, 10);
+  const now = new Date();
+  const to = fmtLocalDate(now);
+  const start = new Date(now);
+  start.setDate(now.getDate() - 29);
+  const from = fmtLocalDate(start);
   return { from, to };
 }
 
@@ -107,26 +118,21 @@ export default function FinanceReport() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="date"
-            value={from}
-            onChange={(e) => {
-              setFrom(e.target.value);
+          <DateRangeFilter
+            label=""
+            from={from}
+            to={to}
+            onChange={(f, t) => {
+              if (!f && !t) {
+                const def = defaultRange();
+                setFrom(def.from);
+                setTo(def.to);
+              } else {
+                setFrom(f);
+                setTo(t);
+              }
               setPage(1);
             }}
-            aria-label="开始日期"
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink"
-          />
-          <span className="text-xs text-muted">至</span>
-          <input
-            type="date"
-            value={to}
-            onChange={(e) => {
-              setTo(e.target.value);
-              setPage(1);
-            }}
-            aria-label="结束日期"
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink"
           />
           <select
             value={source}

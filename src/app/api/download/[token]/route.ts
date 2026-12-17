@@ -548,5 +548,5 @@ export async function GET(
     });
   }
 
-  return errorPage("交付内容待补充", "管理员尚未为该配置下载内容。", 404);
+  return errorPage("交付内容待补充", "管理员尚未为该项目配置下载内容。", 404);
 }

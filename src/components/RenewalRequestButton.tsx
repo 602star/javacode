@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 
 export default function RenewalRequestButton({
   grantId,
@@ -11,6 +12,7 @@ export default function RenewalRequestButton({
   token?: string;
   defaultOpen?: boolean;
 }) {
+  const router = useRouter();
   const [open, setOpen] = useState(defaultOpen);
   const [reason, setReason] = useState("");
   const [contact, setContact] = useState("");
@@ -37,6 +39,7 @@ export default function RenewalRequestButton({
       if (res.ok) {
         setMsg({ ok: true, text: data.message || "续期申请已提交" });
         setReason("");
+        router.refresh();
       } else {
         setMsg({ ok: false, text: data.error || "提交失败" });
       }

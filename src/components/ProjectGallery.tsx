@@ -31,7 +31,7 @@ export default function ProjectGallery({
 
   return (
     <>
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="mt-3 grid grid-cols-3 gap-2.5 sm:mt-4 sm:gap-3">
         {images.map((src, i) => (
           <button
             key={`${src}-${i}`}

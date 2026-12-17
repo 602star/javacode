@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getUserSession } from "@/lib/user-auth";
 import LogoutButton from "@/components/LogoutButton";
+import LoginLink from "@/components/LoginLink";
 
 /**
  * 顶栏用户区（服务端组件）。
@@ -15,12 +16,9 @@ export default async function UserMenu() {
 
   if (!user) {
     return (
-      <Link
-        href="/login"
-        className="hidden rounded-lg px-4 py-2 text-sm font-medium text-ink-soft transition-colors hover:text-primary sm:block"
-      >
+      <LoginLink className="hidden rounded-lg px-4 py-2 text-sm font-medium text-ink-soft transition-colors hover:text-primary sm:block">
         登录
-      </Link>
+      </LoginLink>
     );
   }
 

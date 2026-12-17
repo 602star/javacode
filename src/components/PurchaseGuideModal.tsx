@@ -35,12 +35,32 @@ export default function PurchaseGuideModal({
   const consultSnippet = `你好，我想获取项目「${projectTitle}」（编号：${projectId}${price ? `，标价：${price}` : ""}）的兑换码`;
 
   async function copyInfo() {
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(consultSnippet);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(consultSnippet);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = consultSnippet;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // ignore
     }
   }
 

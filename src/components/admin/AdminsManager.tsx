@@ -2,6 +2,13 @@
 
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
+
+const ROLE_LABELS: Record<"super" | "admin" | "support", string> = {
+  super: "超级管理员",
+  admin: "普通管理员",
+  support: "售后客服",
+};
 
 type AdminRow = {
   id: number;
@@ -17,6 +24,7 @@ const inputCls =
   "w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none";
 
 export default function AdminsManager({ me }: { me: number }) {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [admins, setAdmins] = useState<AdminRow[]>([]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -66,24 +74,39 @@ export default function AdminsManager({ me }: { me: number }) {
     const data = await res.json();
     if (res.ok) {
       setMsg(okMsg);
+      toast(okMsg);
       load();
     } else {
-      setErr(data.error || "操作失败");
+      const errMsg = data.error || "操作失败";
+      setErr(errMsg);
+      toast(errMsg, "error");
     }
   }
 
-  function toggleStatus(a: AdminRow) {
+  async function toggleStatus(a: AdminRow) {
     const next = a.status === "active" ? "disabled" : "active";
     const label = next === "disabled" ? "停用" : "启用";
-    if (!confirm(`确定${label}管理员「${a.username}」？`)) return;
-    patch(a, { status: next }, `已${label}「${a.username}」`);
+    const ok = await confirmDialog({
+      title: `${label}管理员`,
+      message: `确定${label}管理员「${a.username}」？`,
+      danger: next === "disabled",
+      confirmText: label,
+    });
+    if (!ok) return;
+    await patch(a, { status: next }, `已${label}「${a.username}」`);
   }
 
-  function changeRole(a: AdminRow) {
-    const next = a.role === "super" ? "admin" : "super";
-    const label = next === "super" ? "设为超级管理员" : "降为普通管理员";
-    if (!confirm(`确定将「${a.username}」${label}？`)) return;
-    patch(a, { role: next }, `「${a.username}」已${label}`);
+  async function changeRole(a: AdminRow, next: "super" | "admin" | "support") {
+    if (next === a.role) return;
+    const nextLabel = ROLE_LABELS[next];
+    const ok = await confirmDialog({
+      title: "修改管理员角色",
+      message: `确定将「${a.username}」的角色从「${ROLE_LABELS[a.role]}」调整为「${nextLabel}」？`,
+      danger: next === "super",
+      confirmText: "确认修改",
+    });
+    if (!ok) return;
+    await patch(a, { role: next }, `「${a.username}」角色已改为${nextLabel}`);
   }
 
   function resetPassword(a: AdminRow) {
@@ -91,22 +114,33 @@ export default function AdminsManager({ me }: { me: number }) {
     if (pwd === null) return;
     if (pwd.length < 6) {
       setErr("密码至少 6 位");
+      toast("密码至少 6 位", "error");
       return;
     }
-    patch(a, { password: pwd }, `已重置「${a.username}」的密码`);
+    void patch(a, { password: pwd }, `已重置「${a.username}」的密码`);
   }
 
   async function remove(a: AdminRow) {
-    if (!confirm(`确定删除管理员「${a.username}」？\n\n该账号将立即无法登录。`)) return;
+    const ok = await confirmDialog({
+      title: "删除管理员",
+      message: `确定删除管理员「${a.username}」？\n\n该账号将立即无法登录。`,
+      danger: true,
+      confirmText: "确认删除",
+    });
+    if (!ok) return;
     setMsg("");
     setErr("");
     const res = await fetch(`/api/admin/admins/${a.id}`, { method: "DELETE" });
     const data = await res.json();
     if (res.ok) {
-      setMsg(`已删除「${a.username}」`);
+      const okMsg = `已删除「${a.username}」`;
+      setMsg(okMsg);
+      toast(okMsg);
       load();
     } else {
-      setErr(data.error || "删除失败");
+      const errMsg = data.error || "删除失败";
+      setErr(errMsg);
+      toast(errMsg, "error");
     }
   }
 
@@ -244,14 +278,23 @@ export default function AdminsManager({ me }: { me: number }) {
                         >
                           重置密码
                         </button>
-                        <button
-                          onClick={() => changeRole(a)}
+                        <select
+                          aria-label={`调整 ${a.username} 的角色`}
+                          value={a.role}
                           disabled={isMe}
-                          title={isMe ? "不能修改自己的角色" : undefined}
-                          className="text-ink-soft hover:text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                          title={isMe ? "不能修改自己的角色" : "切换管理员角色"}
+                          onChange={(e) =>
+                            void changeRole(
+                              a,
+                              e.target.value as "super" | "admin" | "support"
+                            )
+                          }
+                          className="rounded-md border border-line bg-bg px-2 py-1 text-xs text-ink-soft focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          {a.role === "super" ? "降为普通" : "设为超管"}
-                        </button>
+                          <option value="super">超级管理员</option>
+                          <option value="admin">普通管理员</option>
+                          <option value="support">售后客服</option>
+                        </select>
                         <button
                           onClick={() => toggleStatus(a)}
                           disabled={isMe}

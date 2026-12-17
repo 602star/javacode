@@ -66,13 +66,13 @@ export default async function AccountPage({
           </p>
           <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
             <Link
-              href="/login"
+              href="/login?next=%2Faccount"
               className="rounded-lg bg-primary px-6 py-3 font-semibold text-white transition-colors hover:bg-primary-hover"
             >
               登录
             </Link>
             <Link
-              href="/register"
+              href="/register?next=%2Faccount"
               className="rounded-lg border border-line px-6 py-3 font-semibold text-ink transition-colors hover:border-primary hover:text-primary"
             >
               注册新账号
@@ -566,12 +566,11 @@ export default async function AccountPage({
                     </span>
                   )}
                   {state.ok && g.project_status && !hasChannels && (
-                    <a
-                      href={`/api/download/${g.token}`}
-                      className="rounded-lg bg-success px-4 py-2 text-sm font-semibold text-white transition-colors hover:opacity-90"
-                    >
-                      ⬇ 下载
-                    </a>
+                    <span className="rounded-lg bg-bg px-3 py-2 text-xs font-medium text-muted">
+                      {g.project_delivery_note || g.project_delivery_code
+                        ? "查看下方交付说明"
+                        : "交付物待补充"}
+                    </span>
                   )}
                   {isPublished && (
                     <Link

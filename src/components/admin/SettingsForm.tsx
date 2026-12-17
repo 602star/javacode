@@ -1,14 +1,19 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { SETTING_FIELDS, SETTING_DEFAULTS } from "@/lib/site-defaults";
 import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
 export default function SettingsForm() {
+  const router = useRouter();
   const { toast, confirmDialog } = useAdminFeedback();
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const [importing, setImporting] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({
+    ...SETTING_DEFAULTS,
+  });
+  const [savedValues, setSavedValues] = useState<Record<string, string>>({
     ...SETTING_DEFAULTS,
   });
   const [loading, setLoading] = useState(true);
@@ -26,7 +31,9 @@ export default function SettingsForm() {
     fetch("/api/admin/settings")
       .then((r) => r.json())
       .then((d) => {
-        setValues({ ...SETTING_DEFAULTS, ...(d.settings ?? {}) });
+        const merged = { ...SETTING_DEFAULTS, ...(d.settings ?? {}) };
+        setValues(merged);
+        setSavedValues(merged);
         setLoading(false);
       })
       .catch(() => {
@@ -34,6 +41,21 @@ export default function SettingsForm() {
         setLoading(false);
       });
   }, []);
+
+  const isDirty = useMemo(
+    () => !loading && JSON.stringify(values) !== JSON.stringify(savedValues),
+    [loading, values, savedValues]
+  );
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [isDirty]);
 
   const groups = useMemo(() => {
     const map = new Map<string, typeof SETTING_FIELDS>();
@@ -78,8 +100,12 @@ export default function SettingsForm() {
       });
       const data = await res.json();
       if (res.ok) {
+        const merged = { ...SETTING_DEFAULTS, ...(data.settings ?? {}) };
         setMsg("已保存，前台立即生效");
-        setValues({ ...SETTING_DEFAULTS, ...(data.settings ?? {}) });
+        setValues(merged);
+        setSavedValues(merged);
+        toast("站点设置已保存并立即生效");
+        router.refresh();
       } else {
         setError(data.error || "保存失败");
       }
@@ -146,8 +172,11 @@ export default function SettingsForm() {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setValues({ ...SETTING_DEFAULTS, ...(data.settings ?? {}) });
+        const merged = { ...SETTING_DEFAULTS, ...(data.settings ?? {}) };
+        setValues(merged);
+        setSavedValues(merged);
         toast(`已导入 ${data.updated ?? 0} 项站点设置并立即生效`);
+        router.refresh();
       } else {
         toast(data.error || "导入失败", "error");
       }
@@ -196,6 +225,14 @@ export default function SettingsForm() {
             className="rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
           >
             {importing ? "导入中..." : "📥 导入配置 JSON"}
+          </button>
+          <button
+            type="button"
+            onClick={save}
+            disabled={saving}
+            className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
+          >
+            {saving ? "保存中..." : isDirty ? "保存设置 *" : "保存设置"}
           </button>
         </div>
       </div>
@@ -382,6 +419,22 @@ export default function SettingsForm() {
           {saving ? "保存中..." : "保存设置"}
         </button>
       </div>
+
+      {isDirty && (
+        <div className="sticky bottom-4 z-30 mt-4 flex items-center justify-between gap-3 rounded-xl border border-primary/30 bg-surface/95 px-4 py-3 shadow-lg backdrop-blur">
+          <span className="text-xs font-medium text-ink">
+            有未保存的站点设置更改
+          </span>
+          <button
+            type="button"
+            onClick={save}
+            disabled={saving}
+            className="rounded-lg bg-primary px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
+          >
+            {saving ? "保存中..." : "立即保存设置"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
 type FaqRow = {
   id: number;
@@ -12,11 +13,13 @@ type FaqRow = {
 };
 
 export default function FaqManager() {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [faqs, setFaqs] = useState<FaqRow[]>([]);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [sortOrder, setSortOrder] = useState(0);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingEnabled, setEditingEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const { loading, refresh: load } = useFetchOnMount(
@@ -33,6 +36,7 @@ export default function FaqManager() {
     setQuestion(f.question);
     setAnswer(f.answer);
     setSortOrder(f.sort_order);
+    setEditingEnabled(f.enabled === 1);
   }
 
   function resetForm() {
@@ -40,6 +44,7 @@ export default function FaqManager() {
     setQuestion("");
     setAnswer("");
     setSortOrder(0);
+    setEditingEnabled(true);
   }
 
   async function save(e: React.FormEvent) {
@@ -55,39 +60,69 @@ export default function FaqManager() {
           question: question.trim(),
           answer: answer.trim(),
           sortOrder,
-          enabled: true,
+          enabled: editingId ? editingEnabled : true,
         }),
       });
       if (res.ok) {
+        toast(editingId ? "FAQ 已更新" : "FAQ 已添加");
         resetForm();
         load();
       } else {
         const d = await res.json().catch(() => ({}));
-        alert(d.error || "保存失败");
+        toast(d.error || "保存失败", "error");
       }
+    } catch {
+      toast("网络错误，请重试", "error");
     } finally {
       setSaving(false);
     }
   }
 
   async function toggleEnabled(f: FaqRow) {
-    await fetch(`/api/admin/faqs/${f.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        question: f.question,
-        answer: f.answer,
-        sortOrder: f.sort_order,
-        enabled: f.enabled !== 1,
-      }),
-    });
-    load();
+    try {
+      const res = await fetch(`/api/admin/faqs/${f.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: f.question,
+          answer: f.answer,
+          sortOrder: f.sort_order,
+          enabled: f.enabled !== 1,
+        }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        toast(d.error || "状态切换失败", "error");
+        return;
+      }
+      toast(f.enabled === 1 ? "已隐藏该 FAQ" : "已显示该 FAQ");
+      load();
+    } catch {
+      toast("网络错误，请重试", "error");
+    }
   }
 
   async function remove(f: FaqRow) {
-    if (!confirm(`确定删除常见问题「${f.question}」？`)) return;
-    await fetch(`/api/admin/faqs/${f.id}`, { method: "DELETE" });
-    load();
+    const ok = await confirmDialog({
+      title: "删除 FAQ",
+      message: `确定删除常见问题「${f.question}」？`,
+      danger: true,
+      confirmText: "确认删除",
+    });
+    if (!ok) return;
+    try {
+      const res = await fetch(`/api/admin/faqs/${f.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        toast(d.error || "删除失败", "error");
+        return;
+      }
+      toast("已删除 FAQ");
+      if (editingId === f.id) resetForm();
+      load();
+    } catch {
+      toast("网络错误，请重试", "error");
+    }
   }
 
   return (

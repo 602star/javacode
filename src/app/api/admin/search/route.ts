@@ -22,16 +22,19 @@ export async function GET(req: NextRequest) {
 
   const db = getDb();
   const like = `%${q}%`;
+  const isSupport = session.role === "support";
 
-  const projects = db
-    .prepare(
-      `SELECT id, title, price, status
-         FROM projects
-        WHERE deleted_at IS NULL AND (title LIKE ? OR id LIKE ? OR tags LIKE ?)
-        ORDER BY updated_at DESC
-        LIMIT 6`
-    )
-    .all(like, like, like);
+  const projects = isSupport
+    ? []
+    : db
+        .prepare(
+          `SELECT id, title, price, status
+             FROM projects
+            WHERE deleted_at IS NULL AND (title LIKE ? OR id LIKE ? OR tags LIKE ?)
+            ORDER BY updated_at DESC
+            LIMIT 6`
+        )
+        .all(like, like, like);
 
   const users = db
     .prepare(
@@ -43,16 +46,18 @@ export async function GET(req: NextRequest) {
     )
     .all(like, like);
 
-  const codes = db
-    .prepare(
-      `SELECT c.id, c.code, c.status, c.note, c.project_id, p.title AS project_title
-         FROM redeem_codes c
-         LEFT JOIN projects p ON p.id = c.project_id
-        WHERE c.code LIKE ? OR c.note LIKE ? OR c.issued_order_no LIKE ?
-        ORDER BY c.id DESC
-        LIMIT 6`
-    )
-    .all(like, like, like);
+  const codes = isSupport
+    ? []
+    : db
+        .prepare(
+          `SELECT c.id, c.code, c.status, c.note, c.project_id, p.title AS project_title
+             FROM redeem_codes c
+             LEFT JOIN projects p ON p.id = c.project_id
+            WHERE c.code LIKE ? OR c.note LIKE ? OR c.issued_order_no LIKE ?
+            ORDER BY c.id DESC
+            LIMIT 6`
+        )
+        .all(like, like, like);
 
   const grants = db
     .prepare(

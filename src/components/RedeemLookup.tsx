@@ -44,10 +44,35 @@ export default function RedeemLookup() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    setLoading(true);
     setError("");
     setItems(null);
     setOrders(null);
+
+    if (mode === "code_email") {
+      if (!code.trim()) {
+        setError("请输入已兑换的兑换码");
+        return;
+      }
+      if (!email.trim()) {
+        setError("请输入兑换时填写的邮箱");
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        setError("请输入正确的邮箱格式");
+        return;
+      }
+    } else {
+      if (!orderNo.trim()) {
+        setError("请输入外部发卡订单号");
+        return;
+      }
+      if (orderNo.trim().length < 8) {
+        setError("请输入完整的外部发卡订单号（至少 8 位）");
+        return;
+      }
+    }
+
+    setLoading(true);
     try {
       const res = await fetch("/api/redeem/lookup", {
         method: "POST",
@@ -130,7 +155,7 @@ export default function RedeemLookup() {
             </button>
           </div>
 
-          <form onSubmit={submit} className="mt-3 space-y-3">
+          <form onSubmit={submit} noValidate className="mt-3 space-y-3">
             {mode === "code_email" ? (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <input
@@ -189,7 +214,12 @@ export default function RedeemLookup() {
                   </div>
                   {o.redeemUrl ? (
                     <Link
-                      href={`/redeem?code=${encodeURIComponent(o.code)}`}
+                      href={`/redeem?code=${encodeURIComponent(o.code)}#redeem-form`}
+                      onClick={() => {
+                        document
+                          .getElementById("redeem-form")
+                          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                      }}
                       className="rounded-md bg-primary px-3 py-1 font-semibold text-white hover:bg-primary-hover"
                     >
                       去兑换 →
@@ -262,8 +292,19 @@ export default function RedeemLookup() {
                               <CopyButton text={l.code} />
                             </span>
                           )}
+                          {l.note && (
+                            <span className="text-muted">{l.note}</span>
+                          )}
                         </div>
                       ))}
+                      {(it.expiresAt || it.maxDownloads > 0) && (
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
+                          {it.expiresAt && <span>有效期至 {it.expiresAt}</span>}
+                          {it.maxDownloads > 0 && (
+                            <span>每文件/渠道限下载 {it.maxDownloads} 次</span>
+                          )}
+                        </div>
+                      )}
                       {it.note && (
                         <p className="whitespace-pre-line text-muted">{it.note}</p>
                       )}

@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
 import AdminPagination from "@/components/admin/AdminPagination";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 import {
   readUrlInt,
   readUrlParam,
@@ -37,6 +38,12 @@ type Summary = {
   disabled: number;
 };
 
+type BundleOption = {
+  id: number;
+  title: string;
+  projectIds: string[];
+};
+
 const STATUS_META: Record<string, { label: string; cls: string }> = {
   unused: { label: "未使用", cls: "bg-success/10 text-success" },
   used: { label: "已使用", cls: "bg-line text-muted" },
@@ -58,6 +65,7 @@ export default function CodesManager({
   initialQuery?: string;
   initialStatus?: string;
 }) {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [codes, setCodes] = useState<CodeRow[]>([]);
   const [summary, setSummary] = useState<Summary>({
     total: 0,
@@ -67,6 +75,8 @@ export default function CodesManager({
   });
   const [projects, setProjects] = useState<PickerProject[]>([]);
   const [categories, setCategories] = useState<PickerCategory[]>([]);
+  const [bundles, setBundles] = useState<BundleOption[]>([]);
+  const pendingBundleIdRef = useRef<string | null>(null);
 
   // 列表筛选
   const [statusFilter, setStatusFilter] = useState(() =>
@@ -153,22 +163,60 @@ export default function CodesManager({
 
   useFetchOnMount(
     async () => {
-      const [pRes, cRes] = await Promise.all([
+      const [pRes, cRes, bRes] = await Promise.all([
         fetch("/api/admin/projects"),
         fetch("/api/admin/categories"),
+        fetch("/api/admin/bundles").catch(() => null),
       ]);
-      const [pData, cData] = await Promise.all([pRes.json(), cRes.json()]);
+      const [pData, cData, bData] = await Promise.all([
+        pRes.json(),
+        cRes.json(),
+        bRes && bRes.ok ? bRes.json().catch(() => ({})) : Promise.resolve({}),
+      ]);
       return {
         projects: (pData.projects as PickerProject[]) || [],
         categories: (cData.categories as PickerCategory[]) || [],
+        bundles: (bData.bundles as BundleOption[]) || [],
       };
     },
     [],
-    (data: { projects: PickerProject[]; categories: PickerCategory[] }) => {
+    (data: {
+      projects: PickerProject[];
+      categories: PickerCategory[];
+      bundles: BundleOption[];
+    }) => {
       setProjects(data.projects);
       setCategories(data.categories);
+      setBundles(data.bundles);
+      if (pendingBundleIdRef.current) {
+        const matched = data.bundles.find(
+          (b) => String(b.id) === pendingBundleIdRef.current
+        );
+        pendingBundleIdRef.current = null;
+        if (matched) {
+          setGenBundleIds((prev) => (prev.length > 0 ? prev : matched.projectIds));
+          setGenNote((prev) => prev || matched.title);
+        }
+      }
     }
   );
+
+  useEffect(() => {
+    const bundleIdParam = readUrlParam("bundleId");
+    const projectIdsParam = readUrlParam("projectIds");
+    if (!bundleIdParam && !projectIdsParam) return;
+    const ids = projectIdsParam
+      ? projectIdsParam
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    setGenCodeType("bundle");
+    if (ids.length > 0) setGenBundleIds(ids);
+    if (bundleIdParam) pendingBundleIdRef.current = bundleIdParam;
+    setModalMode("generate");
+    setMsg("");
+  }, []);
 
   function openModal(mode: "generate" | "import") {
     setModalMode(mode);
@@ -269,22 +317,29 @@ export default function CodesManager({
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      alert(data.error || "操作失败，请重试");
+      toast(data.error || "操作失败，请重试", "error");
       return;
     }
     load();
   }
 
   async function remove(id: number) {
-    if (!confirm("确定删除该兑换码？")) return;
+    const ok = await confirmDialog({
+      title: "删除兑换码",
+      message: "确定删除该兑换码？此操作不可恢复。",
+      danger: true,
+      confirmText: "删除",
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/redeem-codes/${id}`, {
       method: "DELETE",
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      alert(data.error || "删除失败，请重试");
+      toast(data.error || "删除失败，请重试", "error");
       return;
     }
+    toast("已删除兑换码");
     load();
   }
 
@@ -308,7 +363,7 @@ export default function CodesManager({
       setCopiedId(id);
       setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
     } catch {
-      alert("复制失败，请手动复制");
+      toast("复制失败，请手动复制", "error");
     }
   }
 
@@ -322,7 +377,7 @@ export default function CodesManager({
       setBulkCopied(true);
       setTimeout(() => setBulkCopied(false), 1800);
     } catch {
-      alert("复制失败，请检查剪贴板权限");
+      toast("复制失败，请检查剪贴板权限", "error");
     }
   }
 
@@ -333,7 +388,7 @@ export default function CodesManager({
       setGenCopied(true);
       setTimeout(() => setGenCopied(false), 1800);
     } catch {
-      alert("复制失败，请检查剪贴板权限");
+      toast("复制失败，请检查剪贴板权限", "error");
     }
   }
 
@@ -356,9 +411,13 @@ export default function CodesManager({
     if (selectedIds.length === 0) return;
     const label =
       act === "disable" ? "禁用" : act === "enable" ? "启用" : "删除";
-    if (!confirm(`确定批量${label}选中的 ${selectedIds.length} 条兑换码？`)) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: `批量${label}兑换码`,
+      message: `确定批量${label}选中的 ${selectedIds.length} 条兑换码？`,
+      danger: act === "delete",
+      confirmText: label,
+    });
+    if (!ok) return;
     setBulkBusy(true);
     try {
       const res = await fetch("/api/admin/redeem-codes", {
@@ -370,10 +429,10 @@ export default function CodesManager({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        alert(data.error || `批量${label}失败`);
+        toast(data.error || `批量${label}失败`, "error");
         return;
       }
-      setMsg(`已批量${label} ${data.affected ?? selectedIds.length} 条兑换码`);
+      toast(`已批量${label} ${data.affected ?? selectedIds.length} 条兑换码`);
       setSelectedIds([]);
       load();
     } finally {
@@ -394,7 +453,7 @@ export default function CodesManager({
       `/api/admin/redeem-codes/export?${params.toString()}`
     );
     if (!res.ok) {
-      alert("导出失败");
+      toast("导出失败", "error");
       return;
     }
     const blob = await res.blob();
@@ -695,8 +754,12 @@ export default function CodesManager({
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ ids: selectedIds, action: "set_note", note }),
                 });
-                if (res.ok) load();
-                else alert((await res.json().catch(() => ({}))).error || "修改失败");
+                if (res.ok) {
+                  toast("已批量更新备注");
+                  load();
+                } else {
+                  toast((await res.json().catch(() => ({}))).error || "修改失败", "error");
+                }
               } finally {
                 setBulkBusy(false);
               }
@@ -718,8 +781,12 @@ export default function CodesManager({
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ ids: selectedIds, action: "set_expires", expiresAt: exp }),
                 });
-                if (res.ok) load();
-                else alert((await res.json().catch(() => ({}))).error || "设置失败");
+                if (res.ok) {
+                  toast("已批量更新有效期");
+                  load();
+                } else {
+                  toast((await res.json().catch(() => ({}))).error || "设置失败", "error");
+                }
               } finally {
                 setBulkBusy(false);
               }
@@ -1043,11 +1110,44 @@ export default function CodesManager({
                 )}
 
                 {genCodeType === "bundle" && (
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-ink">
-                      选择套餐包含的项目（已选 {genBundleIds.length} 个，至少 2 个）*
-                    </label>
-                    <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-line bg-bg p-2 text-xs">
+                  <div className="space-y-2">
+                    {bundles.length > 0 && (
+                      <div>
+                        <label
+                          htmlFor="gen-bundle-preset"
+                          className="mb-1 block text-xs font-medium text-ink-soft"
+                        >
+                          从已有套餐快速填充（选填）
+                        </label>
+                        <select
+                          id="gen-bundle-preset"
+                          defaultValue=""
+                          onChange={(e) => {
+                            const picked = bundles.find(
+                              (b) => String(b.id) === e.target.value
+                            );
+                            if (picked) {
+                              setGenBundleIds([...picked.projectIds]);
+                              if (!genNote.trim()) setGenNote(picked.title);
+                              toast(`已填充套餐「${picked.title}」的 ${picked.projectIds.length} 个项目`);
+                            }
+                          }}
+                          className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-xs text-ink focus:border-primary focus:outline-none"
+                        >
+                          <option value="">选择已有套餐自动勾选项目...</option>
+                          {bundles.map((b) => (
+                            <option key={b.id} value={String(b.id)}>
+                              {b.title}（{b.projectIds.length} 个项目）
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <div>
+                      <label className="mb-1 block text-sm font-medium text-ink">
+                        选择套餐包含的项目（已选 {genBundleIds.length} 个，至少 2 个）*
+                      </label>
+                      <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-line bg-bg p-2 text-xs">
                       {projects.map((p) => {
                         const checked = genBundleIds.includes(p.id);
                         return (
@@ -1075,6 +1175,7 @@ export default function CodesManager({
                           </label>
                         );
                       })}
+                      </div>
                     </div>
                   </div>
                 )}

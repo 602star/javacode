@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 
 export default function ConsultModal({
   wechatQr,
@@ -109,8 +110,14 @@ export default function ConsultModal({
               </div>
             </div>
 
-            <div className="mt-5 flex items-center justify-between border-t border-line pt-4 text-xs text-muted">
-              <span>已有兑换码？可直接前往兑换页获取源码</span>
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4 text-xs text-muted">
+              <Link
+                href="/redeem"
+                onClick={() => setOpen(false)}
+                className="font-medium text-primary hover:underline"
+              >
+                已有兑换码？可直接前往兑换页获取源码 →
+              </Link>
               {bilibiliUrl && (
                 <a
                   href={bilibiliUrl}

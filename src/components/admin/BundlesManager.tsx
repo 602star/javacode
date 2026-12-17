@@ -552,7 +552,13 @@ export default function BundlesManager() {
                     </strong>
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href={`/admin/redeem-codes?bundleId=${b.id}&projectIds=${encodeURIComponent(b.projectIds.join(","))}`}
+                    className="rounded-md border border-primary/40 bg-primary-soft/40 px-2.5 py-1 font-medium text-primary hover:border-primary hover:bg-primary-soft"
+                  >
+                    去生成套餐兑换码
+                  </Link>
                   <button
                     type="button"
                     onClick={() => openEdit(b)}

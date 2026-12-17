@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import CopyButton from "@/components/CopyButton";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
 type Detail = {
   user: {
@@ -107,6 +108,14 @@ const RESULT_LABEL: Record<string, string> = {
   quota: "超出次数",
 };
 
+const ISSUE_TYPE_LABEL: Record<string, string> = {
+  broken_link: "链接失效",
+  extract_code: "提取码/缺文件",
+  missing_file: "缺文件",
+  run_error: "运行/环境报错",
+  other: "其他售后",
+};
+
 function resultStyle(r: string): string {
   const ok = r === "ok" || r === "success";
   const expired = r === "expired";
@@ -116,13 +125,14 @@ function resultStyle(r: string): string {
 }
 
 export default function UserDetail({ id }: { id: number }) {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [data, setData] = useState<Detail | null>(null);
   const [tab, setTab] = useState<Tab>("redeems");
   const [tempPwd, setTempPwd] = useState<string | null>(null);
   const [resettingPwd, setResettingPwd] = useState(false);
   const [noteInput, setNoteInput] = useState("");
   const [savingNote, setSavingNote] = useState(false);
-  const [noteMsg, setNoteMsg] = useState<string | null>(null);
+  const [noteMsg, setNoteMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const { loading, refresh } = useFetchOnMount(
     async () => {
@@ -146,12 +156,15 @@ export default function UserDetail({ id }: { id: number }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "update_note", adminNote: noteInput }),
       });
+      const d = await res.json().catch(() => ({}));
       if (res.ok) {
-        setNoteMsg("已保存内部备注");
+        setNoteMsg({ ok: true, text: "已保存内部备注" });
         refresh();
       } else {
-        setNoteMsg("保存失败");
+        setNoteMsg({ ok: false, text: d.error || "保存失败" });
       }
+    } catch {
+      setNoteMsg({ ok: false, text: "网络错误，保存失败" });
     } finally {
       setSavingNote(false);
     }
@@ -169,7 +182,13 @@ export default function UserDetail({ id }: { id: number }) {
           : action === "revoke"
             ? "撤销"
             : "恢复";
-    if (!confirm(`确定对该凭证执行「${label}」？`)) return;
+    const ok = await confirmDialog({
+      title: `${label}凭证`,
+      message: `确定对该凭证执行「${label}」？`,
+      danger: action === "revoke",
+      confirmText: label,
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/grants/${grantId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -177,9 +196,10 @@ export default function UserDetail({ id }: { id: number }) {
     });
     if (!res.ok) {
       const d = await res.json().catch(() => ({}));
-      alert(d.error || "操作失败");
+      toast(d.error || "操作失败", "error");
       return;
     }
+    toast(`已对凭证执行「${label}」`);
     refresh();
   }
 
@@ -187,7 +207,13 @@ export default function UserDetail({ id }: { id: number }) {
     if (!data) return;
     const next = data.user.status === "active" ? "banned" : "active";
     const label = next === "banned" ? "禁用" : "启用";
-    if (!confirm(`确定${label}用户「${data.user.email}」？`)) return;
+    const ok = await confirmDialog({
+      title: `${label}用户`,
+      message: `确定${label}用户「${data.user.email}」？`,
+      danger: next === "banned",
+      confirmText: label,
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/users/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -195,21 +221,22 @@ export default function UserDetail({ id }: { id: number }) {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      alert(err.error || `${label}失败，请重试`);
+      toast(err.error || `${label}失败，请重试`, "error");
       return;
     }
-    window.location.reload();
+    toast(`已${label}用户「${data.user.email}」`);
+    refresh();
   }
 
   async function resetUserPassword() {
     if (!data) return;
-    if (
-      !confirm(
-        `确定重置用户「${data.user.email}」的登录密码？\n重置后该用户的现有登录会话会立即失效，并生成一次性临时密码。`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: "重置用户登录密码",
+      message: `确定重置用户「${data.user.email}」的登录密码？\n重置后该用户的现有登录会话会立即失效，并生成一次性临时密码。`,
+      danger: true,
+      confirmText: "确认重置",
+    });
+    if (!ok) return;
     setResettingPwd(true);
     setTempPwd(null);
     try {
@@ -221,8 +248,9 @@ export default function UserDetail({ id }: { id: number }) {
       const d = await res.json().catch(() => ({}));
       if (res.ok && d.tempPassword) {
         setTempPwd(d.tempPassword);
+        toast("已生成一次性临时密码");
       } else {
-        alert(d.error || "重置失败");
+        toast(d.error || "重置失败", "error");
       }
     } finally {
       setResettingPwd(false);
@@ -339,7 +367,13 @@ export default function UserDetail({ id }: { id: number }) {
           <div className="text-xs font-semibold text-ink">
             📝 客服内部备注（仅管理员/客服可见）
           </div>
-          {noteMsg && <span className="text-xs text-success">{noteMsg}</span>}
+          {noteMsg && (
+            <span
+              className={`text-xs ${noteMsg.ok ? "text-success" : "text-red-600"}`}
+            >
+              {noteMsg.text}
+            </span>
+          )}
         </div>
         <div className="mt-2 flex flex-col gap-2 sm:flex-row">
           <textarea
@@ -384,6 +418,17 @@ export default function UserDetail({ id }: { id: number }) {
         <p className="mt-3 text-xs text-muted">
           仅显示最近 50 条，共 {counts[tab]} 条。
         </p>
+      )}
+
+      {tab === "issues" && (
+        <div className="mt-3 flex justify-end">
+          <Link
+            href={`/admin/issues?q=${encodeURIComponent(user.email)}`}
+            className="text-xs font-medium text-primary hover:underline"
+          >
+            前往工单中心 →
+          </Link>
+        </div>
       )}
 
       {/* —— 内容 —— */}
@@ -729,7 +774,7 @@ export default function UserDetail({ id }: { id: number }) {
                           {it.project_title || it.project_id}
                         </td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">
-                          {it.issue_type}
+                          {ISSUE_TYPE_LABEL[it.issue_type] ?? it.issue_type}
                         </td>
                         <td className="max-w-md px-4 py-2.5 text-xs text-ink-soft">
                           <div>{it.description}</div>
@@ -741,7 +786,7 @@ export default function UserDetail({ id }: { id: number }) {
                         </td>
                         <td className="px-4 py-2.5 text-xs">
                           <Link
-                            href="/admin/issues"
+                            href={`/admin/issues?q=${encodeURIComponent(user.email)}`}
                             className={`rounded px-1.5 py-0.5 font-medium ${
                               it.status === "open"
                                 ? "bg-red-100 text-red-700"

@@ -156,11 +156,12 @@ export default function ReviewsManager() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: next }),
     });
+    const d = await res.json().catch(() => ({}));
     if (res.ok) {
       toast(`评价 #${r.id} 已${next === "hidden" ? "隐藏（前台不可见）" : "恢复展示"}`);
       refresh();
     } else {
-      toast("更新状态失败", "error");
+      toast(d.error || "更新状态失败", "error");
     }
   }
 
@@ -173,6 +174,7 @@ export default function ReviewsManager() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ adminReply: replyText }),
       });
+      const d = await res.json().catch(() => ({}));
       if (res.ok) {
         toast(
           replyText.trim()
@@ -182,7 +184,7 @@ export default function ReviewsManager() {
         setReplyTarget(null);
         refresh();
       } else {
-        toast("保存官方回复失败", "error");
+        toast(d.error || "保存官方回复失败", "error");
       }
     } finally {
       setSaving(false);
@@ -198,11 +200,12 @@ export default function ReviewsManager() {
     });
     if (!ok) return;
     const res = await fetch(`/api/admin/reviews/${r.id}`, { method: "DELETE" });
+    const d = await res.json().catch(() => ({}));
     if (res.ok) {
       toast(`已删除评价 #${r.id}`);
       refresh();
     } else {
-      toast("删除失败", "error");
+      toast(d.error || "删除失败", "error");
     }
   }
 

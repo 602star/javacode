@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
 import AdminPagination from "@/components/admin/AdminPagination";
@@ -50,6 +51,7 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
 };
 
 export default function IssuesManager() {
+  const router = useRouter();
   const { toast, confirmDialog } = useAdminFeedback();
   const [issues, setIssues] = useState<IssueRow[]>([]);
   const [projects, setProjects] = useState<Array<{ id: string; title: string }>>([]);
@@ -151,6 +153,7 @@ export default function IssuesManager() {
         toast(`已批量更新 ${d.updated ?? selectedIds.length} 条工单为「${label}」`);
         setSelectedIds([]);
         refresh();
+        router.refresh();
       } else {
         toast(d.error || "批量操作失败", "error");
       }
@@ -185,6 +188,7 @@ export default function IssuesManager() {
         );
         setActiveIssue(null);
         refresh();
+        router.refresh();
       } else {
         toast(d.error || "更新失败", "error");
       }
@@ -202,11 +206,13 @@ export default function IssuesManager() {
         notifyUser: false,
       }),
     });
+    const d = await res.json().catch(() => ({}));
     if (res.ok) {
       toast(`工单 #${item.id} 状态已更新为「${STATUS_META[nextStatus].label}」`);
       refresh();
+      router.refresh();
     } else {
-      toast("更新状态失败", "error");
+      toast(d.error || "更新状态失败", "error");
     }
   }
 
@@ -219,11 +225,13 @@ export default function IssuesManager() {
     });
     if (!ok) return;
     const res = await fetch(`/api/admin/issues/${item.id}`, { method: "DELETE" });
+    const d = await res.json().catch(() => ({}));
     if (res.ok) {
       toast(`已删除工单 #${item.id}`);
       refresh();
+      router.refresh();
     } else {
-      toast("删除失败", "error");
+      toast(d.error || "删除失败", "error");
     }
   }
 

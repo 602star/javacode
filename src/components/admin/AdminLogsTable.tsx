@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 
 type LogTab = "system" | "access" | "login" | "operations" | "tasks";
 
@@ -62,11 +62,38 @@ export default function AdminLogsTable() {
   const [requestId, setRequestId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const skipNextTabEffectRef = useRef(false);
 
   const fetchLogs = useCallback(
-    async (opts?: { cursor?: number | null; append?: boolean; overrideTab?: LogTab; overrideReqId?: string }) => {
+    async (opts?: {
+      cursor?: number | null;
+      append?: boolean;
+      overrideTab?: LogTab;
+      overrideReqId?: string;
+      overrideFilters?: {
+        q?: string;
+        level?: string;
+        result?: string;
+        statusFilter?: string;
+        requestId?: string;
+        from?: string;
+        to?: string;
+      };
+    }) => {
       const targetTab = opts?.overrideTab ?? tab;
-      const targetReqId = opts?.overrideReqId !== undefined ? opts.overrideReqId : requestId;
+      const f = opts?.overrideFilters;
+      const targetQ = f?.q !== undefined ? f.q : q;
+      const targetLevel = f?.level !== undefined ? f.level : level;
+      const targetResult = f?.result !== undefined ? f.result : result;
+      const targetStatus = f?.statusFilter !== undefined ? f.statusFilter : statusFilter;
+      const targetReqId =
+        opts?.overrideReqId !== undefined
+          ? opts.overrideReqId
+          : f?.requestId !== undefined
+            ? f.requestId
+            : requestId;
+      const targetFrom = f?.from !== undefined ? f.from : from;
+      const targetTo = f?.to !== undefined ? f.to : to;
       const isAppend = Boolean(opts?.append);
       if (isAppend) setLoadingMore(true);
       else setLoading(true);
@@ -76,13 +103,13 @@ export default function AdminLogsTable() {
         sp.set("type", targetTab);
         sp.set("limit", "40");
         if (opts?.cursor) sp.set("cursor", String(opts.cursor));
-        if (q.trim()) sp.set("q", q.trim());
-        if (level) sp.set("level", level);
-        if (result) sp.set("result", result);
-        if (statusFilter) sp.set("status", statusFilter);
+        if (targetQ.trim()) sp.set("q", targetQ.trim());
+        if (targetLevel) sp.set("level", targetLevel);
+        if (targetResult) sp.set("result", targetResult);
+        if (targetStatus) sp.set("status", targetStatus);
         if (targetReqId.trim()) sp.set("requestId", targetReqId.trim());
-        if (from) sp.set("from", from);
-        if (to) sp.set("to", to);
+        if (targetFrom) sp.set("from", targetFrom);
+        if (targetTo) sp.set("to", targetTo);
 
         const res = await fetch(`/api/admin/ops/logs?${sp.toString()}`);
         const json = await res.json();
@@ -100,6 +127,10 @@ export default function AdminLogsTable() {
   );
 
   useEffect(() => {
+    if (skipNextTabEffectRef.current) {
+      skipNextTabEffectRef.current = false;
+      return;
+    }
     let active = true;
     (async () => {
       try {
@@ -143,16 +174,42 @@ export default function AdminLogsTable() {
     setRequestId("");
     setFrom("");
     setTo("");
-    setTimeout(() => {
-      void fetchLogs({ cursor: null, append: false, overrideReqId: "" });
-    }, 0);
+    void fetchLogs({
+      cursor: null,
+      append: false,
+      overrideFilters: {
+        q: "",
+        level: "",
+        result: "",
+        statusFilter: "",
+        requestId: "",
+        from: "",
+        to: "",
+      },
+    });
   }
 
   function jumpByRequestId(rid: string, targetTab: LogTab) {
     setRequestId(rid);
-    setTab(targetTab);
+    setLevel("");
+    setResult("");
+    setStatusFilter("");
     setSelected(null);
-    void fetchLogs({ cursor: null, append: false, overrideTab: targetTab, overrideReqId: rid });
+    if (targetTab !== tab) {
+      skipNextTabEffectRef.current = true;
+      setTab(targetTab);
+    }
+    void fetchLogs({
+      cursor: null,
+      append: false,
+      overrideTab: targetTab,
+      overrideReqId: rid,
+      overrideFilters: {
+        level: "",
+        result: "",
+        statusFilter: "",
+      },
+    });
   }
 
   function copyText(text: string) {
@@ -162,8 +219,17 @@ export default function AdminLogsTable() {
   }
 
   function exportCsv() {
+    const sp = new URLSearchParams();
+    sp.set("type", tab);
+    if (q.trim()) sp.set("q", q.trim());
+    if (level) sp.set("level", level);
+    if (result) sp.set("result", result);
+    if (statusFilter) sp.set("status", statusFilter);
+    if (requestId.trim()) sp.set("requestId", requestId.trim());
+    if (from) sp.set("from", from);
+    if (to) sp.set("to", to);
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.href = `/api/admin/ops/logs/export?type=${tab}`;
+    window.location.href = `/api/admin/ops/logs/export?${sp.toString()}`;
   }
 
   const currentTabMeta = TABS.find((t) => t.key === tab)!;

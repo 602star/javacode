@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getDb } from "@/lib/db";
+import { getSession } from "@/lib/auth";
 import ChangePassword from "@/components/admin/ChangePassword";
 
 function lastNDays(n: number): string[] {
@@ -15,7 +16,11 @@ function lastNDays(n: number): string[] {
   return out;
 }
 
-export default function Dashboard() {
+export default async function Dashboard() {
+  const session = await getSession();
+  const role = session?.role ?? "support";
+  const isOperator = role === "super" || role === "admin";
+  const isSuper = role === "super";
   const db = getDb();
 
   type Stats = {
@@ -134,24 +139,29 @@ export default function Dashboard() {
   const redeemTrend = days.map((d) => ({ day: d, c: redeemDayMap.get(d) ?? 0 }));
   const maxRedeemTrend = Math.max(1, ...redeemTrend.map((t) => t.c));
 
-  const cards = [
+  const cards: Array<{
+    label: string;
+    value: string | number;
+    sub: string;
+    href: string | null;
+  }> = [
     {
       label: "项目总数",
       value: stats.projects,
       sub: `${stats.published} 已发布`,
-      href: "/admin/projects",
+      href: isOperator ? "/admin/projects" : null,
     },
     {
       label: "兑换码",
       value: stats.codes,
       sub: `${stats.unusedCodes} 未用 / ${stats.usedCodes} 已用`,
-      href: "/admin/redeem-codes",
+      href: isOperator ? "/admin/redeem-codes" : null,
     },
     {
       label: "今日访问",
       value: stats.todayViews,
       sub: `累计 ${stats.pageViews} 次`,
-      href: "/admin",
+      href: isSuper ? "/admin/analytics" : null,
     },
     {
       label: "兑换成功",
@@ -180,12 +190,16 @@ export default function Dashboard() {
       sub: stats.emailsPending > 0 ? `${stats.emailsPending} 封待处理` : "全部已处理",
       href: "/admin/emails",
     },
-    {
-      label: "收入估算",
-      value: `¥ ${revenue.toLocaleString()}`,
-      sub: "按已核销与手动凭证估算",
-      href: "/admin/records",
-    },
+    ...(isOperator
+      ? [
+          {
+            label: "收入估算",
+            value: `¥ ${revenue.toLocaleString()}`,
+            sub: "按已核销与手动凭证估算",
+            href: "/admin/finance",
+          },
+        ]
+      : []),
   ];
 
   // 近 14 天访问趋势
@@ -239,7 +253,7 @@ export default function Dashboard() {
           tone: "border-amber-200 bg-amber-50 text-amber-800",
         }
       : null,
-    lowStockCount > 0
+    isOperator && lowStockCount > 0
       ? {
           label: "热销项目码库存 < 5",
           count: lowStockCount,
@@ -247,11 +261,11 @@ export default function Dashboard() {
           tone: "border-amber-200 bg-amber-50 text-amber-800",
         }
       : null,
-    stats.noDelivery > 0
+    isOperator && stats.noDelivery > 0
       ? {
           label: "已上架但缺交付物",
           count: stats.noDelivery,
-          href: "/admin/projects",
+          href: "/admin/projects?ops=no_delivery",
           tone: "border-line bg-surface text-ink-soft",
         }
       : null,
@@ -269,18 +283,22 @@ export default function Dashboard() {
           <h1 className="font-display text-2xl font-semibold text-ink">仪表盘</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <Link
-            href="/admin/projects"
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
-          >
-            📦 项目管理
-          </Link>
-          <Link
-            href="/admin/redeem-codes"
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
-          >
-            🎟️ 批量生码
-          </Link>
+          {isOperator && (
+            <>
+              <Link
+                href="/admin/projects"
+                className="rounded-lg border border-line bg-surface px-3 py-1.5 font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+              >
+                📦 项目管理
+              </Link>
+              <Link
+                href="/admin/redeem-codes"
+                className="rounded-lg border border-line bg-surface px-3 py-1.5 font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+              >
+                🎟️ 批量生码
+              </Link>
+            </>
+          )}
           <Link
             href="/admin/grants"
             className="rounded-lg border border-line bg-surface px-3 py-1.5 font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
@@ -319,25 +337,38 @@ export default function Dashboard() {
       <p className="mt-1 text-sm text-muted">数据总览与快捷入口</p>
 
       <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {cards.map((c) => (
-          <Link
-            key={c.label}
-            href={c.href}
-            className="rounded-2xl border border-line bg-surface p-5 transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-sm"
-          >
-            <div className="text-sm text-muted">{c.label}</div>
-            <div className="mt-2 font-display text-3xl font-semibold text-ink">
-              {c.value}
+        {cards.map((c) =>
+          c.href ? (
+            <Link
+              key={c.label}
+              href={c.href}
+              className="rounded-2xl border border-line bg-surface p-5 transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-sm"
+            >
+              <div className="text-sm text-muted">{c.label}</div>
+              <div className="mt-2 font-display text-3xl font-semibold text-ink">
+                {c.value}
+              </div>
+              <div className="mt-1 text-xs text-muted">{c.sub}</div>
+            </Link>
+          ) : (
+            <div
+              key={c.label}
+              className="rounded-2xl border border-line bg-surface p-5"
+            >
+              <div className="text-sm text-muted">{c.label}</div>
+              <div className="mt-2 font-display text-3xl font-semibold text-ink">
+                {c.value}
+              </div>
+              <div className="mt-1 text-xs text-muted">{c.sub}</div>
             </div>
-            <div className="mt-1 text-xs text-muted">{c.sub}</div>
-          </Link>
-        ))}
+          )
+        )}
       </div>
 
-      {stats.noDelivery > 0 && (
+      {isOperator && stats.noDelivery > 0 && (
         <div className="mt-6 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           ⚠️ 有 <strong>{stats.noDelivery}</strong> 个已发布项目尚未配置交付内容，用户兑换后看不到下载信息。
-          <Link href="/admin/projects" className="ml-1 underline">
+          <Link href="/admin/projects?ops=no_delivery" className="ml-1 underline">
             前往配置
           </Link>
         </div>
@@ -471,12 +502,14 @@ export default function Dashboard() {
             <h2 className="font-display text-lg font-semibold text-ink">
               项目转化漏斗 Top 8
             </h2>
-            <Link
-              href="/admin/redeem-codes"
-              className="text-xs text-primary hover:underline"
-            >
-              管理兑换码库存 →
-            </Link>
+            {isOperator && (
+              <Link
+                href="/admin/redeem-codes"
+                className="text-xs text-primary hover:underline"
+              >
+                管理兑换码库存 →
+              </Link>
+            )}
           </div>
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-xs">
@@ -530,18 +563,34 @@ export default function Dashboard() {
       <div className="mt-8 rounded-2xl border border-line bg-surface p-6">
         <h2 className="font-display text-lg font-semibold text-ink">快捷操作</h2>
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Link href="/admin/projects" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
-            ➕ 新增项目
-          </Link>
-          <Link href="/admin/redeem-codes" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
-            🎟️ 生成兑换码
-          </Link>
+          {isOperator && (
+            <>
+              <Link href="/admin/projects" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
+                ➕ 新增项目
+              </Link>
+              <Link href="/admin/redeem-codes" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
+                🎟️ 生成兑换码
+              </Link>
+            </>
+          )}
           <Link href="/admin/grants" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
             🔑 交付凭证
           </Link>
-          <Link href="/admin/settings" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
-            ⚙️ 站点设置
-          </Link>
+          {!isOperator && (
+            <>
+              <Link href="/admin/issues" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
+                🛠️ 售后工单
+              </Link>
+              <Link href="/admin/users" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
+                👥 用户管理
+              </Link>
+            </>
+          )}
+          {isSuper && (
+            <Link href="/admin/settings" className="rounded-lg border border-line px-4 py-3 text-sm text-ink-soft transition-colors hover:border-primary hover:text-primary">
+              ⚙️ 站点设置
+            </Link>
+          )}
         </div>
       </div>
 

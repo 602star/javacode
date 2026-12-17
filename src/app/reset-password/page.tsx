@@ -59,7 +59,7 @@ function ResetForm() {
           </Link>
           。
         </div>
-      ) : (
+      ) : result?.ok ? null : (
         <form method="post" onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label htmlFor="newPassword" className="mb-2 block text-sm font-medium text-ink">
@@ -103,7 +103,7 @@ function ResetForm() {
 
       {result && (
         <div
-          className={`mt-4 rounded-lg border px-4 py-3 text-sm ${
+          className={`${result.ok ? "" : "mt-4 "}rounded-lg border px-4 py-3 text-sm ${
             result.ok
               ? "border-success/30 bg-success/10 text-success"
               : "border-red-300 bg-red-50 text-red-600"

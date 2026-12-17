@@ -85,9 +85,11 @@ const EMPTY_FORM = {
 export default function ProjectsManager({
   initialQuery = "",
   initialStatus = "",
+  initialOpsFilter = "",
 }: {
   initialQuery?: string;
   initialStatus?: string;
+  initialOpsFilter?: string;
 }) {
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
@@ -110,7 +112,12 @@ export default function ProjectsManager({
   const [searchQ, setSearchQ] = useState(initialQuery);
   const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [catFilter, setCatFilter] = useState("");
-  const [opsFilter, setOpsFilter] = useState<"" | "no_delivery" | "no_stock">("");
+  const [opsFilter, setOpsFilter] = useState<"" | "no_delivery" | "no_stock">(
+    initialOpsFilter === "no_delivery" || initialOpsFilter === "no_stock"
+      ? initialOpsFilter
+      : ""
+  );
+  const [restoredDraft, setRestoredDraft] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkCat, setBulkCat] = useState("");
@@ -202,15 +209,50 @@ export default function ProjectsManager({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [isDirty, DRAFT_KEY, form]);
 
-  function closeModal() {
-    if (deliveryUploading && !confirm("交付文件仍在上传中，确定中止上传并关闭吗？")) {
-      return;
+  async function closeModal() {
+    if (deliveryUploading) {
+      const ok = await confirmDialog({
+        title: "中止上传并关闭",
+        message: "交付文件仍在上传中，确定中止上传并关闭吗？",
+        danger: true,
+        confirmText: "中止并关闭",
+      });
+      if (!ok) return;
     }
-    if (isDirty && !confirm("有尚未保存的修改，确定放弃并关闭吗？")) {
-      return;
+    if (isDirty) {
+      const ok = await confirmDialog({
+        title: "放弃未保存的修改",
+        message: "有尚未保存的修改，确定放弃并关闭吗？",
+        danger: true,
+        confirmText: "放弃并关闭",
+      });
+      if (!ok) return;
+      try {
+        localStorage.removeItem(DRAFT_KEY);
+      } catch {
+        // ignore
+      }
     }
     setDeliveryUploading(false);
+    setRestoredDraft(false);
     setFormOpen(false);
+  }
+
+  function discardDraft() {
+    try {
+      localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      // ignore
+    }
+    const init = {
+      ...EMPTY_FORM,
+      category: categories[0]?.slug ?? "featured",
+      detail: emptyDetail(),
+    };
+    setForm(init);
+    setInitialSnapshot(JSON.stringify(init));
+    setRestoredDraft(false);
+    toast("已清空草稿", "info");
   }
 
   function moveGallery(from: number, to: number) {
@@ -229,9 +271,35 @@ export default function ProjectsManager({
       category: categories[0]?.slug ?? "featured",
       detail: emptyDetail(),
     };
+    let nextForm = init;
+    let didRestore = false;
+    try {
+      const saved = localStorage.getItem("cn_proj_draft_new");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === "object") {
+          nextForm = {
+            ...init,
+            ...parsed,
+            gallery: Array.isArray(parsed.gallery) ? parsed.gallery : init.gallery,
+            deliveryFiles: Array.isArray(parsed.deliveryFiles)
+              ? parsed.deliveryFiles
+              : init.deliveryFiles,
+            deliveryLinks: Array.isArray(parsed.deliveryLinks)
+              ? parsed.deliveryLinks
+              : init.deliveryLinks,
+            detail: normalizeDetail(parsed.detail),
+          };
+          didRestore = JSON.stringify(nextForm) !== JSON.stringify(init);
+        }
+      }
+    } catch {
+      // ignore invalid draft JSON
+    }
     setEditingId(null);
-    setForm(init);
+    setForm(nextForm);
     setInitialSnapshot(JSON.stringify(init));
+    setRestoredDraft(didRestore);
     setFormTab("basic");
     setError("");
     setFormOpen(true);
@@ -269,6 +337,7 @@ export default function ProjectsManager({
     setEditingId(p.id);
     setForm(init);
     setInitialSnapshot(JSON.stringify(init));
+    setRestoredDraft(false);
     setFormTab("basic");
     setError("");
     setFormOpen(true);
@@ -305,6 +374,7 @@ export default function ProjectsManager({
     setEditingId(null);
     setForm(init);
     setInitialSnapshot("");
+    setRestoredDraft(false);
     setFormTab("basic");
     setError("");
     setFormOpen(true);
@@ -368,7 +438,7 @@ export default function ProjectsManager({
       if (res.ok) {
         setLinkReport({ total: d.total ?? 0, failed: d.failed ?? [] });
       } else {
-        alert(d.error || "巡检失败");
+        toast(d.error || "巡检失败", "error");
       }
     } finally {
       setCheckingLinks(false);
@@ -386,9 +456,12 @@ export default function ProjectsManager({
         : action === "unpublish"
           ? "批量下架"
           : `批量迁移至分类「${categories.find((c) => c.slug === category)?.label ?? category}」`;
-    if (!confirm(`确定对已选中的 ${selectedIds.length} 个项目执行「${label}」？`)) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: label,
+      message: `确定对已选中的 ${selectedIds.length} 个项目执行「${label}」？`,
+      confirmText: "确认执行",
+    });
+    if (!ok) return;
     setBulkBusy(true);
     try {
       const res = await fetch("/api/admin/projects", {
@@ -398,11 +471,48 @@ export default function ProjectsManager({
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        alert(d.error || "批量操作失败");
+        toast(d.error || "批量操作失败", "error");
         return;
       }
+      toast(`${label}成功`);
       setSelectedIds([]);
       setBulkCat("");
+      load();
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function runTrashBulk(action: "bulk_restore" | "bulk_purge") {
+    if (selectedIds.length === 0) return;
+    const isPurge = action === "bulk_purge";
+    const ok = await confirmDialog({
+      title: isPurge ? "批量彻底删除（不可恢复）" : "批量恢复项目",
+      message: isPurge
+        ? `确定永久彻底删除已选中的 ${selectedIds.length} 个回收站项目？\n\n此操作将撤销名下凭证、清空兑换码/评价/工单，并删除磁盘上专属托管文件，无法恢复！`
+        : `确定恢复已选中的 ${selectedIds.length} 个项目？\n\n恢复后将处于草稿状态，确认无误后可重新上架。`,
+      danger: isPurge,
+      confirmText: isPurge ? "彻底删除" : "确认恢复",
+    });
+    if (!ok) return;
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/admin/projects", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedIds, action }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(d.error || (isPurge ? "批量彻底删除失败" : "批量恢复失败"), "error");
+        return;
+      }
+      toast(
+        isPurge
+          ? `已彻底删除 ${d.affected ?? selectedIds.length} 个项目`
+          : `已恢复 ${d.affected ?? selectedIds.length} 个项目（当前为草稿状态）`
+      );
+      setSelectedIds([]);
       load();
     } finally {
       setBulkBusy(false);
@@ -562,7 +672,14 @@ export default function ProjectsManager({
       });
       const data = await res.json();
       if (res.ok) {
+        try {
+          localStorage.removeItem(DRAFT_KEY);
+        } catch {
+          // ignore
+        }
+        setRestoredDraft(false);
         setFormOpen(false);
+        toast(editingId ? "项目已保存" : "项目已创建");
         load();
       } else {
         setError(data.error || "保存失败");
@@ -592,18 +709,30 @@ export default function ProjectsManager({
         notes.length > 0
           ? `确定下架项目「${p.title}」？\n\n${notes.join("\n")}`
           : `确定下架项目「${p.title}」？下架后前台与 sitemap 将隐藏该项目。`;
-      if (!confirm(msg)) return;
+      const ok = await confirmDialog({
+        title: "确认下架",
+        message: msg,
+        danger: true,
+        confirmText: "确认下架",
+      });
+      if (!ok) return;
     } else {
+      const fCount = normalizeDeliveryFiles(p.delivery_files, p.delivery_file).length;
+      const lCount = normalizeDeliveryLinks(
+        p.delivery_links,
+        p.delivery_url,
+        p.delivery_code
+      ).length;
       const hasDeliv = Boolean(
-        p.delivery_file || p.delivery_url || p.delivery_code || p.delivery_note
+        fCount > 0 || lCount > 0 || p.delivery_code || p.delivery_note
       );
-      if (
-        !hasDeliv &&
-        !confirm(
-          `项目「${p.title}」尚未配置任何交付内容，用户兑换后将看不到下载信息。\n\n确定直接上架吗？`
-        )
-      ) {
-        return;
+      if (!hasDeliv) {
+        const ok = await confirmDialog({
+          title: "尚未配置交付内容",
+          message: `项目「${p.title}」尚未配置任何交付内容，用户兑换后将看不到下载信息。\n\n确定直接上架吗？`,
+          confirmText: "直接上架",
+        });
+        if (!ok) return;
       }
     }
 
@@ -616,12 +745,13 @@ export default function ProjectsManager({
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        alert(err.error || "切换状态失败，请重试");
+        toast(err.error || "切换状态失败，请重试", "error");
         return;
       }
+      toast(nextStatus === "published" ? `已上架「${p.title}」` : `已下架「${p.title}」`);
       load();
     } catch {
-      alert("网络错误，请重试");
+      toast("网络错误，请重试", "error");
     } finally {
       setTogglingId(null);
     }
@@ -892,141 +1022,173 @@ export default function ProjectsManager({
           <span className="font-semibold text-ink">
             已选 {selectedIds.length} 个项目
           </span>
-          <button
-            type="button"
-            disabled={bulkBusy}
-            onClick={() => runBulk("publish")}
-            className="rounded-md bg-success px-2.5 py-1 font-medium text-white hover:opacity-90 disabled:opacity-40"
-          >
-            批量上架
-          </button>
-          <button
-            type="button"
-            disabled={bulkBusy}
-            onClick={() => runBulk("unpublish")}
-            className="rounded-md border border-amber-400 bg-amber-50 px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
-          >
-            批量下架
-          </button>
-          <div className="flex items-center gap-1.5">
-            <select
-              value={bulkCat}
-              onChange={(e) => setBulkCat(e.target.value)}
-              className="rounded-md border border-line bg-surface px-2 py-1 text-xs text-ink"
-            >
-              <option value="">迁移分类...</option>
-              {categories.map((c) => (
-                <option key={c.slug} value={c.slug}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-            {bulkCat && (
+          {viewMode === "trash" ? (
+            <>
               <button
                 type="button"
                 disabled={bulkBusy}
-                onClick={() => runBulk("set_category", bulkCat)}
-                className="rounded-md bg-primary px-2.5 py-1 font-medium text-white hover:bg-primary-hover disabled:opacity-40"
+                onClick={() => runTrashBulk("bulk_restore")}
+                className="rounded-md bg-success px-2.5 py-1 font-medium text-white hover:opacity-90 disabled:opacity-40"
               >
-                应用
+                批量恢复
               </button>
-            )}
-          </div>
-          <button
-            type="button"
-            disabled={bulkBusy}
-            onClick={async () => {
-              const price = prompt("输入批量设置的价格（如 ¥199，留空清除价格）：", "¥");
-              if (price === null) return;
-              setBulkBusy(true);
-              try {
-                const res = await fetch("/api/admin/projects", {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ ids: selectedIds, action: "set_price", price }),
-                });
-                if (res.ok) {
-                  setSelectedIds([]);
-                  load();
-                } else {
-                  alert((await res.json().catch(() => ({}))).error || "批量改价失败");
-                }
-              } finally {
-                setBulkBusy(false);
-              }
-            }}
-            className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            批量改价
-          </button>
-          <button
-            type="button"
-            disabled={bulkBusy}
-            onClick={async () => {
-              const days = prompt("输入下载有效期（天，0=永不过期，留空=跟随站点默认）：", "30");
-              if (days === null) return;
-              const max = prompt("输入单文件/渠道下载上限（次，0=不限，留空=跟随站点默认）：", "5");
-              if (max === null) return;
-              setBulkBusy(true);
-              try {
-                const res = await fetch("/api/admin/projects", {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    ids: selectedIds,
-                    action: "set_delivery_limits",
-                    deliveryExpireDays: days.trim() === "" ? null : Number(days),
-                    deliveryMaxDownloads: max.trim() === "" ? null : Number(max),
-                  }),
-                });
-                if (res.ok) {
-                  setSelectedIds([]);
-                  load();
-                } else {
-                  alert((await res.json().catch(() => ({}))).error || "设置失败");
-                }
-              } finally {
-                setBulkBusy(false);
-              }
-            }}
-            className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            批量改限次
-          </button>
-          <button
-            type="button"
-            disabled={bulkBusy}
-            onClick={async () => {
-              const publishAt = prompt(
-                "输入定时上架时间（格式 YYYY-MM-DD HH:MM:SS，留空=立即上架）：",
-                ""
-              );
-              if (publishAt === null) return;
-              setBulkBusy(true);
-              try {
-                const res = await fetch("/api/admin/projects", {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    ids: selectedIds,
-                    action: "set_publish_at",
-                    publishAt: publishAt.trim() || null,
-                  }),
-                });
-                if (res.ok) {
-                  setSelectedIds([]);
-                  load();
-                } else {
-                  alert((await res.json().catch(() => ({}))).error || "设置失败");
-                }
-              } finally {
-                setBulkBusy(false);
-              }
-            }}
-            className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            定时上架
-          </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => runTrashBulk("bulk_purge")}
+                className="rounded-md bg-red-600 px-2.5 py-1 font-medium text-white hover:bg-red-700 disabled:opacity-40"
+              >
+                批量彻底删除
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => runBulk("publish")}
+                className="rounded-md bg-success px-2.5 py-1 font-medium text-white hover:opacity-90 disabled:opacity-40"
+              >
+                批量上架
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => runBulk("unpublish")}
+                className="rounded-md border border-amber-400 bg-amber-50 px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
+              >
+                批量下架
+              </button>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={bulkCat}
+                  onChange={(e) => setBulkCat(e.target.value)}
+                  className="rounded-md border border-line bg-surface px-2 py-1 text-xs text-ink"
+                >
+                  <option value="">迁移分类...</option>
+                  {categories.map((c) => (
+                    <option key={c.slug} value={c.slug}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                {bulkCat && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => runBulk("set_category", bulkCat)}
+                    className="rounded-md bg-primary px-2.5 py-1 font-medium text-white hover:bg-primary-hover disabled:opacity-40"
+                  >
+                    应用
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={async () => {
+                  const price = prompt("输入批量设置的价格（如 ¥199，留空清除价格）：", "¥");
+                  if (price === null) return;
+                  setBulkBusy(true);
+                  try {
+                    const res = await fetch("/api/admin/projects", {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ ids: selectedIds, action: "set_price", price }),
+                    });
+                    if (res.ok) {
+                      toast("批量改价成功");
+                      setSelectedIds([]);
+                      load();
+                    } else {
+                      toast((await res.json().catch(() => ({}))).error || "批量改价失败", "error");
+                    }
+                  } finally {
+                    setBulkBusy(false);
+                  }
+                }}
+                className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
+              >
+                批量改价
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={async () => {
+                  const days = prompt(
+                    "输入下载有效期（0=跟随站点默认，-1=永不过期，正整数=具体天数）：",
+                    "30"
+                  );
+                  if (days === null) return;
+                  const max = prompt(
+                    "输入单文件/渠道下载上限（0=跟随站点默认，-1=不限次，正整数=具体次数）：",
+                    "5"
+                  );
+                  if (max === null) return;
+                  setBulkBusy(true);
+                  try {
+                    const res = await fetch("/api/admin/projects", {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        ids: selectedIds,
+                        action: "set_delivery_limits",
+                        deliveryExpireDays: days.trim() === "" ? 0 : Number(days),
+                        deliveryMaxDownloads: max.trim() === "" ? 0 : Number(max),
+                      }),
+                    });
+                    if (res.ok) {
+                      toast("批量交付限制已更新");
+                      setSelectedIds([]);
+                      load();
+                    } else {
+                      toast((await res.json().catch(() => ({}))).error || "设置失败", "error");
+                    }
+                  } finally {
+                    setBulkBusy(false);
+                  }
+                }}
+                className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
+              >
+                批量改限次
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={async () => {
+                  const publishAt = prompt(
+                    "输入定时上架时间（格式 YYYY-MM-DD HH:MM:SS，留空=立即上架）：",
+                    ""
+                  );
+                  if (publishAt === null) return;
+                  setBulkBusy(true);
+                  try {
+                    const res = await fetch("/api/admin/projects", {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        ids: selectedIds,
+                        action: "set_publish_at",
+                        publishAt: publishAt.trim() || null,
+                      }),
+                    });
+                    if (res.ok) {
+                      toast("定时上架已设置");
+                      setSelectedIds([]);
+                      load();
+                    } else {
+                      toast((await res.json().catch(() => ({}))).error || "设置失败", "error");
+                    }
+                  } finally {
+                    setBulkBusy(false);
+                  }
+                }}
+                className="rounded-md border border-line bg-surface px-2.5 py-1 font-medium text-ink-soft hover:border-primary hover:text-primary disabled:opacity-40"
+              >
+                定时上架
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setSelectedIds([])}
@@ -1296,7 +1458,7 @@ export default function ProjectsManager({
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
           onKeyDown={(e) => {
-            if (e.key === "Escape") closeModal();
+            if (e.key === "Escape") void closeModal();
           }}
         >
           <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-surface shadow-xl">
@@ -1315,13 +1477,26 @@ export default function ProjectsManager({
                 </div>
                 <button
                   type="button"
-                  onClick={closeModal}
+                  onClick={() => void closeModal()}
                   aria-label="关闭弹窗"
                   className="rounded-lg p-1.5 text-muted transition-colors hover:bg-bg hover:text-ink"
                 >
                   ✕
                 </button>
               </div>
+
+              {restoredDraft && !editingId && (
+                <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+                  <span>已恢复上次未保存草稿</span>
+                  <button
+                    type="button"
+                    onClick={discardDraft}
+                    className="font-medium text-amber-900 underline hover:opacity-80"
+                  >
+                    清空草稿
+                  </button>
+                </div>
+              )}
 
               <div className="mt-3 flex flex-wrap gap-2">
                 {(
@@ -1804,7 +1979,7 @@ export default function ProjectsManager({
                   <div className="flex gap-3">
                     <button
                       type="button"
-                      onClick={closeModal}
+                      onClick={() => void closeModal()}
                       className="rounded-lg border border-line px-4 py-2 text-sm text-ink-soft transition-colors hover:bg-bg"
                     >
                       取消
