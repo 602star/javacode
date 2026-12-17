@@ -59,6 +59,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const existingReview = db
+    .prepare(
+      `SELECT id, status FROM project_reviews
+        WHERE project_id = ? AND user_id = ?`
+    )
+    .get(projectId, user.id) as { id: number; status: string } | undefined;
+
+  if (existingReview && existingReview.status === "hidden") {
+    return NextResponse.json(
+      { error: "该评价已被管理员隐藏，无法重新发布，如有疑问请联系客服" },
+      { status: 403 }
+    );
+  }
+
   const maskedEmail = user.email.replace(/^(.{2}).+(@.+)$/, "$1***$2");
   const authorName = (user.nickname || maskedEmail).slice(0, 32);
 
@@ -70,9 +84,16 @@ export async function POST(req: NextRequest) {
        content = excluded.content,
        author_name = excluded.author_name,
        status = 'published',
+       admin_reply = NULL,
+       admin_reply_at = NULL,
        created_at = datetime('now','localtime')`
   ).run(projectId, user.id, grant.id, rating, content, authorName);
 
   revalidatePath(`/project/${projectId}`);
-  return NextResponse.json({ ok: true, message: "评价已发布，感谢你的真实反馈！" });
+  return NextResponse.json({
+    ok: true,
+    message: existingReview
+      ? "评价已更新，感谢你的真实反馈！"
+      : "评价已发布，感谢你的真实反馈！",
+  });
 }

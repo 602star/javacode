@@ -29,6 +29,9 @@ export default function AccountSettings({
   const [pwdMsg, setPwdMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const toggle = (tab: "claim" | "profile" | "password") => {
+    setClaimMsg(null);
+    setProfileMsg(null);
+    setPwdMsg(null);
     setOpenTab((prev) => (prev === tab ? "" : tab));
   };
 
@@ -214,6 +217,7 @@ export default function AccountSettings({
           <input
             type="password"
             required
+            autoComplete="current-password"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
             placeholder="当前密码"
@@ -223,6 +227,7 @@ export default function AccountSettings({
             type="password"
             required
             minLength={6}
+            autoComplete="new-password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             placeholder="新密码（至少 6 位）"
@@ -232,6 +237,7 @@ export default function AccountSettings({
             type="password"
             required
             minLength={6}
+            autoComplete="new-password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             placeholder="确认新密码"

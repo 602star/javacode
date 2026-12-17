@@ -8,6 +8,7 @@ import {
   type ProjectDetail,
 } from "@/lib/detail";
 import ProjectDetailSections from "@/components/ProjectDetailSections";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
 const inputCls =
   "w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
@@ -271,8 +272,10 @@ export default function DetailEditor({
   projectSummary?: string;
   existingProjects?: ExistingProjectDetailOption[];
 }) {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [mode, setMode] = useState<"visual" | "json" | "preview">("visual");
   const [jsonText, setJsonText] = useState("");
+  const [jsonDirty, setJsonDirty] = useState(false);
   const [jsonError, setJsonError] = useState("");
   const [jsonSuccess, setJsonSuccess] = useState("");
   const [promptCopied, setPromptCopied] = useState(false);
@@ -309,29 +312,50 @@ export default function DetailEditor({
     set({ [key]: [...current, chip] } as Partial<ProjectDetail>);
   };
 
-  function switchMode(next: "visual" | "json" | "preview") {
+  async function switchMode(next: "visual" | "json" | "preview") {
+    if (next === mode) return;
+    if (mode === "json" && next !== "json" && jsonDirty) {
+      const applied = applyJson();
+      if (applied) {
+        toast("已自动应用 JSON 改动");
+      } else {
+        const ok = await confirmDialog({
+          title: "JSON 格式有误",
+          message:
+            "当前 JSON 存在语法错误，尚未应用到表单。确定放弃未应用的 JSON 改动并切换视图？",
+          danger: true,
+          confirmText: "放弃改动",
+          cancelText: "留在 JSON 编辑",
+        });
+        if (!ok) return;
+        setJsonDirty(false);
+        setJsonError("");
+      }
+    }
     if (next === "json") {
       setJsonText(JSON.stringify(normalizeDetail(value), null, 2));
+      setJsonDirty(false);
       setJsonError("");
       setJsonSuccess("");
     }
     setMode(next);
   }
 
-  function applyJson() {
+  function applyJson(): boolean {
     setJsonError("");
     setJsonSuccess("");
     const cleaned = stripMarkdownFence(jsonText);
     if (!cleaned) {
       onChange(normalizeDetail({}));
+      setJsonDirty(false);
       setJsonSuccess("已清空详情内容");
-      return;
+      return true;
     }
     try {
       const parsed = JSON.parse(cleaned);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         setJsonError("JSON 顶层必须是对象（{ ... }）");
-        return;
+        return false;
       }
       // 兼容用户不小心粘贴了包含 detail 字段的整条项目 JSON
       const candidate =
@@ -344,11 +368,14 @@ export default function DetailEditor({
       const normalized = normalizeDetail(candidate);
       onChange(normalized);
       setJsonText(JSON.stringify(normalized, null, 2));
+      setJsonDirty(false);
       setJsonSuccess("已解析并同步到表单，可切换到「可视化编辑」或「实时预览」查看");
+      return true;
     } catch (e) {
       setJsonError(
         `JSON 格式错误：${e instanceof Error ? e.message : "请检查括号与引号"}`
       );
+      return false;
     }
   }
 
@@ -360,7 +387,7 @@ export default function DetailEditor({
       setPromptCopied(true);
       setTimeout(() => setPromptCopied(false), 2000);
     } catch {
-      alert("复制失败，请检查浏览器剪贴板权限");
+      toast("复制失败，请检查浏览器剪贴板权限", "error");
     }
   }
 
@@ -372,31 +399,37 @@ export default function DetailEditor({
       setJsonCopied(true);
       setTimeout(() => setJsonCopied(false), 2000);
     } catch {
-      alert("复制失败，请检查浏览器剪贴板权限");
+      toast("复制失败，请检查浏览器剪贴板权限", "error");
     }
   }
 
-  function applyTemplate(key: string) {
+  async function applyTemplate(key: string) {
     const tpl = DETAIL_TEMPLATES[key];
     if (!tpl) return;
-    if (
-      !isEmptyDetail(normalizeDetail(value)) &&
-      !confirm(`套用「${tpl.label}」模板将覆盖当前已填写的详情内容，确定继续？`)
-    ) {
-      return;
+    if (!isEmptyDetail(normalizeDetail(value))) {
+      const ok = await confirmDialog({
+        title: "套用内置模板",
+        message: `套用「${tpl.label}」模板将覆盖当前已填写的详情内容，确定继续？`,
+        danger: true,
+        confirmText: "覆盖并套用",
+      });
+      if (!ok) return;
     }
     onChange(normalizeDetail(tpl.detail));
     setExpandState((s) => ({ open: true, ver: s.ver + 1 }));
   }
 
-  function copyFromProject(projectId: string) {
+  async function copyFromProject(projectId: string) {
     const src = existingProjects.find((p) => p.id === projectId);
     if (!src) return;
-    if (
-      !isEmptyDetail(normalizeDetail(value)) &&
-      !confirm(`复制「${src.title}」的详情将覆盖当前已填写的详情内容，确定继续？`)
-    ) {
-      return;
+    if (!isEmptyDetail(normalizeDetail(value))) {
+      const ok = await confirmDialog({
+        title: "复制项目详情",
+        message: `复制「${src.title}」的详情将覆盖当前已填写的详情内容，确定继续？`,
+        danger: true,
+        confirmText: "覆盖并复制",
+      });
+      if (!ok) return;
     }
     onChange(normalizeDetail(src.detail));
     setExpandState((s) => ({ open: true, ver: s.ver + 1 }));
@@ -431,7 +464,7 @@ export default function DetailEditor({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => switchMode(tab.id)}
+                onClick={() => void switchMode(tab.id)}
                 className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                   mode === tab.id
                     ? "bg-primary text-white"
@@ -891,8 +924,7 @@ export default function DetailEditor({
 
             {/* 售前问答（Q&A） */}
             <details
-              key={`faqs-${expandState.ver}`}
-              open={expandState.open || (value.faqs?.length ?? 0) > 0}
+              open={expandState.open}
               className="rounded-lg border border-line bg-surface"
             >
               <summary className="flex cursor-pointer items-center justify-between px-3 py-2 text-xs font-medium text-ink">
@@ -1027,6 +1059,7 @@ export default function DetailEditor({
             value={jsonText}
             onChange={(e) => {
               setJsonText(e.target.value);
+              setJsonDirty(true);
               setJsonError("");
               setJsonSuccess("");
             }}
@@ -1035,6 +1068,11 @@ export default function DetailEditor({
             placeholder='{"difficulty": "进阶", "techStack": [...]}'
             className={`${inputCls} font-mono text-xs leading-relaxed`}
           />
+          {jsonDirty && !jsonError && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+              有未应用的 JSON 改动（点击下方按钮或切换视图时将自动尝试应用）
+            </div>
+          )}
           {jsonError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-600">
               {jsonError}

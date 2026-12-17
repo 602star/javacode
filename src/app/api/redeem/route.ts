@@ -18,6 +18,7 @@ import {
   createGrant,
   findUserGrantForProject,
   checkGrantState,
+  claimGrantByCode,
   type GrantRow,
 } from "@/lib/grants";
 import { getSettings } from "@/lib/settings";
@@ -153,16 +154,31 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // —— 已使用的兑换码：登录用户若已持有该码对应的凭证，友好放行（兼容单项目与套餐多项目） ——
+  // —— 已使用的兑换码：登录用户若已持有该码对应的凭证（或该码为未绑定访客凭证则自动认领），友好放行 ——
   if (row.status !== "unused") {
     if (user) {
-      const ownedByCode = db
+      let ownedByCode = db
         .prepare(
           `SELECT * FROM access_grants
             WHERE user_id = ? AND code = ?
             ORDER BY id ASC`
         )
         .all(user.id, code) as GrantRow[];
+
+      let justClaimed = false;
+      if (ownedByCode.length === 0) {
+        const claimRes = claimGrantByCode(user.id, code);
+        if (claimRes.ok && (claimRes.claimedCount ?? 0) > 0) {
+          justClaimed = true;
+          ownedByCode = db
+            .prepare(
+              `SELECT * FROM access_grants
+                WHERE user_id = ? AND code = ?
+                ORDER BY id ASC`
+            )
+            .all(user.id, code) as GrantRow[];
+        }
+      }
 
       if (ownedByCode.length > 1 || (row.code_type === "bundle" && ownedByCode.length > 0)) {
         const bundleItems = ownedByCode.map((g) => {
@@ -178,8 +194,13 @@ export async function POST(req: NextRequest) {
         });
         const validCount = bundleItems.filter((item) => Boolean(item.delivery)).length;
         const invalidCount = bundleItems.length - validCount;
-        const bundleMessage =
-          validCount === 0
+        const bundleMessage = justClaimed
+          ? validCount === 0
+            ? `已将该历史套餐兑换码（共 ${bundleItems.length} 个项目）认领绑定到你的账号，但当前凭证均已失效`
+            : invalidCount > 0
+              ? `已将该历史套餐兑换码（共 ${bundleItems.length} 个项目）认领绑定到你的账号，其中 ${validCount} 个可直接下载，${invalidCount} 个凭证已失效`
+              : `已将该历史套餐兑换码（共 ${bundleItems.length} 个项目）认领绑定到你的账号，可直接下载`
+          : validCount === 0
             ? `你此前已兑换过该套餐码（共 ${bundleItems.length} 个项目），但当前凭证均已失效`
             : invalidCount > 0
               ? `你此前已兑换过该套餐码（共 ${bundleItems.length} 个项目，${validCount} 个可直接下载，${invalidCount} 个凭证已失效）`
@@ -204,9 +225,13 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           ok: true,
           alreadyOwned: true,
-          message: state.ok
-            ? `你此前已兑换过「${project?.title ?? "该项目"}」，可直接下载`
-            : `你此前已兑换过，但当前凭证${state.message}`,
+          message: justClaimed
+            ? state.ok
+              ? `已将该历史兑换码认领绑定到你的账号（「${project?.title ?? "该项目"}」），可直接下载`
+              : `已将该历史兑换码认领绑定到你的账号，但当前凭证${state.message}`
+            : state.ok
+              ? `你此前已兑换过「${project?.title ?? "该项目"}」，可直接下载`
+              : `你此前已兑换过，但当前凭证${state.message}`,
           projectId: existing.project_id,
           projectTitle: project?.title ?? "未知项目",
           projectUrl:

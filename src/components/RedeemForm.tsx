@@ -167,7 +167,7 @@ export default function RedeemForm({
         <button
           type="submit"
           disabled={loading || !code.trim()}
-          className="w-full rounded-lg bg-primary py-3 font-semibold text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+          className="w-full rounded-lg bg-primary py-3 font-semibold text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-line-strong disabled:text-ink/80 disabled:hover:bg-line-strong"
         >
           {loading ? "兑换中..." : "立即兑换"}
         </button>
@@ -249,7 +249,7 @@ export default function RedeemForm({
                     type="button"
                     disabled={loading || !selectedProjectId}
                     onClick={() => submitRedeem(false, selectedProjectId)}
-                    className="w-full rounded-lg bg-primary py-2 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
+                    className="w-full rounded-lg bg-primary py-2 text-xs font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-line-strong disabled:text-ink/80 disabled:hover:bg-line-strong"
                   >
                     {loading ? "核销中..." : "确认兑换选中项目"}
                   </button>

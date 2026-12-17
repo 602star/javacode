@@ -228,7 +228,9 @@ function DeliveryBlock({
         <div className="flex items-center gap-2 text-sm font-semibold text-success">
           <span>✅</span> 交付内容已解锁
         </div>
-        {canReportIssue && grant && <IssueReportButton grantId={grant.id} />}
+        {canReportIssue && grant && (
+          <IssueReportButton grantId={grant.id} showAccountLink />
+        )}
       </div>
 
       {/* 站内托管文件（支持多个） */}
@@ -426,6 +428,9 @@ export default async function ProjectPage({
     project.id,
     cookieStore.get(grantCookieName(project.id))?.value
   );
+  if (grant && grant.user_id !== null && (!user || grant.user_id !== user.id)) {
+    grant = null;
+  }
 
   if (user) {
     const userGrant = findUserGrantForProject(user.id, project.id);
@@ -480,6 +485,24 @@ export default async function ProjectPage({
         ORDER BY id DESC LIMIT 20`
     )
     .all(project.id) as ReviewItem[];
+  const reviewStats = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS total, AVG(rating) AS avg_rating
+         FROM project_reviews
+        WHERE project_id = ? AND status = 'published'`
+    )
+    .get(project.id) as { total: number; avg_rating: number | null };
+  const myReview = user
+    ? (getDb()
+        .prepare(
+          `SELECT rating, content, status
+             FROM project_reviews
+            WHERE project_id = ? AND user_id = ?`
+        )
+        .get(project.id, user.id) as
+        | { rating: number; content: string; status: string }
+        | undefined)
+    : undefined;
   const canReview = Boolean(
     user && grant && grant.user_id === user.id && !grant.revoked
   );
@@ -757,6 +780,9 @@ export default async function ProjectPage({
         projectId={project.id}
         reviews={reviews}
         canReview={canReview}
+        totalCount={reviewStats.total}
+        avgRating={reviewStats.avg_rating}
+        myReview={myReview ?? null}
       />
 
       {/* 相关项目 */}

@@ -62,7 +62,7 @@ export default function ProjectGallery({
             type="button"
             onClick={() => setActiveIndex(null)}
             aria-label="关闭预览"
-            className="absolute right-4 top-4 rounded-full bg-white/15 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-white/25"
+            className="absolute right-4 top-4 z-10 rounded-full border border-white/20 bg-black/65 px-3.5 py-1.5 text-sm font-medium text-white shadow-lg backdrop-blur-xs transition-colors hover:bg-black/85"
           >
             ✕ 关闭
           </button>
@@ -76,7 +76,7 @@ export default function ProjectGallery({
                   setActiveIndex((activeIndex - 1 + images.length) % images.length);
                 }}
                 aria-label="上一张"
-                className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-white/15 px-3.5 py-2 text-lg text-white transition-colors hover:bg-white/25 sm:left-6"
+                className="absolute left-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/65 text-xl font-medium text-white shadow-lg backdrop-blur-xs transition-colors hover:bg-black/85 sm:left-6 sm:h-11 sm:w-11"
               >
                 ‹
               </button>
@@ -87,7 +87,7 @@ export default function ProjectGallery({
                   setActiveIndex((activeIndex + 1) % images.length);
                 }}
                 aria-label="下一张"
-                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-white/15 px-3.5 py-2 text-lg text-white transition-colors hover:bg-white/25 sm:right-6"
+                className="absolute right-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/65 text-xl font-medium text-white shadow-lg backdrop-blur-xs transition-colors hover:bg-black/85 sm:right-6 sm:h-11 sm:w-11"
               >
                 ›
               </button>

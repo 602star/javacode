@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
 type Issue = { path: string; message: string; level: "error" | "warning" };
 
@@ -25,6 +26,7 @@ type Preview = {
 
 // 项目导入 / 导出面板：JSON 包进出，面向 AI 批量生成的内容
 export default function ImportExportPanel({ onImported }: { onImported: () => void }) {
+  const { toast, confirmDialog } = useAdminFeedback();
   const fileRef = useRef<HTMLInputElement>(null);
   const [pkg, setPkg] = useState<unknown>(null);
   const [fileName, setFileName] = useState("");
@@ -96,13 +98,12 @@ export default function ImportExportPanel({ onImported }: { onImported: () => vo
 
   async function confirmImport() {
     if (!pkg || !preview || preview.projectCount === 0) return;
-    if (
-      !confirm(
-        `将新建 ${preview.projectCount} 个项目（不会修改任何已有项目）。确定继续？`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: "确认批量导入",
+      message: `将新建 ${preview.projectCount} 个项目（不会修改任何已有项目）。确定继续？`,
+      confirmText: "确认导入",
+    });
+    if (!ok) return;
     setBusy(true);
     setError("");
     try {
@@ -111,11 +112,26 @@ export default function ImportExportPanel({ onImported }: { onImported: () => vo
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ package: pkg }),
       });
-      const data: ImportReport = await res.json();
-      setReport(data);
-      if (data.created > 0) onImported();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const errMsg = data.error || `导入失败（HTTP ${res.status}）`;
+        setError(errMsg);
+        toast(errMsg, "error");
+        return;
+      }
+      const nextReport = data as ImportReport;
+      setReport(nextReport);
+      setPreview(null);
+      setPkg(null);
+      setFileName("");
+      if (fileRef.current) fileRef.current.value = "";
+      if (nextReport.created > 0) {
+        toast(`已成功导入 ${nextReport.created} 个项目`);
+        onImported();
+      }
     } catch {
       setError("导入失败，请重试");
+      toast("导入失败，请重试", "error");
     } finally {
       setBusy(false);
     }
@@ -270,19 +286,19 @@ export default function ImportExportPanel({ onImported }: { onImported: () => vo
                 <span className="ml-2 text-red-600">失败 {report.failed} 个</span>
               )}
             </div>
-            {report.createdCategories.length > 0 && (
+            {(report.createdCategories ?? []).length > 0 && (
               <p className="mt-1 text-xs text-muted">
                 新增分类：{report.createdCategories.join("、")}
               </p>
             )}
-            {report.createdTags.length > 0 && (
+            {(report.createdTags ?? []).length > 0 && (
               <p className="mt-1 text-xs text-muted">
                 新增标签：{report.createdTags.join("、")}
               </p>
             )}
-            {report.items.some((it) => !it.ok) && (
+            {(report.items ?? []).some((it) => !it.ok) && (
               <ul className="mt-2 space-y-0.5">
-                {report.items
+                {(report.items ?? [])
                   .filter((it) => !it.ok)
                   .slice(0, 20)
                   .map((it, i) => (

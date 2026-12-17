@@ -37,22 +37,46 @@ export default function GlobalError({
               错误编号：{error.digest}
             </p>
           )}
-          <button
-            onClick={reset}
+          <div
             style={{
               marginTop: 20,
-              padding: "10px 18px",
-              borderRadius: 10,
-              border: "none",
-              background: "#e05c2a",
-              color: "#fff",
-              fontSize: 14,
-              fontWeight: 600,
-              cursor: "pointer",
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              gap: 10,
             }}
           >
-            重试
-          </button>
+            <button
+              onClick={reset}
+              style={{
+                padding: "10px 18px",
+                borderRadius: 10,
+                border: "none",
+                background: "#e05c2a",
+                color: "#fff",
+                fontSize: 14,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              重试
+            </button>
+            <a
+              href="/"
+              style={{
+                padding: "10px 18px",
+                borderRadius: 10,
+                border: "1px solid #e2d9ce",
+                background: "#fff",
+                color: "#3d3730",
+                fontSize: 14,
+                fontWeight: 600,
+                textDecoration: "none",
+              }}
+            >
+              返回首页
+            </a>
+          </div>
         </div>
       </body>
     </html>

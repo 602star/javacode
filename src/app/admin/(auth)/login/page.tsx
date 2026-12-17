@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { getSettings } from "@/lib/settings";
 import LoginForm from "@/components/admin/LoginForm";
 
 export const metadata = {
@@ -9,5 +10,11 @@ export const metadata = {
 export default async function LoginPage() {
   const session = await getSession();
   if (session) redirect("/admin");
-  return <LoginForm />;
+  const settings = getSettings();
+  return (
+    <LoginForm
+      siteName={settings.site_name}
+      siteLogoText={settings.site_logo_text}
+    />
+  );
 }

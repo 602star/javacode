@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
 type AlertEvent = {
   id: number;
@@ -66,6 +67,7 @@ function fmtTime(raw: string | null): string {
 }
 
 export default function AlertsCenter() {
+  const { toast } = useAdminFeedback();
   const [tab, setTab] = useState<"events" | "rules" | "deliveries">("events");
   const [data, setData] = useState<AlertsPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -81,8 +83,14 @@ export default function AlertsCenter() {
     setLoading(true);
     try {
       const res = await fetch("/api/admin/ops/alerts");
-      const json = await res.json();
-      setData(json.data ?? null);
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setData(json.data ?? null);
+      } else {
+        setErr(json.error || "加载告警数据失败");
+      }
+    } catch {
+      setErr("网络错误，无法加载告警数据");
     } finally {
       setLoading(false);
     }
@@ -93,8 +101,15 @@ export default function AlertsCenter() {
     (async () => {
       try {
         const res = await fetch("/api/admin/ops/alerts");
-        const json = await res.json();
-        if (active) setData(json.data ?? null);
+        const json = await res.json().catch(() => ({}));
+        if (!active) return;
+        if (res.ok) {
+          setData(json.data ?? null);
+        } else {
+          setErr(json.error || "加载告警数据失败");
+        }
+      } catch {
+        if (active) setErr("网络错误，无法加载告警数据");
       } finally {
         if (active) setLoading(false);
       }
@@ -130,13 +145,18 @@ export default function AlertsCenter() {
     setErr("");
     try {
       const res = await fetch("/api/admin/ops/alerts", { method: "POST" });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (res.ok) {
         setMsg(`规则评估完成：${json.data?.summary ?? "OK"}`);
         await load();
       } else {
-        setErr("评估失败");
+        const errMsg = json.error || "评估失败";
+        setErr(errMsg);
+        toast(errMsg, "error");
       }
+    } catch {
+      setErr("网络错误，规则评估失败");
+      toast("网络错误，规则评估失败", "error");
     } finally {
       setBusy(false);
     }
@@ -152,12 +172,18 @@ export default function AlertsCenter() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, silenceMinutes: 60 }),
       });
+      const json = await res.json().catch(() => ({}));
       if (res.ok) {
         setMsg(`告警 #${id} 已执行 ${action}`);
         await load();
       } else {
-        setErr("操作失败");
+        const errMsg = json.error || "操作失败";
+        setErr(errMsg);
+        toast(errMsg, "error");
       }
+    } catch {
+      setErr("网络错误，操作失败");
+      toast("网络错误，操作失败", "error");
     } finally {
       setBusy(false);
     }
@@ -165,13 +191,26 @@ export default function AlertsCenter() {
 
   async function toggleRule(rule: AlertRule) {
     setBusy(true);
+    setMsg("");
+    setErr("");
     try {
-      await fetch("/api/admin/ops/alerts/rules", {
+      const res = await fetch("/api/admin/ops/alerts/rules", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: rule.id, enabled: rule.enabled === 0 }),
       });
-      await load();
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast(`规则「${rule.name}」已${rule.enabled === 0 ? "开启" : "停用"}`);
+        await load();
+      } else {
+        const errMsg = json.error || "切换规则状态失败";
+        setErr(errMsg);
+        toast(errMsg, "error");
+      }
+    } catch {
+      setErr("网络错误，切换规则状态失败");
+      toast("网络错误，切换规则状态失败", "error");
     } finally {
       setBusy(false);
     }
@@ -201,13 +240,20 @@ export default function AlertsCenter() {
           cooldown_seconds: Number(editCooldown),
         }),
       });
+      const json = await res.json().catch(() => ({}));
       if (res.ok) {
         setMsg(`规则「${editingRule.name}」已更新`);
+        toast(`规则「${editingRule.name}」已更新`);
         setEditingRule(null);
         await load();
       } else {
-        setErr("保存规则失败");
+        const errMsg = json.error || "保存规则失败";
+        setErr(errMsg);
+        toast(errMsg, "error");
       }
+    } catch {
+      setErr("网络错误，保存规则失败");
+      toast("网络错误，保存规则失败", "error");
     } finally {
       setBusy(false);
     }
@@ -408,9 +454,11 @@ export default function AlertsCenter() {
                   />
                 </label>
                 <label className="text-xs text-muted">
-                  冷却时间（秒）
+                  冷却时间（秒，60-86400）
                   <input
                     type="number"
+                    min={60}
+                    max={86400}
                     value={editCooldown}
                     onChange={(e) => setEditCooldown(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-1.5 text-sm text-ink"

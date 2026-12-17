@@ -416,7 +416,7 @@ export default function ProjectList({
             }}
             className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
               !cat
-                ? "bg-ink text-white"
+                ? "bg-ink text-surface"
                 : "bg-surface text-ink-soft hover:bg-primary-soft hover:text-primary"
             }`}
           >
@@ -435,7 +435,7 @@ export default function ProjectList({
                 }}
                 className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
                   active
-                    ? "bg-ink text-white"
+                    ? "bg-ink text-surface"
                     : "bg-surface text-ink-soft hover:bg-primary-soft hover:text-primary"
                 }`}
               >
@@ -488,7 +488,7 @@ export default function ProjectList({
                     }}
                     className={`rounded-md px-2 py-0.5 transition-colors ${
                       !jdk
-                        ? "bg-ink text-white"
+                        ? "bg-ink text-surface"
                         : "bg-bg text-ink-soft hover:text-primary"
                     }`}
                   >
@@ -528,7 +528,7 @@ export default function ProjectList({
                     }}
                     className={`rounded-md px-2 py-0.5 transition-colors ${
                       !sb
-                        ? "bg-ink text-white"
+                        ? "bg-ink text-surface"
                         : "bg-bg text-ink-soft hover:text-primary"
                     }`}
                   >
@@ -673,11 +673,11 @@ export default function ProjectList({
 
           {/* 底部对比浮条（移动端上移避开右下角悬浮客服按钮） */}
           {compareProjects.length > 0 && (
-            <div className="fixed bottom-20 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-full border border-primary/40 bg-surface px-4 py-2 text-xs shadow-xl sm:bottom-5 sm:gap-3">
+            <div className="fixed bottom-20 left-1/2 z-30 flex w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-1.5 rounded-2xl border border-primary/40 bg-surface px-3 py-2 text-xs shadow-xl sm:bottom-5 sm:flex-nowrap sm:gap-3 sm:rounded-full sm:px-4">
               <span className="whitespace-nowrap font-medium text-ink">
                 已选对比 ({compareProjects.length}/3)
                 {compareProjects.length < 2 && (
-                  <span className="ml-1 font-normal text-muted">
+                  <span className="ml-1 hidden font-normal text-muted sm:inline">
                     · 再选 1 个可对比
                   </span>
                 )}
@@ -691,14 +691,14 @@ export default function ProjectList({
                     : "打开项目横向对比表"
                 }
                 onClick={() => setCompareOpen(true)}
-                className="shrink-0 rounded-full bg-primary px-3.5 py-1 font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40"
+                className="shrink-0 rounded-full bg-primary px-3 py-1 font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40 sm:px-3.5"
               >
                 开始横向对比
               </button>
               <button
                 type="button"
                 onClick={() => setCompareIds([])}
-                className="shrink-0 text-muted hover:text-ink"
+                className="shrink-0 px-1 text-muted hover:text-ink"
               >
                 清空
               </button>

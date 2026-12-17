@@ -3,7 +3,13 @@
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 
-export default function LoginForm() {
+export default function LoginForm({
+  siteName = "青戈技术小栈",
+  siteLogoText = "青",
+}: {
+  siteName?: string;
+  siteLogoText?: string;
+} = {}) {
   // 用 ref 读取真实 DOM 值，而不是只依赖 React state：
   // 浏览器的密码管理器 / 自动填充会直接写入 DOM 且不一定派发 input 事件，
   // 若按钮的可用性只看 state，就会出现「输入框有内容但按钮点不动」。
@@ -60,12 +66,14 @@ export default function LoginForm() {
       <div className="w-full max-w-sm rounded-2xl border border-line bg-surface p-8 shadow-sm">
         <div className="text-center">
           <span className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-xl font-bold text-white">
-            青
+            {siteLogoText || "青"}
           </span>
           <h1 className="mt-4 font-display text-xl font-semibold text-ink">
             后台管理登录
           </h1>
-          <p className="mt-1 text-sm text-muted">青戈技术小栈 · 管理后台</p>
+          <p className="mt-1 text-sm text-muted">
+            {siteName || "青戈技术小栈"} · 管理后台
+          </p>
         </div>
 
         <form method="post" onSubmit={handleSubmit} className="mt-8 space-y-4">

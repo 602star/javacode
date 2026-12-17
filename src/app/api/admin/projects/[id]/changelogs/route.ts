@@ -144,6 +144,14 @@ export async function DELETE(
   getDb()
     .prepare("DELETE FROM project_changelogs WHERE id = ? AND project_id = ?")
     .run(logId, id);
+  logAdmin(
+    session,
+    "project.changelog_delete",
+    id,
+    `删除更新日志 #${logId}`,
+    getClientIp(req)
+  );
   revalidatePath(`/project/${id}`);
+  revalidatePath("/account");
   return NextResponse.json({ ok: true });
 }

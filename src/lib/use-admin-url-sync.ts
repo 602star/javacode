@@ -21,10 +21,13 @@ export function readUrlInt(key: string, fallback: number): number {
  * 将后台列表筛选状态同步到浏览器地址栏（replaceState，不触发整页重载），
  * 让刷新页面或从详情页点返回时保留筛选条件、时间范围与页码。
  */
-export function useSyncUrlParams(params: Record<string, string | number>) {
+export function useSyncUrlParams(
+  params: Record<string, string | number>,
+  enabled = true
+) {
   const serialized = JSON.stringify(params);
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (!enabled || typeof window === "undefined") return;
     const parsed = JSON.parse(serialized) as Record<string, string | number>;
     const sp = new URLSearchParams();
     for (const [k, v] of Object.entries(parsed)) {
@@ -41,5 +44,5 @@ export function useSyncUrlParams(params: Record<string, string | number>) {
     if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
       window.history.replaceState(null, "", nextUrl);
     }
-  }, [serialized]);
+  }, [serialized, enabled]);
 }

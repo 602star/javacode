@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 export default function FloatingContact({
@@ -15,22 +15,40 @@ export default function FloatingContact({
   contactText?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    const onOutside = (e: MouseEvent | TouchEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("touchstart", onOutside);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("touchstart", onOutside);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   if (!enabled) return null;
 
   return (
-    <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-40 sm:bottom-5 sm:right-5">
+    <div
+      ref={containerRef}
+      className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 z-40 flex flex-col items-end sm:bottom-6 sm:right-5"
+    >
       {open && (
-        <div className="mb-3 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-surface p-4 text-ink shadow-2xl">
+        <div className="mb-3 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-line bg-surface p-4 text-ink shadow-2xl">
           <div className="flex items-center justify-between">
             <span className="text-sm font-semibold text-ink">💬 咨询 / 获取兑换码</span>
             <button
@@ -100,6 +118,7 @@ export default function FloatingContact({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label="打开客服咨询"
+        aria-expanded={open}
         className="flex h-10 w-10 items-center justify-center gap-1.5 rounded-full bg-primary text-sm font-semibold text-white shadow-lg transition-transform hover:scale-105 hover:bg-primary-hover sm:h-11 sm:w-auto sm:px-4"
       >
         <span>💬</span>

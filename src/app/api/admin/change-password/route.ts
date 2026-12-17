@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { requireAdmin, unauthorized } from "@/lib/auth";
-import { verifyPassword, hashPassword } from "@/lib/crypto";
+import { ADMIN_COOKIE, requireAdmin, unauthorized } from "@/lib/auth";
+import { verifyPassword, hashPassword, signToken } from "@/lib/crypto";
+import { isSecureRequest } from "@/lib/cookie-secure";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
@@ -27,17 +28,33 @@ export async function POST(req: NextRequest) {
 
   const db = getDb();
   const admin = db
-    .prepare("SELECT password_hash FROM admins WHERE id = ?")
-    .get(session.id) as { password_hash: string } | undefined;
+    .prepare("SELECT password_hash, token_version FROM admins WHERE id = ?")
+    .get(session.id) as
+    | { password_hash: string; token_version: number | null }
+    | undefined;
   if (!admin || !verifyPassword(oldPassword, admin.password_hash)) {
     return NextResponse.json({ error: "原密码错误" }, { status: 401 });
   }
 
+  const nextVersion = (admin.token_version ?? 0) + 1;
   db.prepare(
-    "UPDATE admins SET password_hash = ?, token_version = token_version + 1 WHERE id = ?"
-  ).run(hashPassword(newPassword), session.id);
+    "UPDATE admins SET password_hash = ?, token_version = ? WHERE id = ?"
+  ).run(hashPassword(newPassword), nextVersion, session.id);
 
   logAdmin(session, "admin.password_change", session.username, null, getClientIp(req));
 
-  return NextResponse.json({ ok: true });
+  const token = signToken({
+    id: session.id,
+    username: session.username,
+    ver: nextVersion,
+  });
+  const res = NextResponse.json({ ok: true });
+  res.cookies.set(ADMIN_COOKIE, token, {
+    httpOnly: true,
+    secure: isSecureRequest(req),
+    sameSite: "lax",
+    path: "/",
+    maxAge: 7 * 24 * 3600,
+  });
+  return res;
 }

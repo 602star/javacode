@@ -6,24 +6,33 @@ export default function ShareLinkButton({ title }: { title: string }) {
   const [copied, setCopied] = useState(false);
 
   async function handleShare() {
-    const url = window.location.href;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(`${title} ${url}`);
-      } else {
+    const text = `${title} ${window.location.href}`;
+    let ok = false;
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok) {
+      try {
         const ta = document.createElement("textarea");
-        ta.value = `${title} ${url}`;
+        ta.value = text;
         ta.style.position = "fixed";
         ta.style.opacity = "0";
         document.body.appendChild(ta);
         ta.select();
-        document.execCommand("copy");
+        ok = document.execCommand("copy");
         document.body.removeChild(ta);
+      } catch {
+        ok = false;
       }
+    }
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // ignore
     }
   }
 

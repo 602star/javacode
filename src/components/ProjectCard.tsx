@@ -6,8 +6,8 @@ import ProjectCover from "@/components/ProjectCover";
 
 const categoryBadge = (slug: string, labels?: Record<string, string>) => {
   const label = labels?.[slug] || slug;
-  // 定制类分类用深色标签，其余用主色；未登记的分类也能安全降级
-  const cls = slug === "custom" ? "bg-ink text-white" : "bg-primary text-white";
+  // 定制类分类用反色标签，其余用主色；未登记的分类也能安全降级
+  const cls = slug === "custom" ? "bg-ink text-surface" : "bg-primary text-white";
   return { label, cls };
 };
 
@@ -38,7 +38,7 @@ export default function ProjectCard({
               className={`absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold shadow-sm ${
                 priceInfo.isPromoActive
                   ? "bg-red-600 text-white"
-                  : "bg-white/90 text-primary"
+                  : "border border-line/70 bg-surface/95 text-primary backdrop-blur-sm"
               }`}
             >
               {priceInfo.isPromoActive && (

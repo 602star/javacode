@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   defaultFileLabel,
   formatFileSize,
@@ -83,6 +83,33 @@ export default function DeliveryEditor({
   const xhrRef = useRef<XMLHttpRequest | null>(null);
   const abortChunkRef = useRef<AbortController | null>(null);
   const activeUploadIdRef = useRef<string | null>(null);
+  const filesRef = useRef(files);
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
+
+  const abortActiveUpload = useCallback(() => {
+    if (xhrRef.current) {
+      xhrRef.current.abort();
+      xhrRef.current = null;
+    }
+    if (abortChunkRef.current) {
+      abortChunkRef.current.abort();
+      abortChunkRef.current = null;
+    }
+    const uid = activeUploadIdRef.current;
+    if (uid) {
+      activeUploadIdRef.current = null;
+      void fetch(
+        `/api/admin/delivery-upload/chunk?uploadId=${encodeURIComponent(uid)}`,
+        { method: "DELETE", keepalive: true }
+      ).catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => () => {
+    abortActiveUpload();
+  }, [abortActiveUpload]);
 
   // 已有资源库复选面板
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -171,7 +198,7 @@ export default function DeliveryEditor({
             path: data.path,
             size: typeof data.size === "number" ? data.size : file.size,
           };
-          onChange({ deliveryFiles: [...files, item] });
+          onChange({ deliveryFiles: [...filesRef.current, item] });
         }
       }
     } catch (e) {
@@ -244,7 +271,7 @@ export default function DeliveryEditor({
             path: data.path,
             size: typeof data.size === "number" ? data.size : file.size,
           };
-          onChange({ deliveryFiles: [...files, item] });
+          onChange({ deliveryFiles: [...filesRef.current, item] });
         } else {
           onError(data.error || `上传失败（HTTP ${xhr.status}）`);
         }
@@ -273,17 +300,7 @@ export default function DeliveryEditor({
   }
 
   function cancelUpload() {
-    if (xhrRef.current) xhrRef.current.abort();
-    if (abortChunkRef.current) {
-      abortChunkRef.current.abort();
-      const uid = activeUploadIdRef.current;
-      if (uid) {
-        void fetch(
-          `/api/admin/delivery-upload/chunk?uploadId=${encodeURIComponent(uid)}`,
-          { method: "DELETE" }
-        ).catch(() => {});
-      }
-    }
+    abortActiveUpload();
   }
 
   function addLinkPreset(preset: string) {

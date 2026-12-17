@@ -61,11 +61,18 @@ export async function PATCH(req: NextRequest) {
     updates.push("for_seconds = ?");
     args.push(Math.round(body.for_seconds));
   }
-  if (
-    typeof body.cooldown_seconds === "number" &&
-    body.cooldown_seconds >= 60 &&
-    body.cooldown_seconds <= 86400
-  ) {
+  if (body.cooldown_seconds !== undefined) {
+    if (
+      typeof body.cooldown_seconds !== "number" ||
+      !Number.isFinite(body.cooldown_seconds) ||
+      body.cooldown_seconds < 60 ||
+      body.cooldown_seconds > 86400
+    ) {
+      return NextResponse.json(
+        { error: "冷却时间必须在 60 到 86400 秒之间" },
+        { status: 400 }
+      );
+    }
     updates.push("cooldown_seconds = ?");
     args.push(Math.round(body.cooldown_seconds));
   }

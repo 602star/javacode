@@ -18,7 +18,7 @@ export default function FooterQr({
 
   useEffect(() => {
     if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
+    const onOutside = (e: MouseEvent | TouchEvent) => {
       if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
@@ -26,10 +26,12 @@ export default function FooterQr({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
-    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("touchstart", onOutside);
     window.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("touchstart", onOutside);
       window.removeEventListener("keydown", onKey);
     };
   }, [open]);
@@ -45,7 +47,7 @@ export default function FooterQr({
         {label}
       </button>
       <div
-        className={`absolute bottom-full left-1/2 z-40 mb-3 w-44 -translate-x-1/2 rounded-xl border border-line bg-surface p-3 text-center shadow-lg transition-all duration-200 ${
+        className={`absolute bottom-full right-0 z-40 mb-3 w-44 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-surface p-3 text-center shadow-lg transition-all duration-200 ${
           open
             ? "pointer-events-auto translate-y-0 opacity-100"
             : "pointer-events-none translate-y-1 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100"

@@ -43,14 +43,22 @@ export default function TrafficAnalytics() {
   const [data, setData] = useState<TrafficData | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   const load = useCallback(async (r: string) => {
     setLoading(true);
+    setError("");
     try {
       const res = await fetch(`/api/admin/ops/traffic?range=${r}`);
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(json.error || `加载访问分析失败（HTTP ${res.status}）`);
+        return;
+      }
       setData(json.data ?? null);
       setMeta(json.meta ?? null);
+    } catch {
+      setError("网络错误，无法加载访问分析数据");
     } finally {
       setLoading(false);
     }
@@ -61,10 +69,17 @@ export default function TrafficAnalytics() {
     (async () => {
       try {
         const res = await fetch(`/api/admin/ops/traffic?range=${range}`);
-        const json = await res.json();
+        const json = await res.json().catch(() => ({}));
         if (!active) return;
+        if (!res.ok) {
+          setError(json.error || `加载访问分析失败（HTTP ${res.status}）`);
+          return;
+        }
+        setError("");
         setData(json.data ?? null);
         setMeta(json.meta ?? null);
+      } catch {
+        if (active) setError("网络错误，无法加载访问分析数据");
       } finally {
         if (active) setLoading(false);
       }
@@ -125,10 +140,16 @@ export default function TrafficAnalytics() {
         )}
       </div>
 
+      {error && (
+        <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
+          {error}
+        </div>
+      )}
+
       {loading && !data ? (
         <p className="mt-6 text-sm text-muted">加载中...</p>
       ) : !data ? (
-        <p className="mt-6 text-sm text-red-600">加载失败，请刷新重试。</p>
+        <p className="mt-6 text-sm text-red-600">{error || "加载失败，请刷新重试。"}</p>
       ) : (
         <>
           {/* 4 张核心卡片 */}

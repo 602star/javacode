@@ -18,7 +18,8 @@ export default function AnnouncementBar({
 
   const cleanLink = (link || "").trim();
   const isExternal = /^https?:\/\//i.test(cleanLink);
-  const isInternal = cleanLink.startsWith("/");
+  const isInternal = cleanLink.startsWith("/") && !cleanLink.startsWith("//");
+  const isHash = cleanLink.startsWith("#") && cleanLink.length > 1;
 
   return (
     <div className="bg-primary text-white">
@@ -40,6 +41,13 @@ export default function AnnouncementBar({
             >
               {text} →
             </Link>
+          ) : isHash ? (
+            <a
+              href={cleanLink}
+              className="underline-offset-2 hover:underline"
+            >
+              {text} →
+            </a>
           ) : (
             <span>{text}</span>
           )}

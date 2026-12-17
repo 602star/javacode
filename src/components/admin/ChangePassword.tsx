@@ -23,9 +23,9 @@ export default function ChangePassword() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ oldPassword, newPassword }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setMsg({ ok: true, text: "密码修改成功" });
+        setMsg({ ok: true, text: "密码修改成功，当前会话已保持有效，其他设备登录已自动失效" });
         setOldPassword("");
         setNewPassword("");
         setConfirm("");
@@ -50,6 +50,7 @@ export default function ChangePassword() {
           <input
             id="cp-old"
             type="password"
+            autoComplete="current-password"
             value={oldPassword}
             onChange={(e) => setOldPassword(e.target.value)}
             className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
@@ -63,6 +64,7 @@ export default function ChangePassword() {
             <input
               id="cp-new"
               type="password"
+              autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"
@@ -75,6 +77,7 @@ export default function ChangePassword() {
             <input
               id="cp-confirm"
               type="password"
+              autoComplete="new-password"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
               className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-primary focus:outline-none"

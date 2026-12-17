@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { formatBytes, formatDuration, formatNumber, usageColor } from "@/lib/format";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
 type SystemInfo = {
   runtime: {
@@ -256,6 +257,7 @@ function fmtTime(raw: string | null): string {
 }
 
 export default function SystemStatus() {
+  const { toast, confirmDialog } = useAdminFeedback();
   const [tab, setTab] = useState<"runtime" | "database" | "requests" | "heartbeats">("runtime");
   const [range, setRange] = useState("1h");
   const [info, setInfo] = useState<SystemInfo | null>(null);
@@ -269,22 +271,34 @@ export default function SystemStatus() {
 
   const loadAll = useCallback(async (r: string) => {
     setLoading(true);
+    setErr("");
     try {
       const [sysRes, opsRes, reqRes] = await Promise.all([
         fetch("/api/admin/system"),
         fetch(`/api/admin/ops/runtime?range=${r}`),
-        fetch(`/api/admin/ops/requests?range=${r === "1h" ? "24h" : r}`),
+        fetch(`/api/admin/ops/requests?range=${r}`),
       ]);
-      if (sysRes.ok) setInfo(await sysRes.json());
+      if (sysRes.ok) {
+        setInfo(await sysRes.json());
+      } else {
+        const j = await sysRes.json().catch(() => ({}));
+        setErr(j.error || "加载系统状态失败");
+      }
       if (opsRes.ok) {
         const j = await opsRes.json();
         setOps(j.data ?? null);
         setOpsMeta(j.meta ?? null);
+      } else {
+        setOps(null);
       }
       if (reqRes.ok) {
         const j = await reqRes.json();
         setReqData(j.data ?? null);
+      } else {
+        setReqData(null);
       }
+    } catch {
+      setErr("网络错误，无法加载运行监控数据");
     } finally {
       setLoading(false);
     }
@@ -297,19 +311,30 @@ export default function SystemStatus() {
         const [sysRes, opsRes, reqRes] = await Promise.all([
           fetch("/api/admin/system"),
           fetch(`/api/admin/ops/runtime?range=${range}`),
-          fetch(`/api/admin/ops/requests?range=${range === "1h" ? "24h" : range}`),
+          fetch(`/api/admin/ops/requests?range=${range}`),
         ]);
         if (!active) return;
-        if (sysRes.ok) setInfo(await sysRes.json());
+        if (sysRes.ok) {
+          setInfo(await sysRes.json());
+        } else {
+          const j = await sysRes.json().catch(() => ({}));
+          setErr(j.error || "加载系统状态失败");
+        }
         if (opsRes.ok) {
           const j = await opsRes.json();
           setOps(j.data ?? null);
           setOpsMeta(j.meta ?? null);
+        } else {
+          setOps(null);
         }
         if (reqRes.ok) {
           const j = await reqRes.json();
           setReqData(j.data ?? null);
+        } else {
+          setReqData(null);
         }
+      } catch {
+        if (active) setErr("网络错误，无法加载运行监控数据");
       } finally {
         if (active) setLoading(false);
       }
@@ -329,8 +354,14 @@ export default function SystemStatus() {
         setMsg("已完成一次实时指标采样与告警评估");
         await loadAll(range);
       } else {
-        setErr("采样失败");
+        const j = await res.json().catch(() => ({}));
+        const errMsg = j.error || "采样失败";
+        setErr(errMsg);
+        toast(errMsg, "error");
       }
+    } catch {
+      setErr("网络错误，采样请求失败");
+      toast("网络错误，采样请求失败", "error");
     } finally {
       setBusy(false);
     }
@@ -342,24 +373,37 @@ export default function SystemStatus() {
     setMsg("");
     try {
       const res = await fetch("/api/admin/system?integrity=1");
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const errMsg = data.error || "完整性检查失败";
+        setErr(errMsg);
+        toast(errMsg, "error");
+        return;
+      }
       setInfo(data);
       setMsg(data.integrity?.ok ? "完整性检查通过" : "完整性检查发现问题");
     } catch {
       setErr("检查失败");
+      toast("完整性检查失败", "error");
     } finally {
       setBusy(false);
     }
   }
 
   async function checkpoint() {
-    if (!confirm("执行 WAL checkpoint 会把未落盘的写入合并进主库并截断 -wal 文件。继续？")) return;
+    const ok = await confirmDialog({
+      title: "触发 WAL Checkpoint",
+      message:
+        "执行 WAL checkpoint 会把未落盘的写入合并进主库并截断 -wal 文件。继续？",
+      confirmText: "继续执行",
+    });
+    if (!ok) return;
     setBusy(true);
     setErr("");
     setMsg("");
     try {
       const res = await fetch("/api/admin/system", { method: "POST" });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setMsg(`Checkpoint 完成，回收 ${formatBytes(data.freed)}`);
         await loadAll(range);
@@ -727,6 +771,11 @@ export default function SystemStatus() {
       )}
 
       {/* —— Tab 4：采集任务心跳 & 日志队列自监控 —— */}
+      {tab === "heartbeats" && !ops && (
+        <div className="mt-5 rounded-2xl border border-line bg-surface p-6 text-center text-sm text-muted">
+          未能加载采集任务与日志队列自监控数据，请点击右上角「刷新」重试。
+        </div>
+      )}
       {tab === "heartbeats" && ops && (
         <div className="mt-5 space-y-5">
           <Card title="💓 采集与后台任务心跳状态机" subtitle="优先级：timeout > failed > stale > running > healthy">

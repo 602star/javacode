@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { formatBytes } from "@/lib/format";
+import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
 type Overview = {
   current: {
@@ -74,6 +75,7 @@ function fmtTime(raw: string | null): string {
 }
 
 export default function SystemUpdates() {
+  const { confirmDialog } = useAdminFeedback();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [check, setCheck] = useState<CheckResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -116,6 +118,7 @@ export default function SystemUpdates() {
         if (controller.signal.aborted) return;
         disconnectedAt ||= Date.now();
         if ((!pendingId && !active) || Date.now() - disconnectedAt > 120000) {
+          setPendingId(null);
           setErr("无法获取更新状态，请检查服务或重新登录后刷新页面。");
           setMsg("");
           return;
@@ -159,13 +162,12 @@ export default function SystemUpdates() {
 
   async function handleApply() {
     if (!check?.latestVersion) return;
-    if (
-      !confirm(
-        `确认从 v${check.currentVersion} 更新至 v${check.latestVersion}？\n\n系统将验证签名与 SHA256，备份 SQLite 后重启。启动验证失败将回退程序，数据库不会自动还原。`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: "确认下载并更新",
+      message: `确认从 v${check.currentVersion} 更新至 v${check.latestVersion}？\n\n系统将验证签名与 SHA256，备份 SQLite 后重启。启动验证失败将回退程序，数据库不会自动还原。`,
+      confirmText: "开始更新",
+    });
+    if (!ok) return;
     setBusy(true);
     setMsg("");
     setErr("");
@@ -190,13 +192,13 @@ export default function SystemUpdates() {
   }
 
   async function handleRollback(version: string) {
-    if (
-      !confirm(
-        `确认回滚至本地版本 v${version}？\n\n注意：若新版本已执行过不可逆的数据库结构变更，请先确认备份。确认继续？`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: "确认回滚版本",
+      message: `确认回滚至本地版本 v${version}？\n\n注意：若新版本已执行过不可逆的数据库结构变更，请先确认备份。确认继续？`,
+      danger: true,
+      confirmText: "确认回滚",
+    });
+    if (!ok) return;
     setBusy(true);
     setMsg("");
     setErr("");
@@ -221,9 +223,14 @@ export default function SystemUpdates() {
   }
 
   async function handleRestart() {
-    if (!confirm("确认重启服务？重启期间网站将短暂中断数秒（需配合 Docker restart: unless-stopped）。")) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: "确认重启服务",
+      message:
+        "确认重启服务？重启期间网站将短暂中断数秒（需配合 Docker restart: unless-stopped）。",
+      danger: true,
+      confirmText: "确认重启",
+    });
+    if (!ok) return;
     setBusy(true);
     setMsg("");
     setErr("");

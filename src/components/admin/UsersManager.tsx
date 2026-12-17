@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
@@ -27,32 +27,60 @@ type UserRow = {
 export default function UsersManager() {
   const { toast, confirmDialog } = useAdminFeedback();
   const [users, setUsers] = useState<UserRow[]>([]);
-  const [q, setQ] = useState(() => readUrlParam("q"));
-  const [query, setQuery] = useState(() => readUrlParam("q"));
-  const [status, setStatus] = useState(() => readUrlParam("status"));
-  const [hasGrant, setHasGrant] = useState(() => readUrlParam("hasGrant"));
-  const [sort, setSort] = useState(() => readUrlParam("sort"));
-  const [from, setFrom] = useState(() => readUrlParam("from"));
-  const [to, setTo] = useState(() => readUrlParam("to"));
-  const [page, setPage] = useState(() => readUrlInt("page", 1));
-  const [pageSize, setPageSize] = useState(() => readUrlInt("pageSize", 20));
+  const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("");
+  const [hasGrant, setHasGrant] = useState("");
+  const [sort, setSort] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [hydrated, setHydrated] = useState(false);
   const [total, setTotal] = useState(0);
+  const [loadError, setLoadError] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [rowBusyId, setRowBusyId] = useState<number | null>(null);
 
-  useSyncUrlParams({
-    q: query,
-    status,
-    hasGrant,
-    sort,
-    from,
-    to,
-    page,
-    pageSize,
-  });
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const initialQ = readUrlParam("q");
+      setQ(initialQ);
+      setQuery(initialQ);
+      setStatus(readUrlParam("status"));
+      setHasGrant(readUrlParam("hasGrant"));
+      setSort(readUrlParam("sort"));
+      setFrom(readUrlParam("from"));
+      setTo(readUrlParam("to"));
+      setPage(readUrlInt("page", 1));
+      setPageSize(readUrlInt("pageSize", 20));
+      setHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useSyncUrlParams(
+    {
+      q: query,
+      status,
+      hasGrant,
+      sort,
+      from,
+      to,
+      page,
+      pageSize,
+    },
+    hydrated
+  );
 
   const { loading, refresh: load } = useFetchOnMount(
     async () => {
+      if (!hydrated) return null;
       const params = new URLSearchParams();
       if (query) params.set("q", query);
       if (status) params.set("status", status);
@@ -62,11 +90,25 @@ export default function UsersManager() {
       if (to) params.set("to", to);
       params.set("page", String(page));
       params.set("pageSize", String(pageSize));
-      const res = await fetch(`/api/admin/users?${params.toString()}`);
-      return await res.json();
+      try {
+        const res = await fetch(`/api/admin/users?${params.toString()}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { __error: data.error || `加载用户列表失败（HTTP ${res.status}）` };
+        }
+        return data;
+      } catch {
+        return { __error: "网络错误，无法加载用户列表" };
+      }
     },
-    [query, status, hasGrant, sort, from, to, page, pageSize],
-    (data: { users?: unknown[]; total?: number }) => {
+    [hydrated, query, status, hasGrant, sort, from, to, page, pageSize],
+    (data: { __error?: string; users?: unknown[]; total?: number } | null) => {
+      if (!data) return;
+      if (data.__error) {
+        setLoadError(data.__error);
+        return;
+      }
+      setLoadError("");
       setUsers((data.users as UserRow[]) || []);
       setTotal(data.total || 0);
       setSelectedIds([]);
@@ -107,6 +149,8 @@ export default function UsersManager() {
       } else {
         toast(d.error || "批量操作失败", "error");
       }
+    } catch {
+      toast("网络错误，批量操作失败", "error");
     } finally {
       setBulkBusy(false);
     }
@@ -122,18 +166,25 @@ export default function UsersManager() {
       confirmText: label,
     });
     if (!ok) return;
-    const res = await fetch(`/api/admin/users/${u.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: next }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      toast(data.error || `${label}失败，请重试`, "error");
-      return;
+    setRowBusyId(u.id);
+    try {
+      const res = await fetch(`/api/admin/users/${u.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: next }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || `${label}失败，请重试`, "error");
+        return;
+      }
+      toast(`已${label}用户「${u.email}」`);
+      load();
+    } catch {
+      toast(`网络错误，${label}失败`, "error");
+    } finally {
+      setRowBusyId(null);
     }
-    toast(`已${label}用户「${u.email}」`);
-    load();
   }
 
   async function remove(u: UserRow) {
@@ -144,14 +195,21 @@ export default function UsersManager() {
       confirmText: "删除",
     });
     if (!ok) return;
-    const res = await fetch(`/api/admin/users/${u.id}`, { method: "DELETE" });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      toast(data.error || "删除失败，请重试", "error");
-      return;
+    setRowBusyId(u.id);
+    try {
+      const res = await fetch(`/api/admin/users/${u.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || "删除失败，请重试", "error");
+        return;
+      }
+      toast(`已删除用户「${u.email}」`);
+      load();
+    } catch {
+      toast("网络错误，删除失败", "error");
+    } finally {
+      setRowBusyId(null);
     }
-    toast(`已删除用户「${u.email}」`);
-    load();
   }
   const exportParams = new URLSearchParams({ export: "csv" });
   if (query) exportParams.set("q", query);
@@ -160,7 +218,7 @@ export default function UsersManager() {
   if (from) exportParams.set("from", from);
   if (to) exportParams.set("to", to);
 
-  const hasFilters = Boolean(query || status || hasGrant || from || to);
+  const hasFilters = Boolean(query || status || hasGrant || sort || from || to);
 
   return (
     <div>
@@ -177,7 +235,7 @@ export default function UsersManager() {
             setPage(1);
             setQuery(q.trim());
           }}
-          className="flex items-center gap-2"
+          className="flex flex-wrap items-center gap-2"
         >
           <select
             value={status}
@@ -258,6 +316,7 @@ export default function UsersManager() {
               setQuery("");
               setStatus("");
               setHasGrant("");
+              setSort("");
               setFrom("");
               setTo("");
               setPage(1);
@@ -293,6 +352,19 @@ export default function UsersManager() {
         </div>
       )}
 
+      {loadError && (
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-600">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={load}
+            className="shrink-0 rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
+          >
+            重试
+          </button>
+        </div>
+      )}
+
       <div className="mt-4 overflow-x-auto rounded-2xl border border-line bg-surface">
         <table className="w-full min-w-[820px] text-sm">
           <thead>
@@ -321,7 +393,7 @@ export default function UsersManager() {
             </tr>
           </thead>
           <tbody>
-            {loading ? (
+            {loading || !hydrated ? (
               <tr>
                 <td colSpan={7} className="px-4 py-10 text-center text-muted">
                   加载中...
@@ -389,13 +461,15 @@ export default function UsersManager() {
                       </Link>
                       <button
                         onClick={() => toggleStatus(u)}
-                        className="text-sm text-ink-soft hover:text-primary hover:underline"
+                        disabled={rowBusyId === u.id || bulkBusy}
+                        className="text-sm text-ink-soft hover:text-primary hover:underline disabled:opacity-40"
                       >
                         {u.status === "active" ? "禁用" : "启用"}
                       </button>
                       <button
                         onClick={() => remove(u)}
-                        className="text-sm text-red-500 hover:underline"
+                        disabled={rowBusyId === u.id || bulkBusy}
+                        className="text-sm text-red-500 hover:underline disabled:opacity-40"
                       >
                         删除
                       </button>

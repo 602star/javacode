@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import DateRangeFilter from "@/components/admin/DateRangeFilter";
 import AdminPagination from "@/components/admin/AdminPagination";
@@ -34,30 +34,57 @@ const RESULT_LABEL: Record<string, string> = {
 export default function DownloadsTable() {
   const [logs, setLogs] = useState<DownloadRow[]>([]);
   const [projects, setProjects] = useState<Array<{ id: string; title: string }>>([]);
-  const [result, setResult] = useState(() => readUrlParam("result"));
-  const [projectId, setProjectId] = useState(() => readUrlParam("projectId"));
-  const [channel, setChannel] = useState(() => readUrlParam("channel"));
-  const [from, setFrom] = useState(() => readUrlParam("from"));
-  const [to, setTo] = useState(() => readUrlParam("to"));
-  const [q, setQ] = useState(() => readUrlParam("q"));
-  const [query, setQuery] = useState(() => readUrlParam("q"));
-  const [page, setPage] = useState(() => readUrlInt("page", 1));
-  const [pageSize, setPageSize] = useState(() => readUrlInt("pageSize", 20));
+  const [result, setResult] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const [channel, setChannel] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE);
+  const [hydrated, setHydrated] = useState(false);
   const [total, setTotal] = useState(0);
+  const [loadError, setLoadError] = useState("");
 
-  useSyncUrlParams({
-    result,
-    projectId,
-    channel,
-    from,
-    to,
-    q: query,
-    page,
-    pageSize,
-  });
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const initialQ = readUrlParam("q");
+      setResult(readUrlParam("result"));
+      setProjectId(readUrlParam("projectId"));
+      setChannel(readUrlParam("channel"));
+      setFrom(readUrlParam("from"));
+      setTo(readUrlParam("to"));
+      setQ(initialQ);
+      setQuery(initialQ);
+      setPage(readUrlInt("page", 1));
+      setPageSize(readUrlInt("pageSize", PAGE_SIZE));
+      setHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const { loading } = useFetchOnMount(
+  useSyncUrlParams(
+    {
+      result,
+      projectId,
+      channel,
+      from,
+      to,
+      q: query,
+      page,
+      pageSize,
+    },
+    hydrated
+  );
+
+  const { loading, refresh } = useFetchOnMount(
     async () => {
+      if (!hydrated) return null;
       const params = new URLSearchParams();
       if (result) params.set("result", result);
       if (projectId) params.set("projectId", projectId);
@@ -67,15 +94,32 @@ export default function DownloadsTable() {
       if (query) params.set("q", query);
       params.set("page", String(page));
       params.set("pageSize", String(pageSize));
-      const res = await fetch(`/api/admin/downloads?${params.toString()}`);
-      return await res.json();
+      try {
+        const res = await fetch(`/api/admin/downloads?${params.toString()}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { __error: data.error || `加载下载记录失败（HTTP ${res.status}）` };
+        }
+        return data;
+      } catch {
+        return { __error: "网络错误，无法加载下载记录" };
+      }
     },
-    [result, projectId, channel, from, to, query, page, pageSize],
-    (data: {
-      logs?: unknown[];
-      total?: number;
-      projects?: Array<{ id: string; title: string }>;
-    }) => {
+    [hydrated, result, projectId, channel, from, to, query, page, pageSize],
+    (
+      data: {
+        __error?: string;
+        logs?: unknown[];
+        total?: number;
+        projects?: Array<{ id: string; title: string }>;
+      } | null
+    ) => {
+      if (!data) return;
+      if (data.__error) {
+        setLoadError(data.__error);
+        return;
+      }
+      setLoadError("");
       setLogs((data.logs as DownloadRow[]) || []);
       setTotal(data.total || 0);
       if (data.projects) setProjects(data.projects);
@@ -219,6 +263,19 @@ export default function DownloadsTable() {
         />
       </div>
 
+      {loadError && (
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-600">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={refresh}
+            className="shrink-0 rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
+          >
+            重试
+          </button>
+        </div>
+      )}
+
       <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-surface">
         <table className="w-full min-w-[860px] text-sm">
           <thead>
@@ -232,7 +289,7 @@ export default function DownloadsTable() {
             </tr>
           </thead>
           <tbody>
-            {loading ? (
+            {loading || !hydrated ? (
               <tr>
                 <td colSpan={6} className="px-4 py-10 text-center text-muted">
                   加载中...

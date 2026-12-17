@@ -120,16 +120,18 @@ export default function RedeemLookup() {
 
       {open && (
         <div className="mt-4 border-t border-line pt-4">
-          <div className="flex gap-2">
+          <div role="tablist" aria-label="找回方式" className="flex gap-2">
             <button
               type="button"
+              role="tab"
+              aria-selected={mode === "code_email"}
               onClick={() => {
                 setMode("code_email");
                 setError("");
                 setItems(null);
                 setOrders(null);
               }}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
                 mode === "code_email"
                   ? "bg-primary text-white"
                   : "border border-line text-ink-soft hover:border-primary"
@@ -139,13 +141,15 @@ export default function RedeemLookup() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={mode === "order"}
               onClick={() => {
                 setMode("order");
                 setError("");
                 setItems(null);
                 setOrders(null);
               }}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
                 mode === "order"
                   ? "bg-primary text-white"
                   : "border border-line text-ink-soft hover:border-primary"

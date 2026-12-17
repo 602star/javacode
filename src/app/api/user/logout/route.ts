@@ -5,6 +5,18 @@ import { isSecureRequest } from "@/lib/cookie-secure";
 
 export async function POST(req: NextRequest) {
   const res = NextResponse.json({ ok: true });
-  res.cookies.set(USER_COOKIE, "", userCookieOptions(0, isSecureRequest(req)));
+  const secure = isSecureRequest(req);
+  res.cookies.set(USER_COOKIE, "", userCookieOptions(0, secure));
+  for (const c of req.cookies.getAll()) {
+    if (c.name.startsWith("grant_")) {
+      res.cookies.set(c.name, "", {
+        httpOnly: true,
+        secure,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 0,
+      });
+    }
+  }
   return res;
 }

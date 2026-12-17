@@ -230,6 +230,9 @@ export default async function AccountPage({
         <div className="mt-10 rounded-2xl border border-dashed border-line-strong py-16 text-center">
           <div className="font-display text-4xl text-muted">📦</div>
           <p className="mt-3 text-ink-soft">还没有兑换记录</p>
+          <p className="mt-2 text-xs text-muted">
+            如果此前未登录时使用过兑换码，可点击上方「🔑 认领历史兑换码」将订单绑定到当前账号。
+          </p>
           <Link
             href="/redeem"
             className="mt-4 inline-block rounded-lg border border-line px-5 py-2.5 text-sm font-medium text-ink transition-colors hover:border-primary hover:text-primary"
@@ -289,6 +292,7 @@ export default async function AccountPage({
                 } as const)
               : baseState;
             const latestRenewal = renewalStatusMap.get(g.id);
+            const hasPendingRenewal = latestRenewal?.status === "pending";
             const grantIssues = issuesByGrant.get(g.id) ?? [];
             const hasDeliveryDetail = Boolean(
               state.ok &&
@@ -402,53 +406,110 @@ export default async function AccountPage({
                       {/* 站内托管文件按钮 */}
                       {files.length > 0 && (
                         <div className="flex flex-wrap gap-2">
-                          {files.map((f, i) => (
-                            <a
-                              key={`${f.path}-${i}`}
-                              href={`/api/download/${g.token}?channel=file&index=${i}`}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3 py-1.5 font-semibold text-white transition-colors hover:opacity-90"
-                            >
-                              <span>⬇ {f.label}</span>
-                              {f.size ? (
-                                <span className="font-normal text-white/80">
-                                  ({formatFileSize(f.size)})
+                          {files.map((f, i) => {
+                            const used = getItemUsed(`file:${f.path}`);
+                            const exhausted =
+                              g.max_downloads > 0 && used >= g.max_downloads;
+                            const remaining =
+                              g.max_downloads > 0
+                                ? Math.max(0, g.max_downloads - used)
+                                : null;
+                            if (exhausted) {
+                              return (
+                                <span
+                                  key={`${f.path}-${i}`}
+                                  aria-disabled="true"
+                                  className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-medium text-amber-800"
+                                >
+                                  <span>
+                                    🚫 {f.label}（已达上限 {used}/{g.max_downloads}）
+                                  </span>
+                                  {f.size ? (
+                                    <span className="font-normal text-amber-700/80">
+                                      ({formatFileSize(f.size)})
+                                    </span>
+                                  ) : null}
                                 </span>
-                              ) : null}
-                            </a>
-                          ))}
+                              );
+                            }
+                            return (
+                              <a
+                                key={`${f.path}-${i}`}
+                                href={`/api/download/${g.token}?channel=file&index=${i}`}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3 py-1.5 font-semibold text-white transition-colors hover:opacity-90"
+                              >
+                                <span>⬇ {f.label}</span>
+                                {f.size ? (
+                                  <span className="font-normal text-white/80">
+                                    ({formatFileSize(f.size)})
+                                  </span>
+                                ) : null}
+                                {remaining !== null && (
+                                  <span className="rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-normal">
+                                    余 {remaining}/{g.max_downloads}
+                                  </span>
+                                )}
+                              </a>
+                            );
+                          })}
                         </div>
                       )}
 
                       {/* 外链渠道按钮与各自提取码 */}
                       {links.length > 0 && (
                         <div className="space-y-1.5">
-                          {links.map((l, i) => (
-                            <div
-                              key={`${l.url}-${i}`}
-                              className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5"
-                            >
-                              <a
-                                href={`/api/download/${g.token}?channel=link&index=${i}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="rounded bg-primary px-2.5 py-1 font-semibold text-white transition-colors hover:bg-primary-hover"
+                          {links.map((l, i) => {
+                            const used = getItemUsed(`link:${l.url}`);
+                            const exhausted =
+                              g.max_downloads > 0 && used >= g.max_downloads;
+                            const remaining =
+                              g.max_downloads > 0
+                                ? Math.max(0, g.max_downloads - used)
+                                : null;
+                            return (
+                              <div
+                                key={`${l.url}-${i}`}
+                                className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5"
                               >
-                                🔗 {l.label}
-                              </a>
-                              {l.code && (
-                                <span className="inline-flex items-center gap-1.5">
-                                  <span className="text-muted">提取码：</span>
-                                  <span className="font-mono font-semibold text-ink">
-                                    {l.code}
+                                {exhausted ? (
+                                  <span
+                                    aria-disabled="true"
+                                    className="cursor-not-allowed rounded border border-amber-300 bg-amber-50 px-2.5 py-1 font-semibold text-amber-800"
+                                  >
+                                    🚫 {l.label}（已达上限 {used}/{g.max_downloads}）
                                   </span>
-                                  <CopyButton text={l.code} />
-                                </span>
-                              )}
-                              {l.note && (
-                                <span className="text-muted">{l.note}</span>
-                              )}
-                            </div>
-                          ))}
+                                ) : (
+                                  <>
+                                    <a
+                                      href={`/api/download/${g.token}?channel=link&index=${i}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="rounded bg-primary px-2.5 py-1 font-semibold text-white transition-colors hover:bg-primary-hover"
+                                    >
+                                      🔗 {l.label}
+                                    </a>
+                                    {remaining !== null && (
+                                      <span className="text-[11px] text-muted">
+                                        余 {remaining}/{g.max_downloads} 次
+                                      </span>
+                                    )}
+                                  </>
+                                )}
+                                {l.code && (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span className="text-muted">提取码：</span>
+                                    <span className="font-mono font-semibold text-ink">
+                                      {l.code}
+                                    </span>
+                                    <CopyButton text={l.code} />
+                                  </span>
+                                )}
+                                {l.note && (
+                                  <span className="text-muted">{l.note}</span>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
 
@@ -472,7 +533,7 @@ export default async function AccountPage({
                   {!state.ok && (
                     <div className="mt-2 space-y-2">
                       <p className="text-xs text-amber-700">{state.message}</p>
-                      {state.reason !== "revoked" && (
+                      {state.reason !== "revoked" && !hasPendingRenewal && (
                         <RenewalRequestButton
                           grantId={g.id}
                           defaultOpen={renewToken === g.token}
@@ -480,19 +541,21 @@ export default async function AccountPage({
                       )}
                     </div>
                   )}
-                  {state.ok && (renewToken === g.token || anyChannelExhausted) && (
-                    <div className="mt-2">
-                      {anyChannelExhausted && (
-                        <p className="mb-1 text-xs text-amber-700">
-                          部分文件/渠道下载次数已用完，可提交申请重置次数。
-                        </p>
-                      )}
-                      <RenewalRequestButton
-                        grantId={g.id}
-                        defaultOpen={renewToken === g.token}
-                      />
-                    </div>
-                  )}
+                  {state.ok &&
+                    (renewToken === g.token || anyChannelExhausted) &&
+                    !hasPendingRenewal && (
+                      <div className="mt-2">
+                        {anyChannelExhausted && (
+                          <p className="mb-1 text-xs text-amber-700">
+                            部分文件/渠道下载次数已用完，可提交申请重置次数。
+                          </p>
+                        )}
+                        <RenewalRequestButton
+                          grantId={g.id}
+                          defaultOpen={renewToken === g.token}
+                        />
+                      </div>
+                    )}
 
                   {grantIssues.length > 0 && (
                     <div className="mt-3 space-y-2 rounded-xl border border-line bg-bg/70 p-3 text-xs">

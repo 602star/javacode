@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import Link from "next/link";
 
 /**
  * 全局错误边界（根布局下）。
@@ -34,12 +35,20 @@ export default function Error({
           错误编号：{error.digest}
         </p>
       )}
-      <button
-        onClick={reset}
-        className="mt-6 rounded-lg bg-primary px-6 py-3 font-semibold text-white transition-colors hover:bg-primary-hover"
-      >
-        重试
-      </button>
+      <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <button
+          onClick={reset}
+          className="rounded-lg bg-primary px-6 py-3 font-semibold text-white transition-colors hover:bg-primary-hover"
+        >
+          重试
+        </button>
+        <Link
+          href="/"
+          className="rounded-lg border border-line bg-surface px-6 py-3 font-semibold text-ink transition-colors hover:border-primary hover:text-primary"
+        >
+          返回首页
+        </Link>
+      </div>
     </div>
   );
 }
