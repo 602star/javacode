@@ -56,9 +56,26 @@ export async function createDbBackup(prefix = "app"): Promise<{
   const dir = backupsDir();
   fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
 
-  const name = `${prefix}-${formatStamp(new Date())}.db`;
-  const dest = path.join(dir, name);
-  await getDb().backup(dest);
+  const stamp = formatStamp(new Date());
+  let name = `${prefix}-${stamp}.db`;
+  let dest = path.join(dir, name);
+  if (fs.existsSync(/*turbopackIgnore: true*/ dest)) {
+    const suffix = Math.random().toString(36).slice(2, 6);
+    name = `${prefix}-${stamp}-${suffix}.db`;
+    dest = path.join(dir, name);
+  }
+  const partial = `${dest}.partial`;
+  try {
+    await getDb().backup(partial);
+    fs.renameSync(/*turbopackIgnore: true*/ partial, dest);
+  } catch (err) {
+    try {
+      fs.unlinkSync(/*turbopackIgnore: true*/ partial);
+    } catch {
+      /* ignore cleanup error */
+    }
+    throw err;
+  }
   const stat = fs.statSync(/*turbopackIgnore: true*/ dest);
   const pruned = pruneOldBackups();
 

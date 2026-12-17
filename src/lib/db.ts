@@ -649,6 +649,9 @@ function migrate(db: Database.Database) {
     "retry_count INTEGER NOT NULL DEFAULT 0"
   );
   ensureColumn(db, "email_outbox", "next_retry_at", "next_retry_at TEXT");
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_email_retry ON email_outbox(status, next_retry_at);"
+  );
 
   // 预置 3 个常用邮件模板（仅在空表时写入）
   const tplCount = (

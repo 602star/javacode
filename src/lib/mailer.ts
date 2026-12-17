@@ -159,12 +159,15 @@ export async function sendMail(
   }
 
   try {
-    // nodemailer 不认识自定义的 ignoreSsl 字段，发送前剥离
-    const transportOptions: Omit<SmtpConfig, "ignoreSsl"> = {
+    // nodemailer 不认识自定义的 ignoreSsl 字段，发送前剥离，并补齐显式超时防阻塞
+    const transportOptions = {
       host: cfg.host,
       port: cfg.port,
       secure: cfg.secure,
       auth: cfg.auth,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
       ...(cfg.tls ? { tls: cfg.tls } : {}),
     };
     const transporter = nodemailer.createTransport(transportOptions);
@@ -196,18 +199,22 @@ export async function sendMail(
 
 const MAX_AUTO_RETRY = 3;
 const RETRY_DELAY_MINUTES = [2, 10, 30];
+const inFlightOutboxIds = new Set<number>();
 
-/** 重新发送发件箱中的已有邮件（原地更新状态与错误信息） */
+/** 重新发送发件箱中的已有邮件（原地更新状态与错误信息，防并发重复发信） */
 export async function resendOutboxEmail(
   id: number
 ): Promise<
   | { ok: true; status: "sent" }
   | { ok: false; status: "not_found" | "skipped" | "failed"; error: string }
 > {
+  if (inFlightOutboxIds.has(id)) {
+    return { ok: false, status: "skipped", error: "该邮件正在发送中，请勿重复提交" };
+  }
   const db = getDb();
   const row = db
     .prepare(
-      "SELECT id, recipient, subject, body, retry_count FROM email_outbox WHERE id = ?"
+      "SELECT id, recipient, subject, body, status, retry_count FROM email_outbox WHERE id = ?"
     )
     .get(id) as
     | {
@@ -215,11 +222,15 @@ export async function resendOutboxEmail(
         recipient: string;
         subject: string;
         body: string;
+        status: string;
         retry_count: number;
       }
     | undefined;
   if (!row) {
     return { ok: false, status: "not_found", error: "邮件记录不存在" };
+  }
+  if (row.status === "sent") {
+    return { ok: true, status: "sent" };
   }
 
   const cfg = smtpConfig();
@@ -231,12 +242,21 @@ export async function resendOutboxEmail(
     return { ok: false, status: "skipped", error: errMsg };
   }
 
+  inFlightOutboxIds.add(id);
+  // 发信前先原子顺延 next_retry_at，防止定时器重叠或跨实例重复捞取同一封
+  db.prepare(
+    "UPDATE email_outbox SET next_retry_at = datetime('now','localtime','+5 minutes') WHERE id = ? AND status != 'sent'"
+  ).run(id);
+
   try {
-    const transportOptions: Omit<SmtpConfig, "ignoreSsl"> = {
+    const transportOptions = {
       host: cfg.host,
       port: cfg.port,
       secure: cfg.secure,
       auth: cfg.auth,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
       ...(cfg.tls ? { tls: cfg.tls } : {}),
     };
     const transporter = nodemailer.createTransport(transportOptions);
@@ -275,6 +295,8 @@ export async function resendOutboxEmail(
       ).run(errMsg, nextRetryCount, id);
     }
     return { ok: false, status: "failed", error: errMsg };
+  } finally {
+    inFlightOutboxIds.delete(id);
   }
 }
 

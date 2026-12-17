@@ -58,14 +58,19 @@ export async function GET() {
   const backups = entries
     .filter((name) => name.endsWith(".db") && /^[\w.-]+$/.test(name))
     .map((name) => {
-      const full = path.join(dir, name);
-      const stat = fs.statSync(/*turbopackIgnore: true*/ full);
-      return {
-        name,
-        sizeBytes: stat.size,
-        createdAt: stat.mtime.toISOString(),
-      };
+      try {
+        const full = path.join(dir, name);
+        const stat = fs.statSync(/*turbopackIgnore: true*/ full);
+        return {
+          name,
+          sizeBytes: stat.size,
+          createdAt: stat.mtime.toISOString(),
+        };
+      } catch {
+        return null;
+      }
     })
+    .filter((item): item is { name: string; sizeBytes: number; createdAt: string } => item !== null)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return NextResponse.json({ backups, diskUsage });

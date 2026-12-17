@@ -156,8 +156,7 @@ export function startObservabilityCollector(): void {
   }, OBS_CONFIG.samplingIntervalSec * 1000);
   if (typeof g.__obsMainTimer.unref === "function") g.__obsMainTimer.unref();
 
-  // 每 6 小时执行一次分批保留清理与每日自动在线备份（记入 task_runs）
-  g.__obsCleanupTimer = setInterval(() => {
+  const runDailyMaintenanceCycle = () => {
     void runJob(
       {
         jobKey: "retention_cleanup",
@@ -185,7 +184,14 @@ export function startObservabilityCollector(): void {
       },
       () => runDailyAutoLinkCheckIfDue()
     );
-  }, 6 * 3600 * 1000);
+  };
+
+  // 启动后延迟 2 分钟做一次幂等检查（防止频繁重启间隔 <6 小时导致每日任务永不触发）
+  const bootMaintenanceTimer = setTimeout(runDailyMaintenanceCycle, 2 * 60 * 1000);
+  if (typeof bootMaintenanceTimer.unref === "function") bootMaintenanceTimer.unref();
+
+  // 每 6 小时执行一次分批保留清理、每日自动在线备份与外链巡检（记入 task_runs）
+  g.__obsCleanupTimer = setInterval(runDailyMaintenanceCycle, 6 * 3600 * 1000);
   if (typeof g.__obsCleanupTimer.unref === "function") g.__obsCleanupTimer.unref();
 
   const handleExit = () => {

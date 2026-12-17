@@ -86,6 +86,7 @@ export async function PATCH(
   ).run(nextStatus, adminNote, isHandled ? session.username : null, isHandled ? 1 : 0, issueId);
 
   let mailSent = false;
+  let mailStatus: "sent" | "failed" | "skipped" | undefined;
   if (body.notifyUser && row.email) {
     const settings = getSettings();
     const projectLabel = row.project_title || row.project_id;
@@ -96,7 +97,7 @@ export async function PATCH(
         : nextStatus === "closed"
           ? "已关闭"
           : "处理中";
-    await sendMail({
+    mailStatus = await sendMail({
       to: row.email,
       subject: `【${settings.site_name}】你的售后反馈${statusLabel}：${projectLabel}`,
       text: [
@@ -110,8 +111,8 @@ export async function PATCH(
       ]
         .filter((line) => line !== undefined)
         .join("\n"),
-    }).catch(() => {});
-    mailSent = true;
+    }).catch(() => "failed" as const);
+    mailSent = mailStatus === "sent";
   }
 
   logAdmin(
@@ -122,7 +123,7 @@ export async function PATCH(
     getClientIp(req)
   );
 
-  return NextResponse.json({ ok: true, mailSent });
+  return NextResponse.json({ ok: true, mailSent, ...(mailStatus ? { mailStatus } : {}) });
 }
 
 export async function DELETE(
