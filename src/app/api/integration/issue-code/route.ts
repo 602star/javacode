@@ -142,19 +142,21 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // 优先领取未发出（issued_order_no IS NULL）、未使用、未过期的存量码
+      // 优先领取未发出（issued_order_no IS NULL）、未使用、未过期且类型匹配的存量码
+      const targetCodeType = isAny ? "any" : "single";
       const picked = db
         .prepare(
           `SELECT id, code, note
              FROM redeem_codes
             WHERE project_id = ?
+              AND COALESCE(code_type, 'single') = ?
               AND status = 'unused'
               AND issued_order_no IS NULL
               AND (expires_at IS NULL OR expires_at > datetime('now','localtime'))
             ORDER BY id ASC
             LIMIT ?`
         )
-        .all(projectId, count) as Array<{ id: number; code: string; note: string | null }>;
+        .all(projectId, targetCodeType, count) as Array<{ id: number; code: string; note: string | null }>;
 
       const codes: string[] = [];
       const markStmt = db.prepare(

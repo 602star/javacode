@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getUserSession, userUnauthorized } from "@/lib/user-auth";
 import { listFavoriteProjects, toggleFavorite } from "@/lib/favorites";
 import { getDb } from "@/lib/db";
+import { PUBLIC_PUBLISHED_WHERE } from "@/lib/projects";
 
 export async function GET() {
   const user = await getUserSession();
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest) {
   }
 
   const exists = getDb()
-    .prepare("SELECT id FROM projects WHERE id = ? AND status = 'published' AND deleted_at IS NULL")
+    .prepare(`SELECT id FROM projects WHERE id = ? AND ${PUBLIC_PUBLISHED_WHERE}`)
     .get(projectId);
   if (!exists) {
     return NextResponse.json({ error: "项目不存在" }, { status: 404 });

@@ -1,4 +1,10 @@
 import { getDb } from "./db";
+import { PUBLIC_PUBLISHED_WHERE } from "./projects";
+
+const PUBLIC_PUBLISHED_WHERE_P = PUBLIC_PUBLISHED_WHERE.replace(
+  /\b(status|deleted_at|publish_at)\b/g,
+  "p.$1"
+);
 
 export type FavoriteProjectRow = {
   project_id: string;
@@ -45,7 +51,7 @@ export function listFavoriteProjects(userId: number): FavoriteProjectRow[] {
               p.title, p.summary, p.cover, p.price, p.category, p.updated_at
          FROM user_favorites f
          JOIN projects p ON p.id = f.project_id
-        WHERE f.user_id = ? AND p.status = 'published'
+        WHERE f.user_id = ? AND ${PUBLIC_PUBLISHED_WHERE_P}
         ORDER BY f.created_at DESC`
     )
     .all(userId) as FavoriteProjectRow[];

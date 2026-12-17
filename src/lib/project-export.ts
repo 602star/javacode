@@ -113,12 +113,12 @@ export function exportProjectPackage(opts?: {
     ids.length > 0
       ? db
           .prepare(
-            `SELECT * FROM projects WHERE id IN (${ids.map(() => "?").join(",")})
+            `SELECT * FROM projects WHERE id IN (${ids.map(() => "?").join(",")}) AND deleted_at IS NULL
              ORDER BY updated_at DESC`
           )
           .all(...ids)
       : db
-          .prepare("SELECT * FROM projects ORDER BY updated_at DESC")
+          .prepare("SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY updated_at DESC")
           .all()
   ) as Row[];
 

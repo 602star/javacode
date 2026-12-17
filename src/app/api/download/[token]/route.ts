@@ -202,7 +202,8 @@ function isValidContinuation(
   startByte: number,
   ip: string | null,
   chunkBytes: number,
-  fileSize: number
+  fileSize: number,
+  consumeQuota = true
 ): boolean {
   if (startByte <= 0) return false;
   if (grant.revoked) return false;
@@ -212,9 +213,10 @@ function isValidContinuation(
   if (!state.ok) return false;
 
   const itemRec = getItemDownloadRecord(grant.id, itemKey);
-  const lastAt = itemRec?.last_download_at ?? grant.last_download_at;
-  const count = itemRec?.download_count ?? grant.download_count;
-  if (count <= 0 || !lastAt) return false;
+  if (!itemRec || !itemRec.last_download_at || itemRec.download_count <= 0) {
+    return false;
+  }
+  const lastAt = itemRec.last_download_at;
 
   // SQLite localtime 格式 "YYYY-MM-DD HH:MM:SS" 转为本地 Date
   const lastMs = Date.parse(lastAt.replace(" ", "T"));
@@ -235,6 +237,7 @@ function isValidContinuation(
     }
   }
 
+  if (!consumeQuota) return true;
   return consumeResumeAllowance(grant.id, itemKey, ip, chunkBytes, fileSize);
 }
 
@@ -276,8 +279,13 @@ export async function HEAD(
   const targetFile = files[idx];
   if (!targetFile) return new NextResponse(null, { status: 404 });
 
-  const itemRec = getItemDownloadRecord(grant.id, `file:${targetFile.path}`);
-  if (grant.max_downloads > 0 && (itemRec?.download_count ?? 0) >= grant.max_downloads) {
+  const itemKey = `file:${targetFile.path}`;
+  const itemRec = getItemDownloadRecord(grant.id, itemKey);
+  if (
+    grant.max_downloads > 0 &&
+    (itemRec?.download_count ?? 0) >= grant.max_downloads &&
+    !isValidContinuation(grant, itemKey, 1, ip, 0, 0, false)
+  ) {
     return new NextResponse(null, { status: 403 });
   }
 

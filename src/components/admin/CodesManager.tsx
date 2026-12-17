@@ -99,18 +99,6 @@ export default function CodesManager({
   const [pageSize, setPageSize] = useState(() => readUrlInt("pageSize", 20));
   const [total, setTotal] = useState(0);
 
-  useSyncUrlParams({
-    status: statusFilter,
-    issued: issuedFilter,
-    codeType: codeTypeFilter,
-    projectId: projectFilter,
-    from,
-    to,
-    q: query,
-    page,
-    pageSize,
-  });
-
   // 复制反馈
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [bulkCopied, setBulkCopied] = useState(false);
@@ -136,6 +124,37 @@ export default function CodesManager({
   const [impText, setImpText] = useState("");
   const [impNote, setImpNote] = useState("");
   const [impExpires, setImpExpires] = useState("");
+
+  // 必须在 useSyncUrlParams 之前读取一次性深链参数（bundleId / projectIds），
+  // 否则 useSyncUrlParams 会先 replaceState 清空未声明的参数导致套餐预填失效。
+  useEffect(() => {
+    const bundleIdParam = readUrlParam("bundleId");
+    const projectIdsParam = readUrlParam("projectIds");
+    if (!bundleIdParam && !projectIdsParam) return;
+    const ids = projectIdsParam
+      ? projectIdsParam
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    setGenCodeType("bundle");
+    if (ids.length > 0) setGenBundleIds(ids);
+    if (bundleIdParam) pendingBundleIdRef.current = bundleIdParam;
+    setModalMode("generate");
+    setMsg("");
+  }, []);
+
+  useSyncUrlParams({
+    status: statusFilter,
+    issued: issuedFilter,
+    codeType: codeTypeFilter,
+    projectId: projectFilter,
+    from,
+    to,
+    q: query,
+    page,
+    pageSize,
+  });
 
   const { loading, refresh: load } = useFetchOnMount(
     async () => {
@@ -200,23 +219,6 @@ export default function CodesManager({
       }
     }
   );
-
-  useEffect(() => {
-    const bundleIdParam = readUrlParam("bundleId");
-    const projectIdsParam = readUrlParam("projectIds");
-    if (!bundleIdParam && !projectIdsParam) return;
-    const ids = projectIdsParam
-      ? projectIdsParam
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : [];
-    setGenCodeType("bundle");
-    if (ids.length > 0) setGenBundleIds(ids);
-    if (bundleIdParam) pendingBundleIdRef.current = bundleIdParam;
-    setModalMode("generate");
-    setMsg("");
-  }, []);
 
   function openModal(mode: "generate" | "import") {
     setModalMode(mode);
@@ -966,14 +968,15 @@ export default function CodesManager({
                             重置
                           </button>
                         )}
-                        {c.status !== "disabled" ? (
+                        {c.status === "unused" && (
                           <button
                             onClick={() => action(c.id, "disable")}
                             className="text-muted hover:underline"
                           >
                             禁用
                           </button>
-                        ) : (
+                        )}
+                        {c.status === "disabled" && (
                           <button
                             onClick={() => action(c.id, "enable")}
                             className="text-success hover:underline"

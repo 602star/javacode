@@ -68,7 +68,7 @@ export async function generateMetadata({
       };
     }
   }
-  return { title: `项目不存在 - ${siteName}` };
+  notFound();
 }
 
 // 交付区块：已解锁显示多渠道限时下载入口（站内托管 + 多外链网盘），未解锁提示兑换 / 登录找回
@@ -133,8 +133,8 @@ function DeliveryBlock({
             <p className="text-xs text-amber-700">{notice}</p>
             {grant && !grant.revoked && (
               <RenewalRequestButton
-                grantId={loggedIn ? grant.id : undefined}
-                token={!loggedIn ? grant.token : undefined}
+                grantId={loggedIn && grant.user_id !== null ? grant.id : undefined}
+                token={!loggedIn || grant.user_id === null ? grant.token : undefined}
               />
             )}
           </div>
@@ -369,8 +369,8 @@ function DeliveryBlock({
             部分或全部文件/渠道下载次数已用完，可提交申请重置次数。
           </p>
           <RenewalRequestButton
-            grantId={loggedIn ? grant.id : undefined}
-            token={!loggedIn ? grant.token : undefined}
+            grantId={loggedIn && grant.user_id !== null ? grant.id : undefined}
+            token={!loggedIn || grant.user_id === null ? grant.token : undefined}
           />
         </div>
       )}

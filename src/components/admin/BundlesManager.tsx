@@ -93,6 +93,16 @@ export default function BundlesManager() {
     );
   }, [projects, projFilter]);
 
+  const activeProjectIdSet = useMemo(
+    () => new Set(projects.map((p) => p.id)),
+    [projects]
+  );
+
+  const staleProjectIds = useMemo(
+    () => form.projectIds.filter((pid) => !activeProjectIdSet.has(pid)),
+    [form.projectIds, activeProjectIdSet]
+  );
+
   const selectedSum = useMemo(() => {
     const map = new Map(projects.map((p) => [p.id, p]));
     return form.projectIds.reduce(
@@ -176,17 +186,7 @@ export default function BundlesManager() {
     const res = await fetch(`/api/admin/bundles/${b.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: b.title,
-        subtitle: b.subtitle ?? "",
-        badge: b.badge ?? "",
-        projectIds: b.projectIds,
-        price: b.price,
-        originalPrice: b.originalPrice ?? "",
-        purchaseUrl: b.purchaseUrl ?? "",
-        sortOrder: b.sortOrder,
-        enabled: !b.enabled,
-      }),
+      body: JSON.stringify({ enabled: !b.enabled }),
     });
     if (res.ok) {
       toast(b.enabled ? "已隐藏该套餐" : "已上架该套餐", "success");
@@ -401,6 +401,27 @@ export default function BundlesManager() {
                 className="w-56 rounded-lg border border-line bg-bg px-2.5 py-1 text-xs text-ink focus:border-primary focus:outline-none"
               />
             </div>
+            {staleProjectIds.length > 0 && (
+              <div className="mb-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+                <p className="font-medium">
+                  ⚠️ 当前套餐包含 {staleProjectIds.length} 个已删除或不存在的项目，请点击移除后再保存：
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {staleProjectIds.map((pid) => (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => toggleProject(pid)}
+                      title="点击移除该已删除项目"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2 py-1 text-xs font-medium text-amber-900 transition-colors hover:border-red-400 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <span>已删除项目 #{pid}</span>
+                      <span aria-hidden="true">×</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="grid max-h-56 grid-cols-1 gap-1.5 overflow-y-auto rounded-xl border border-line bg-bg p-2.5 sm:grid-cols-2">
               {filteredProjects.map((p) => {
                 const checked = form.projectIds.includes(p.id);

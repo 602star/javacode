@@ -116,22 +116,65 @@ export async function POST(req: NextRequest) {
   const finalPath = path.join(targetDir, fileName);
   const tmpFinal = `${finalPath}.tmp-merge`;
 
+  let ws: fs.WriteStream | null = null;
   try {
-    const ws = fs.createWriteStream(/*turbopackIgnore: true*/ tmpFinal);
+    ws = fs.createWriteStream(/*turbopackIgnore: true*/ tmpFinal);
+    let wsError: Error | null = null;
+    let rejectActive: ((err: Error) => void) | null = null;
+    ws.on("error", (err) => {
+      wsError = err;
+      ws?.destroy();
+      if (rejectActive) {
+        const r = rejectActive;
+        rejectActive = null;
+        r(err);
+      }
+    });
+
     for (const p of partPaths) {
+      if (wsError) throw wsError;
       await new Promise<void>((resolve, reject) => {
         const rs = fs.createReadStream(/*turbopackIgnore: true*/ p);
-        rs.on("error", reject);
-        rs.on("end", resolve);
-        rs.pipe(ws, { end: false });
+        const fail = (err: Error) => {
+          rejectActive = null;
+          rs.destroy();
+          reject(err);
+        };
+        rejectActive = fail;
+        rs.on("error", fail);
+        rs.on("end", () => {
+          rejectActive = null;
+          if (wsError) {
+            reject(wsError);
+          } else {
+            resolve();
+          }
+        });
+        rs.pipe(ws!, { end: false });
       });
     }
+    if (wsError) throw wsError;
     await new Promise<void>((resolve, reject) => {
-      ws.on("error", reject);
-      ws.end(() => resolve());
+      rejectActive = (err) => {
+        rejectActive = null;
+        reject(err);
+      };
+      ws!.end(() => {
+        rejectActive = null;
+        if (wsError) {
+          reject(wsError);
+        } else {
+          resolve();
+        }
+      });
     });
     fs.renameSync(/*turbopackIgnore: true*/ tmpFinal, /*turbopackIgnore: true*/ finalPath);
   } catch {
+    try {
+      ws?.destroy();
+    } catch {
+      // ignore
+    }
     try {
       fs.rmSync(/*turbopackIgnore: true*/ tmpFinal, { force: true });
     } catch {
