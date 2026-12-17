@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 /**
  * 根布局级错误边界：当 error.tsx 也无法渲染（例如根布局自身出错）时兜底。
  * 必须自带 <html>/<body>，且不能依赖任何来自布局的样式上下文。
@@ -61,7 +63,7 @@ export default function GlobalError({
             >
               重试
             </button>
-            <a
+            <Link
               href="/"
               style={{
                 padding: "10px 18px",
@@ -75,7 +77,7 @@ export default function GlobalError({
               }}
             >
               返回首页
-            </a>
+            </Link>
           </div>
         </div>
       </body>

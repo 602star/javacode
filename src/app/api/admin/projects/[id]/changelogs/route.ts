@@ -14,7 +14,6 @@ export async function GET(
 ) {
   const guard = await requireOperator();
   if ("error" in guard) return guard.error;
-  const session = guard.session;
 
   const { id } = await params;
   const rows = getDb()

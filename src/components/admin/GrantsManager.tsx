@@ -46,8 +46,6 @@ type RenewalRow = {
   created_at: string;
 };
 
-const PAGE_SIZE = 20;
-
 const STATUS_LABEL: Record<string, string> = {
   active: "有效",
   revoked: "已撤销",

@@ -12,7 +12,6 @@ const MAX_PAGE_SIZE = 200;
 export async function GET(req: NextRequest) {
   const guard = await requireOperator();
   if ("error" in guard) return guard.error;
-  const session = guard.session;
 
   const db = getDb();
   const projectId = req.nextUrl.searchParams.get("projectId") || "";

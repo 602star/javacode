@@ -64,23 +64,30 @@ export default function ProjectList({
 
   // 当 URL 参数变化时（例如浏览器前进/后退或点击标签/头部链接），同步筛选状态
   useEffect(() => {
-    const sp = new URLSearchParams(searchParamsKey);
-    setTag(sp.get("tag") || "全部");
-    setCat(sp.get("cat") || "");
-    setDiff(sp.get("diff") || "");
-    setJdk(sp.get("jdk") || "");
-    setSb(sp.get("sb") || "");
-    setSelectedInfra(
-      (sp.get("infra") || "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    );
-    setQuery(sp.get("q") || "");
-    setSort(sp.get("sort") || "latest");
-    setOnlyDemo(sp.get("demo") === "1");
-    setOnlyVideo(sp.get("video") === "1");
-    setVisibleCount(PAGE_SIZE);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const sp = new URLSearchParams(searchParamsKey);
+      setTag(sp.get("tag") || "全部");
+      setCat(sp.get("cat") || "");
+      setDiff(sp.get("diff") || "");
+      setJdk(sp.get("jdk") || "");
+      setSb(sp.get("sb") || "");
+      setSelectedInfra(
+        (sp.get("infra") || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      );
+      setQuery(sp.get("q") || "");
+      setSort(sp.get("sort") || "latest");
+      setOnlyDemo(sp.get("demo") === "1");
+      setOnlyVideo(sp.get("video") === "1");
+      setVisibleCount(PAGE_SIZE);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [searchParamsKey]);
 
   // 组件卸载时清理防抖定时器

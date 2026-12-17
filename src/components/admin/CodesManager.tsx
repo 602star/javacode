@@ -50,8 +50,6 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
   disabled: { label: "已禁用", cls: "bg-red-100 text-red-600" },
 };
 
-const PAGE_SIZE = 20;
-
 function isExpired(expiresAt?: string | null): boolean {
   if (!expiresAt) return false;
   const ms = Date.parse(expiresAt.replace(" ", "T"));
@@ -137,11 +135,18 @@ export default function CodesManager({
           .map((s) => s.trim())
           .filter(Boolean)
       : [];
-    setGenCodeType("bundle");
-    if (ids.length > 0) setGenBundleIds(ids);
     if (bundleIdParam) pendingBundleIdRef.current = bundleIdParam;
-    setModalMode("generate");
-    setMsg("");
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setGenCodeType("bundle");
+      if (ids.length > 0) setGenBundleIds(ids);
+      setModalMode("generate");
+      setMsg("");
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useSyncUrlParams({

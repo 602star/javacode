@@ -122,9 +122,18 @@ export default function EmailsTable({ role = "support" }: { role?: string }) {
 
   useEffect(() => {
     if (!canManageBroadcast) return;
-    if (activeTab === "templates" || activeTab === "broadcast") {
-      void loadTemplates();
-    }
+    if (activeTab !== "templates" && activeTab !== "broadcast") return;
+    let cancelled = false;
+    fetch("/api/admin/emails/templates")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        setTemplates(data.templates || []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [activeTab, canManageBroadcast]);
 
   useEffect(() => {
@@ -146,7 +155,7 @@ export default function EmailsTable({ role = "support" }: { role?: string }) {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, audience, projectId]);
+  }, [activeTab, audience, projectId, canManageBroadcast]);
 
   async function handleResend(m: EmailRow) {
     const ok = await confirmDialog({

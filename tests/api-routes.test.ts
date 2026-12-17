@@ -22,11 +22,15 @@ const { normalizeDetail, isEmptyDetail, detailToColumn } = await import(
 const { createBundle, listBundles, updateBundle, deleteBundle } = await import(
   "../src/lib/bundles"
 );
+const { exportProjectPackage } = await import("../src/lib/project-export");
+const { toggleFavorite, listFavoriteProjects } = await import("../src/lib/favorites");
+const { createDbBackup } = await import("../src/lib/backup");
 const { redactString } = await import("../src/lib/observability/redact");
 const { proxy } = await import("../src/proxy");
 const issueCodeRoute = await import("../src/app/api/integration/issue-code/route");
 const lookupRoute = await import("../src/app/api/redeem/lookup/route");
 const forgotPwdRoute = await import("../src/app/api/user/forgot-password/route");
+const logoutRoute = await import("../src/app/api/user/logout/route");
 
 after(() => {
   resetDb();
@@ -368,5 +372,108 @@ describe("核心 API 与安全流程集成测试", () => {
 
     const del = deleteBundle(created.id);
     assert.equal(del.ok, true);
+  });
+
+  it("发卡 API 单项目发码严格隔离 code_type，不混发多项目套餐码", async () => {
+    const db = getDb();
+    const projs = db
+      .prepare(
+        "SELECT id FROM projects WHERE status = 'published' AND deleted_at IS NULL LIMIT 2"
+      )
+      .all() as Array<{ id: string }>;
+    assert.equal(projs.length, 2);
+    const [p1, p2] = projs;
+
+    // 仅为 p1 放入一张 unused 的套餐码（project_id 存首项目 p1，code_type = 'bundle'）
+    db.prepare(
+      "DELETE FROM redeem_codes WHERE project_id = ? AND status = 'unused'"
+    ).run(p1.id);
+    db.prepare(
+      `INSERT INTO redeem_codes (code, project_id, code_type, bundle_project_ids, status)
+       VALUES ('BUNDLE-ONLY-CODE', ?, 'bundle', ?, 'unused')`
+    ).run(p1.id, JSON.stringify([p1.id, p2.id]));
+
+    // 单项目发卡（autoGenerate = false）不得把套餐码发出去，应返回 409 库存不足
+    const res = await issueCodeRoute.POST(
+      new NextRequest("http://localhost:3789/api/integration/issue-code", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": "super-secret-issue-key-123456",
+        },
+        body: JSON.stringify({
+          projectId: p1.id,
+          orderNo: "ORD-NO-BUNDLE-LEAK-1",
+          autoGenerate: false,
+        }),
+      })
+    );
+    assert.equal(res.status, 409);
+
+    // 确认套餐码仍保持 unused 未被发出
+    const row = db
+      .prepare("SELECT status, issued_order_no FROM redeem_codes WHERE code = ?")
+      .get("BUNDLE-ONLY-CODE") as { status: string; issued_order_no: string | null };
+    assert.equal(row.status, "unused");
+    assert.equal(row.issued_order_no, null);
+  });
+
+  it("项目导出排除软删除项目，且收藏列表过滤软删除与未到期定时上架项目", () => {
+    const db = getDb();
+    const u = createUser("fav-guard@example.com", "StrongPass123!");
+    assert.equal(u.ok, true);
+    if (!u.ok) return;
+
+    // 分别插入一个软删除项目和一个未来定时上架项目
+    db.prepare(
+      `INSERT OR REPLACE INTO projects (id, title, summary, tags, category, status, deleted_at, updated_at)
+       VALUES ('exp-trashed', '回收站项目', '简介', '[]', 'featured', 'published', datetime('now','localtime'), '2026-12-16')`
+    ).run();
+    db.prepare(
+      `INSERT OR REPLACE INTO projects (id, title, summary, tags, category, status, publish_at, updated_at)
+       VALUES ('fav-future', '未来定时项目', '简介', '[]', 'featured', 'published', '2099-01-01 00:00:00', '2026-12-16')`
+    ).run();
+
+    // 导出包不应包含软删除项目
+    const pkg = exportProjectPackage();
+    assert.equal(
+      pkg.projects.some((p) => p.title === "回收站项目"),
+      false
+    );
+
+    // 即使库里存在收藏记录，listFavoriteProjects 也应过滤软删除和未来定时项目
+    toggleFavorite(u.user.id, "exp-trashed");
+    toggleFavorite(u.user.id, "fav-future");
+    const favs = listFavoriteProjects(u.user.id);
+    assert.equal(
+      favs.some((p) => p.project_id === "exp-trashed" || p.project_id === "fav-future"),
+      false
+    );
+  });
+
+  it("退出登录接口一并清理 grant_* 凭证 Cookie，且在线备份原子写入同秒不冲突", async () => {
+    const logoutReq = new NextRequest("http://localhost:3789/api/user/logout", {
+      method: "POST",
+      headers: {
+        cookie: "user_token=abc; grant_proj1=tok1; grant_proj2=tok2; other_cookie=keep",
+      },
+    });
+    const logoutRes = await logoutRoute.POST(logoutReq);
+    assert.equal(logoutRes.status, 200);
+    const setCookies = logoutRes.headers.getSetCookie().join("\n");
+    assert.ok(setCookies.includes("user_token=;"));
+    assert.ok(setCookies.includes("grant_proj1=;"));
+    assert.ok(setCookies.includes("grant_proj2=;"));
+    assert.equal(setCookies.includes("other_cookie="), false);
+
+    // 同秒连续两次在线备份应生成两个互不覆盖的完整文件，且不残留 .partial
+    const [b1, b2] = await Promise.all([
+      createDbBackup("test"),
+      createDbBackup("test"),
+    ]);
+    assert.notEqual(b1.name, b2.name);
+    assert.ok(b1.sizeBytes > 0 && b2.sizeBytes > 0);
+    const files = fs.readdirSync(path.join(tmpDir, "backups"));
+    assert.equal(files.some((f) => f.endsWith(".partial")), false);
   });
 });

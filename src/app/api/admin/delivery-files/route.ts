@@ -60,7 +60,6 @@ function resolveSafeDeliveryAbs(relPath: string): string | null {
 export async function GET() {
   const guard = await requireOperator();
   if ("error" in guard) return guard.error;
-  const session = guard.session;
 
   const db = getDb();
   const projects = db

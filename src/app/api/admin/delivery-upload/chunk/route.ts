@@ -211,7 +211,6 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const guard = await requireOperator();
   if ("error" in guard) return guard.error;
-  const session = guard.session;
 
   const uploadId = (req.nextUrl.searchParams.get("uploadId") ?? "")
     .trim()

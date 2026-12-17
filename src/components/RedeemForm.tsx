@@ -72,11 +72,18 @@ export default function RedeemForm({
   useEffect(() => {
     const normalized = initialCode.trim();
     if (!normalized) return;
-    setCode(normalized);
-    setSelectedProjectId(defaultProjectId);
-    setResult(null);
-    formWrapperRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    codeInputRef.current?.focus({ preventScroll: true });
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setCode(normalized);
+      setSelectedProjectId(defaultProjectId);
+      setResult(null);
+      formWrapperRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      codeInputRef.current?.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [initialCode, defaultProjectId]);
 
   async function submitRedeem(

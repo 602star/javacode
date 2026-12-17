@@ -57,13 +57,9 @@ export async function createDbBackup(prefix = "app"): Promise<{
   fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
 
   const stamp = formatStamp(new Date());
-  let name = `${prefix}-${stamp}.db`;
-  let dest = path.join(dir, name);
-  if (fs.existsSync(/*turbopackIgnore: true*/ dest)) {
-    const suffix = Math.random().toString(36).slice(2, 6);
-    name = `${prefix}-${stamp}-${suffix}.db`;
-    dest = path.join(dir, name);
-  }
+  const suffix = `${process.hrtime.bigint().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 5)}`;
+  const name = `${prefix}-${stamp}-${suffix}.db`;
+  const dest = path.join(dir, name);
   const partial = `${dest}.partial`;
   try {
     await getDb().backup(partial);
