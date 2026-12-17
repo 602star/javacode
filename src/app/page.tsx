@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Hero from "@/components/Hero";
 import ProjectList from "@/components/ProjectList";
+import BundleShowcase from "@/components/BundleShowcase";
 import ConsultModal from "@/components/ConsultModal";
 import FaqSection from "@/components/FaqSection";
 import { getProjects } from "@/lib/projects";
@@ -8,6 +9,7 @@ import { getSettings } from "@/lib/settings";
 import { getTags } from "@/lib/tags";
 import { getCategoryLabels } from "@/lib/categories";
 import { listFaqs } from "@/lib/faqs";
+import { listBundles } from "@/lib/bundles";
 
 // 项目与站点设置均由数据库驱动；页面壳（Header 用户区）还会读取会话 cookie
 // 决定显示「登录」还是「我的兑换」，因此本页必须按请求动态渲染。
@@ -20,6 +22,7 @@ export default function Home() {
   const tags = getTags();
   const categoryLabels = getCategoryLabels();
   const faqs = listFaqs(true).map((f) => ({ q: f.question, a: f.answer }));
+  const bundles = listBundles({ onlyEnabled: true });
 
   return (
     <>
@@ -33,6 +36,15 @@ export default function Home() {
           categoryLabels={categoryLabels}
         />
       </Suspense>
+
+      {/* 套餐合集展示区（仅在后台配置了启用且含 ≥2 个上架项目的套餐时展示） */}
+      <BundleShowcase
+        bundles={bundles}
+        defaultPurchaseUrl={s.default_purchase_url}
+        wechatQr={s.wechat_qr}
+        groupQr={s.group_qr}
+        contactText={s.contact_text}
+      />
 
       {/* 定制服务区 */}
       <section id="custom" className="mx-auto max-w-6xl px-4 py-16 sm:px-6">

@@ -888,6 +888,130 @@ export default function DetailEditor({
                 </p>
               </div>
             </details>
+
+            {/* 售前问答（Q&A） */}
+            <details
+              key={`faqs-${expandState.ver}`}
+              open={expandState.open || (value.faqs?.length ?? 0) > 0}
+              className="rounded-lg border border-line bg-surface"
+            >
+              <summary className="flex cursor-pointer items-center justify-between px-3 py-2 text-xs font-medium text-ink">
+                <span>
+                  💬 售前问答（Q&amp;A）
+                  {(value.faqs?.length ?? 0) > 0 && (
+                    <span className="ml-1.5 rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                      {value.faqs?.length} 条
+                    </span>
+                  )}
+                </span>
+                <span className="text-[11px] text-muted">
+                  解答买家高频疑问，减少重复咨询
+                </span>
+              </summary>
+              <div className="space-y-3 border-t border-line p-3">
+                {/* 快捷添加常见售前问答 */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-muted">快捷模板：</span>
+                  {[
+                    {
+                      q: "支持 Windows 和 Mac（含 M 系列芯片）运行吗？",
+                      a: "支持。源码为标准跨平台工程，Windows 与 macOS（Intel / Apple Silicon）均可正常导入运行。",
+                    },
+                    {
+                      q: "包含完整的数据库 SQL 脚本和部署说明文档吗？",
+                      a: "包含。交付包内附带初始化 SQL 脚本、环境版本说明及逐步启动教程，按步骤即可跑通。",
+                    },
+                    {
+                      q: "是否支持二次开发，代码结构清晰吗？",
+                      a: "完整无加密源码，前后端分层清晰、注释规范，适合毕业设计、课程作业或在此基础上扩展新模块。",
+                    },
+                    {
+                      q: "下载后运行遇到环境报错怎么办？",
+                      a: "可在「我的兑换」中提交售后反馈，或联系页面客服协助排查常见环境配置问题。",
+                    },
+                  ].map((preset) => {
+                    const exists = (value.faqs ?? []).some(
+                      (item) => item.q.trim() === preset.q
+                    );
+                    return (
+                      <button
+                        key={preset.q}
+                        type="button"
+                        disabled={exists}
+                        onClick={() =>
+                          set({ faqs: [...(value.faqs ?? []), preset] })
+                        }
+                        className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
+                          exists
+                            ? "border-success/30 bg-success/10 text-success"
+                            : "border-line bg-bg text-ink-soft hover:border-primary hover:text-primary"
+                        }`}
+                      >
+                        {exists ? "✓ " : "+ "}
+                        {preset.q.slice(0, 14)}…
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {(value.faqs ?? []).map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="space-y-2 rounded-lg border border-line bg-bg p-2.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="shrink-0 rounded bg-primary-soft px-1.5 py-0.5 text-[11px] font-bold text-primary">
+                        Q{idx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        value={item.q}
+                        onChange={(e) => {
+                          const next = [...(value.faqs ?? [])];
+                          next[idx] = { ...next[idx], q: e.target.value };
+                          set({ faqs: next });
+                        }}
+                        placeholder="输入买家常见疑问，例如：是否包含答辩 PPT？"
+                        className={inputCls}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = (value.faqs ?? []).filter(
+                            (_, i) => i !== idx
+                          );
+                          set({ faqs: next.length ? next : undefined });
+                        }}
+                        className="shrink-0 rounded border border-line bg-surface px-2 py-1 text-[11px] text-red-600 hover:border-red-300 hover:bg-red-50"
+                      >
+                        删除
+                      </button>
+                    </div>
+                    <textarea
+                      value={item.a}
+                      onChange={(e) => {
+                        const next = [...(value.faqs ?? [])];
+                        next[idx] = { ...next[idx], a: e.target.value };
+                        set({ faqs: next });
+                      }}
+                      rows={2}
+                      placeholder="输入清晰解答，支持换行..."
+                      className={inputCls}
+                    />
+                  </div>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    set({ faqs: [...(value.faqs ?? []), { q: "", a: "" }] })
+                  }
+                  className="rounded-lg border border-dashed border-line-strong px-3 py-1.5 text-xs font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
+                >
+                  + 添加一条售前问答
+                </button>
+              </div>
+            </details>
           </div>
         </>
       )}

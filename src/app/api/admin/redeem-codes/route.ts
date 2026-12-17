@@ -166,7 +166,7 @@ export async function POST(req: NextRequest) {
     }
     const placeholders = rawIds.map(() => "?").join(",");
     const found = db
-      .prepare(`SELECT id FROM projects WHERE id IN (${placeholders})`)
+      .prepare(`SELECT id FROM projects WHERE id IN (${placeholders}) AND deleted_at IS NULL`)
       .all(...rawIds) as Array<{ id: string }>;
     if (found.length !== rawIds.length) {
       return NextResponse.json({ error: "套餐中包含不存在的项目" }, { status: 400 });
@@ -175,7 +175,7 @@ export async function POST(req: NextRequest) {
     bundleIdsJson = JSON.stringify(rawIds);
   } else {
     const project = db
-      .prepare("SELECT id FROM projects WHERE id = ?")
+      .prepare("SELECT id FROM projects WHERE id = ? AND deleted_at IS NULL")
       .get(projectId) as { id: string } | undefined;
     if (!project) {
       return NextResponse.json({ error: "请选择有效的项目" }, { status: 400 });

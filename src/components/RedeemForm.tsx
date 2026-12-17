@@ -53,13 +53,17 @@ type RedeemResult = {
 export default function RedeemForm({
   initialEmail = "",
   initialCode = "",
+  defaultProjectId = "",
+  onSuccess,
 }: {
   initialEmail?: string;
   initialCode?: string;
+  defaultProjectId?: string;
+  onSuccess?: (result: RedeemResult) => void;
 }) {
   const [code, setCode] = useState(initialCode);
   const [email, setEmail] = useState(initialEmail);
-  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [selectedProjectId, setSelectedProjectId] = useState(defaultProjectId);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<RedeemResult | null>(null);
 
@@ -81,8 +85,11 @@ export default function RedeemForm({
           selectedProjectId: overrideProjectId ?? (selectedProjectId || undefined),
         }),
       });
-      const data = await res.json();
+      const data = (await res.json()) as RedeemResult;
       setResult(data);
+      if (data.ok) {
+        onSuccess?.(data);
+      }
     } catch {
       setResult({ ok: false, message: "网络错误，请稍后重试" });
     } finally {
@@ -111,7 +118,7 @@ export default function RedeemForm({
             value={code}
             onChange={(e) => {
               setCode(e.target.value);
-              setSelectedProjectId("");
+              setSelectedProjectId(defaultProjectId);
             }}
             placeholder="例如 CN-XXXX-XXXX-XXXX"
             className="w-full rounded-lg border border-line bg-surface px-4 py-3 text-ink placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"

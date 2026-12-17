@@ -107,10 +107,18 @@ export async function POST(req: NextRequest) {
   const isAny = projectId === "*";
   if (!isAny) {
     const proj = db
-      .prepare("SELECT id, title, status FROM projects WHERE id = ?")
-      .get(projectId) as { id: string; title: string; status: string } | undefined;
-    if (!proj) {
+      .prepare("SELECT id, title, status, deleted_at FROM projects WHERE id = ?")
+      .get(projectId) as
+      | { id: string; title: string; status: string; deleted_at: string | null }
+      | undefined;
+    if (!proj || proj.deleted_at) {
       return NextResponse.json({ ok: false, error: "项目不存在" }, { status: 404 });
+    }
+    if (proj.status !== "published") {
+      return NextResponse.json(
+        { ok: false, error: "项目未上架，暂不支持自动发码" },
+        { status: 409 }
+      );
     }
   }
 

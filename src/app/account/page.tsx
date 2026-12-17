@@ -95,6 +95,24 @@ export default async function AccountPage({
     number,
     { status: string; admin_note: string | null; created_at: string }
   >();
+  // 查询用户自己的售后工单记录（按 grant_id 归集，最多展示最近 3 条）
+  type UserIssueItem = {
+    id: number;
+    grant_id: number;
+    issue_type: string;
+    description: string;
+    status: string;
+    admin_note: string | null;
+    created_at: string;
+    handled_at: string | null;
+  };
+  const issuesByGrant = new Map<number, UserIssueItem[]>();
+  const ISSUE_TYPE_LABEL: Record<string, string> = {
+    broken_link: "链接失效",
+    extract_code: "提取码/文件异常",
+    run_error: "运行报错",
+    other: "其他问题",
+  };
   if (grants.length > 0) {
     const gids = grants.map((g) => g.id);
     const placeholders = gids.map(() => "?").join(",");
@@ -118,6 +136,22 @@ export default async function AccountPage({
           admin_note: r.admin_note,
           created_at: r.created_at,
         });
+      }
+    }
+
+    const iRows = getDb()
+      .prepare(
+        `SELECT id, grant_id, issue_type, description, status, admin_note, created_at, handled_at
+           FROM delivery_issue_reports
+          WHERE grant_id IN (${placeholders})
+          ORDER BY id DESC`
+      )
+      .all(...gids) as UserIssueItem[];
+    for (const item of iRows) {
+      const list = issuesByGrant.get(item.grant_id) ?? [];
+      if (list.length < 3) {
+        list.push(item);
+        issuesByGrant.set(item.grant_id, list);
       }
     }
   }
@@ -255,6 +289,7 @@ export default async function AccountPage({
                 } as const)
               : baseState;
             const latestRenewal = renewalStatusMap.get(g.id);
+            const grantIssues = issuesByGrant.get(g.id) ?? [];
             const hasDeliveryDetail = Boolean(
               state.ok &&
                 g.project_status &&
@@ -456,6 +491,69 @@ export default async function AccountPage({
                         grantId={g.id}
                         defaultOpen={renewToken === g.token}
                       />
+                    </div>
+                  )}
+
+                  {grantIssues.length > 0 && (
+                    <div className="mt-3 space-y-2 rounded-xl border border-line bg-bg/70 p-3 text-xs">
+                      <div className="font-medium text-ink">
+                        🛠️ 售后反馈记录（最近 {grantIssues.length} 条）
+                      </div>
+                      {grantIssues.map((iss) => {
+                        const statusMeta =
+                          iss.status === "resolved"
+                            ? {
+                                label: "已解决",
+                                cls: "bg-success/10 text-success",
+                              }
+                            : iss.status === "closed"
+                              ? {
+                                  label: "已关闭",
+                                  cls: "bg-line text-muted",
+                                }
+                              : {
+                                  label: "处理中",
+                                  cls: "bg-amber-100 text-amber-800",
+                                };
+                        return (
+                          <div
+                            key={iss.id}
+                            className="rounded-lg border border-line bg-surface p-2.5"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded bg-bg px-1.5 py-0.5 text-[11px] font-medium text-ink">
+                                {ISSUE_TYPE_LABEL[iss.issue_type] ?? "售后反馈"}
+                              </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${statusMeta.cls}`}
+                              >
+                                {statusMeta.label}
+                              </span>
+                              <span className="text-[11px] text-muted">
+                                #{iss.id} · {iss.created_at}
+                              </span>
+                            </div>
+                            <p className="mt-1.5 whitespace-pre-line text-ink-soft">
+                              {iss.description}
+                            </p>
+                            {iss.admin_note && (
+                              <div className="mt-2 rounded-md border-l-2 border-primary bg-primary-soft/30 px-2.5 py-1.5 text-ink">
+                                <span className="font-semibold text-primary">
+                                  官方回复：
+                                </span>
+                                <span className="whitespace-pre-line">
+                                  {iss.admin_note}
+                                </span>
+                                {iss.handled_at && (
+                                  <span className="ml-2 text-[11px] text-muted">
+                                    ({iss.handled_at})
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

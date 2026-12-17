@@ -31,6 +31,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: "商品与内容",
     items: [
       { href: "/admin/projects", label: "项目管理", icon: "📦", operatorOnly: true },
+      { href: "/admin/bundles", label: "套餐合集", icon: "🎁", operatorOnly: true },
       { href: "/admin/resources", label: "交付资源库", icon: "🗂️", operatorOnly: true },
       { href: "/admin/taxonomy", label: "分类与标签", icon: "🏷️", operatorOnly: true },
     ],

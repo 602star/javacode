@@ -15,6 +15,13 @@ const { createGrant, claimGrantByCode, listGrantsByUser } = await import(
 );
 const { createUser } = await import("../src/lib/users");
 const { getProjectById, getProjects } = await import("../src/lib/projects");
+const { retryDueOutboxEmails } = await import("../src/lib/mailer");
+const { normalizeDetail, isEmptyDetail, detailToColumn } = await import(
+  "../src/lib/detail"
+);
+const { createBundle, listBundles, updateBundle, deleteBundle } = await import(
+  "../src/lib/bundles"
+);
 const { redactString } = await import("../src/lib/observability/redact");
 const { proxy } = await import("../src/proxy");
 const issueCodeRoute = await import("../src/app/api/integration/issue-code/route");
@@ -241,5 +248,125 @@ describe("核心 API 与安全流程集成测试", () => {
 
     resetDb();
     assert.ok(getProjectById("future-proj"));
+  });
+
+  it("发卡 API 拦截已软删除或未上架项目，且未配置 SMTP 时发件箱补偿重试安全跳过", async () => {
+    const db = getDb();
+    db.prepare(
+      `INSERT INTO projects (id, title, summary, tags, category, status, deleted_at, updated_at)
+       VALUES ('trashed-proj', '已删项目', '简介', '[]', 'featured', 'draft', datetime('now','localtime'), '2026-12-16')`
+    ).run();
+    db.prepare(
+      `INSERT INTO projects (id, title, summary, tags, category, status, updated_at)
+       VALUES ('draft-proj', '草稿项目', '简介', '[]', 'featured', 'draft', '2026-12-16')`
+    ).run();
+
+    const trashedRes = await issueCodeRoute.POST(
+      new NextRequest("http://localhost:3789/api/integration/issue-code", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": "super-secret-issue-key-123456",
+        },
+        body: JSON.stringify({
+          projectId: "trashed-proj",
+          orderNo: "ORD-TRASH-1",
+          autoGenerate: true,
+        }),
+      })
+    );
+    assert.equal(trashedRes.status, 404);
+
+    const draftRes = await issueCodeRoute.POST(
+      new NextRequest("http://localhost:3789/api/integration/issue-code", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": "super-secret-issue-key-123456",
+        },
+        body: JSON.stringify({
+          projectId: "draft-proj",
+          orderNo: "ORD-DRAFT-1",
+          autoGenerate: true,
+        }),
+      })
+    );
+    assert.equal(draftRes.status, 409);
+
+    const retrySummary = await retryDueOutboxEmails();
+    assert.ok(retrySummary.includes("跳过"));
+  });
+
+  it("项目级售前问答（faqs）支持规范化、判空与序列化往返", () => {
+    const d = normalizeDetail({
+      faqs: [
+        { q: " 支持 Mac 吗？ ", a: " 支持 Intel 与 M 系列芯片 " },
+        { question: "含 SQL 吗？", answer: "包含完整初始化脚本" },
+        { q: "", a: "" },
+        "invalid-item",
+      ],
+    });
+    assert.equal(d.faqs?.length, 2);
+    assert.equal(d.faqs?.[0].q, "支持 Mac 吗？");
+    assert.equal(d.faqs?.[1].q, "含 SQL 吗？");
+    assert.equal(isEmptyDetail(d), false);
+
+    const col = detailToColumn(d);
+    assert.ok(col);
+    const restored = normalizeDetail(col);
+    assert.deepEqual(restored.faqs, d.faqs);
+  });
+
+  it("套餐合集支持创建、自动计算原价与立省金额、前台过滤未上架项目与删除", () => {
+    const db = getDb();
+    const projs = db
+      .prepare(
+        "SELECT id, price FROM projects WHERE status = 'published' AND deleted_at IS NULL LIMIT 2"
+      )
+      .all() as Array<{ id: string; price: string | null }>;
+    assert.equal(projs.length, 2);
+
+    // 少于 2 个项目应拒绝
+    const bad = createBundle({
+      title: "无效单品套餐",
+      projectIds: [projs[0].id],
+      price: "¥99",
+    });
+    assert.equal(bad.ok, false);
+
+    // 正常创建套餐
+    const created = createBundle({
+      title: "毕设全栈精选包",
+      subtitle: "一次解锁两个项目",
+      projectIds: [projs[0].id, projs[1].id],
+      price: "¥50",
+      sortOrder: 10,
+      enabled: true,
+    });
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+
+    const pubList = listBundles({ onlyEnabled: true });
+    const found = pubList.find((b) => b.id === created.id);
+    assert.ok(found);
+    assert.equal(found.projects.length, 2);
+    assert.ok(found.savingsAmount > 0);
+    assert.ok(found.computedOriginalPrice?.startsWith("¥"));
+
+    // 隐藏后前台不可见
+    const upd = updateBundle(created.id, {
+      title: "毕设全栈精选包",
+      projectIds: [projs[0].id, projs[1].id],
+      price: "¥50",
+      enabled: false,
+    });
+    assert.equal(upd.ok, true);
+    assert.equal(
+      listBundles({ onlyEnabled: true }).some((b) => b.id === created.id),
+      false
+    );
+
+    const del = deleteBundle(created.id);
+    assert.equal(del.ok, true);
   });
 });

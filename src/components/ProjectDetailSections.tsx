@@ -21,9 +21,11 @@ export default function ProjectDetailSections({
     suitableFor = [],
     deliverablesFormat = [],
     notes,
+    faqs = [],
   } = detail;
 
   const trimmedNotes = notes?.trim() || "";
+  const validFaqs = faqs.filter((f) => f.q.trim() || f.a.trim());
   const hasBottomCards =
     included.length > 0 || topics.length > 0 || deliverablesFormat.length > 0;
 
@@ -36,7 +38,8 @@ export default function ProjectDetailSections({
     !difficulty &&
     targetAudience.length === 0 &&
     suitableFor.length === 0 &&
-    !trimmedNotes;
+    !trimmedNotes &&
+    validFaqs.length === 0;
   if (nothing) return null;
 
   const hasOverview = Boolean(
@@ -53,6 +56,7 @@ export default function ProjectDetailSections({
   if (deliverablesFormat.length > 0)
     toc.push({ id: "sec-deliverables", label: "交付物形态" });
   if (trimmedNotes) toc.push({ id: "sec-notes", label: "补充说明" });
+  if (validFaqs.length > 0) toc.push({ id: "sec-faqs", label: "售前问答" });
 
   return (
     <div className={embedded ? "space-y-8" : "mt-14 space-y-10"}>
@@ -282,6 +286,42 @@ export default function ProjectDetailSections({
             <p className="whitespace-pre-line text-sm leading-relaxed text-ink-soft">
               {trimmedNotes}
             </p>
+          </div>
+        </section>
+      )}
+
+      {/* 项目级售前问答（Q&A） */}
+      {validFaqs.length > 0 && (
+        <section id="sec-faqs" className="scroll-mt-28">
+          <SectionTitle>售前常见问答（Q&amp;A）</SectionTitle>
+          <div className="mt-4 space-y-2.5">
+            {validFaqs.map((item, idx) => (
+              <details
+                key={idx}
+                open={idx === 0}
+                className="group rounded-2xl border border-line bg-surface transition-colors open:border-primary/40"
+              >
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3.5 text-sm font-medium text-ink">
+                  <span className="flex items-start gap-2.5">
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-primary-soft text-xs font-bold text-primary">
+                      Q
+                    </span>
+                    <span>{item.q || "未填写问题"}</span>
+                  </span>
+                  <span className="shrink-0 text-muted transition-transform group-open:rotate-180">
+                    ▾
+                  </span>
+                </summary>
+                <div className="border-t border-line/70 px-5 py-3.5 text-sm leading-relaxed text-ink-soft">
+                  <div className="flex items-start gap-2.5">
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-success/10 text-xs font-bold text-success">
+                      A
+                    </span>
+                    <p className="whitespace-pre-line">{item.a}</p>
+                  </div>
+                </div>
+              </details>
+            ))}
           </div>
         </section>
       )}

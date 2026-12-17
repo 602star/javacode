@@ -12,7 +12,7 @@ export async function GET() {
   const categories = getDb()
     .prepare(
       `SELECT c.slug, c.label, c.sort,
-              (SELECT COUNT(*) FROM projects p WHERE p.category = c.slug) AS project_count
+              (SELECT COUNT(*) FROM projects p WHERE p.category = c.slug AND p.deleted_at IS NULL) AS project_count
          FROM categories c
         ORDER BY c.sort ASC, c.slug ASC`
     )

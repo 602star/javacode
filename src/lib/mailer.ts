@@ -176,17 +176,26 @@ export async function sendMail(
       html: input.html ?? renderEmailHtml(input.subject, input.text),
     });
     db.prepare(
-      "UPDATE email_outbox SET status = 'sent', sent_at = datetime('now','localtime') WHERE id = ?"
+      "UPDATE email_outbox SET status = 'sent', error = NULL, next_retry_at = NULL, sent_at = datetime('now','localtime') WHERE id = ?"
     ).run(id);
     return "sent";
   } catch (err) {
-    db.prepare("UPDATE email_outbox SET status = 'failed', error = ? WHERE id = ?").run(
+    db.prepare(
+      `UPDATE email_outbox
+          SET status = 'failed',
+              error = ?,
+              next_retry_at = datetime('now','localtime','+2 minutes')
+        WHERE id = ?`
+    ).run(
       String(err instanceof Error ? err.message : err).slice(0, 500),
       id
     );
     return "failed";
   }
 }
+
+const MAX_AUTO_RETRY = 3;
+const RETRY_DELAY_MINUTES = [2, 10, 30];
 
 /** 重新发送发件箱中的已有邮件（原地更新状态与错误信息） */
 export async function resendOutboxEmail(
@@ -197,9 +206,17 @@ export async function resendOutboxEmail(
 > {
   const db = getDb();
   const row = db
-    .prepare("SELECT id, recipient, subject, body FROM email_outbox WHERE id = ?")
+    .prepare(
+      "SELECT id, recipient, subject, body, retry_count FROM email_outbox WHERE id = ?"
+    )
     .get(id) as
-    | { id: number; recipient: string; subject: string; body: string }
+    | {
+        id: number;
+        recipient: string;
+        subject: string;
+        body: string;
+        retry_count: number;
+      }
     | undefined;
   if (!row) {
     return { ok: false, status: "not_found", error: "邮件记录不存在" };
@@ -208,10 +225,9 @@ export async function resendOutboxEmail(
   const cfg = smtpConfig();
   if (!cfg) {
     const errMsg = "未配置 SMTP，请在后台「站点设置 → 邮件发送（SMTP）」中填写并保存";
-    db.prepare("UPDATE email_outbox SET status = 'skipped', error = ? WHERE id = ?").run(
-      errMsg,
-      id
-    );
+    db.prepare(
+      "UPDATE email_outbox SET status = 'skipped', error = ?, next_retry_at = NULL WHERE id = ?"
+    ).run(errMsg, id);
     return { ok: false, status: "skipped", error: errMsg };
   }
 
@@ -232,17 +248,60 @@ export async function resendOutboxEmail(
       html: renderEmailHtml(row.subject, row.body),
     });
     db.prepare(
-      "UPDATE email_outbox SET status = 'sent', error = NULL, sent_at = datetime('now','localtime') WHERE id = ?"
+      "UPDATE email_outbox SET status = 'sent', error = NULL, next_retry_at = NULL, sent_at = datetime('now','localtime') WHERE id = ?"
     ).run(id);
     return { ok: true, status: "sent" };
   } catch (err) {
     const errMsg = String(err instanceof Error ? err.message : err).slice(0, 500);
-    db.prepare("UPDATE email_outbox SET status = 'failed', error = ? WHERE id = ?").run(
-      errMsg,
-      id
-    );
+    const nextRetryCount = (row.retry_count ?? 0) + 1;
+    const delayMin = RETRY_DELAY_MINUTES[nextRetryCount];
+    if (nextRetryCount < MAX_AUTO_RETRY && delayMin) {
+      db.prepare(
+        `UPDATE email_outbox
+            SET status = 'failed',
+                error = ?,
+                retry_count = ?,
+                next_retry_at = datetime('now','localtime', ?)
+          WHERE id = ?`
+      ).run(errMsg, nextRetryCount, `+${delayMin} minutes`, id);
+    } else {
+      db.prepare(
+        `UPDATE email_outbox
+            SET status = 'failed',
+                error = ?,
+                retry_count = ?,
+                next_retry_at = NULL
+          WHERE id = ?`
+      ).run(errMsg, nextRetryCount, id);
+    }
     return { ok: false, status: "failed", error: errMsg };
   }
+}
+
+/** 后台定时补偿重试到期的失败邮件（最多自动重试 3 次，指数退避：2m / 10m / 30m） */
+export async function retryDueOutboxEmails(limit = 10): Promise<string> {
+  if (!isMailConfigured()) return "SMTP 未配置，跳过补偿重试";
+  const rows = getDb()
+    .prepare(
+      `SELECT id FROM email_outbox
+        WHERE status = 'failed'
+          AND retry_count < ?
+          AND next_retry_at IS NOT NULL
+          AND next_retry_at <= datetime('now','localtime')
+        ORDER BY id ASC
+        LIMIT ?`
+    )
+    .all(MAX_AUTO_RETRY, Math.max(1, Math.min(limit, 20))) as Array<{ id: number }>;
+
+  if (rows.length === 0) return "无待重试失败邮件";
+  let sent = 0;
+  let failed = 0;
+  for (const r of rows) {
+    const res = await resendOutboxEmail(r.id);
+    if (res.ok) sent += 1;
+    else failed += 1;
+  }
+  return `补偿重试 ${rows.length} 封：成功 ${sent}，失败 ${failed}`;
 }
 
 /** 批量重发发件箱中的失败/未发邮件（单次最多 30 封） */

@@ -149,7 +149,7 @@ export function withDelivery(row: ProjectRow): Project {
  * 常规页面渲染一律用 getProjectById()，避免交付信息进入 RSC 载荷。
  */
 // 定时上架守卫：已发布、未进入回收站且未设未来 publish_at（或已到点）才对前台公开
-const PUBLIC_PUBLISHED_WHERE =
+export const PUBLIC_PUBLISHED_WHERE =
   "status = 'published' AND deleted_at IS NULL AND (publish_at IS NULL OR publish_at = '' OR publish_at <= datetime('now','localtime'))";
 
 export function getProjectForDelivery(id: string): Project | undefined {

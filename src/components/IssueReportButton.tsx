@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 
 export default function IssueReportButton({ grantId }: { grantId: number }) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [issueType, setIssueType] = useState("broken_link");
   const [description, setDescription] = useState("");
@@ -26,6 +28,7 @@ export default function IssueReportButton({ grantId }: { grantId: number }) {
         setMsg(data.message || "已提交反馈");
         setDescription("");
         setOpen(false);
+        router.refresh();
       } else {
         setErr(data.error || "提交失败");
       }

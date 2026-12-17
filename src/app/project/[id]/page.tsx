@@ -32,6 +32,7 @@ import ProjectGallery from "@/components/ProjectGallery";
 import BilibiliPlayerModal from "@/components/BilibiliPlayerModal";
 import FavoriteButton from "@/components/FavoriteButton";
 import PurchaseGuideModal from "@/components/PurchaseGuideModal";
+import QuickRedeemModal from "@/components/QuickRedeemModal";
 import ShareLinkButton from "@/components/ShareLinkButton";
 import CopyButton from "@/components/CopyButton";
 import RenewalRequestButton from "@/components/RenewalRequestButton";
@@ -70,6 +71,9 @@ export async function generateMetadata({
 
 // 交付区块：已解锁显示多渠道限时下载入口（站内托管 + 多外链网盘），未解锁提示兑换 / 登录找回
 function DeliveryBlock({
+  projectId,
+  projectTitle,
+  userEmail,
   delivery,
   preview,
   unlocked,
@@ -77,6 +81,9 @@ function DeliveryBlock({
   notice,
   loggedIn,
 }: {
+  projectId: string;
+  projectTitle: string;
+  userEmail: string;
   /** 交付相关字段。类型上强制要求调用方显式传入，
    *  避免把不含交付信息的公开投影误当作已解锁数据。 */
   delivery: {
@@ -154,15 +161,22 @@ function DeliveryBlock({
           </div>
         )}
 
-        <Link
-          href="/redeem"
-          className="mt-3 block rounded-lg bg-primary px-4 py-2 text-center text-sm font-semibold text-white transition-colors hover:bg-primary-hover"
-        >
-          去兑换
-        </Link>
+        <QuickRedeemModal
+          projectId={projectId}
+          projectTitle={projectTitle}
+          initialEmail={userEmail}
+          label="立即兑换解锁"
+          variant="solid"
+        />
         {!loggedIn && (
           <p className="mt-2 text-center text-xs text-muted">
-            已兑换过？<Link href="/login" className="text-primary hover:underline">登录</Link>
+            已兑换过？
+            <Link
+              href={`/login?next=${encodeURIComponent(`/project/${projectId}`)}`}
+              className="text-primary hover:underline"
+            >
+              登录
+            </Link>
             后可在「我的兑换」跨设备找回
           </p>
         )}
@@ -420,6 +434,25 @@ export default async function ProjectPage({
         }}
       />
 
+      {project.detail?.faqs && project.detail.faqs.length > 0 && (
+        <JsonLd
+          data={{
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            mainEntity: project.detail.faqs
+              .filter((f) => f.q.trim() && f.a.trim())
+              .map((f) => ({
+                "@type": "Question",
+                name: f.q.trim(),
+                acceptedAnswer: {
+                  "@type": "Answer",
+                  text: f.a.trim(),
+                },
+              })),
+          }}
+        />
+      )}
+
       {/* 管理员草稿/下架预览提示 */}
       {isDraftPreview && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
@@ -520,12 +553,11 @@ export default async function ProjectPage({
                   groupQr={settings.group_qr}
                   contactText={settings.contact_text}
                 />
-                <Link
-                  href="/redeem"
-                  className="block rounded-xl border border-primary/40 px-6 py-2.5 text-center text-sm font-semibold text-primary transition-colors hover:bg-primary-soft"
-                >
-                  🎟️ 已有兑换码，直接兑换
-                </Link>
+                <QuickRedeemModal
+                  projectId={project.id}
+                  projectTitle={project.title}
+                  initialEmail={user?.email ?? ""}
+                />
               </>
             )}
 
@@ -557,6 +589,9 @@ export default async function ProjectPage({
           {/* 交付内容 */}
           <div className="mt-6">
             <DeliveryBlock
+              projectId={project.id}
+              projectTitle={project.title}
+              userEmail={user?.email ?? ""}
               delivery={{
                 url: deliveryInfo?.deliveryUrl,
                 code: deliveryInfo?.deliveryCode,

@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     .prepare(
       `SELECT id, title, price, status
          FROM projects
-        WHERE title LIKE ? OR id LIKE ? OR tags LIKE ?
+        WHERE deleted_at IS NULL AND (title LIKE ? OR id LIKE ? OR tags LIKE ?)
         ORDER BY updated_at DESC
         LIMIT 6`
     )

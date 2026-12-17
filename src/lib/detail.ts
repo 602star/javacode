@@ -3,6 +3,8 @@
 
 export type TechStackItem = { label: string; value: string };
 
+export type ProjectFaqItem = { q: string; a: string };
+
 export type FeatureGroup = {
   group: string; // 分组名，如"微信小程序 · 领养人端"
   desc?: string; // 分组说明（可选）
@@ -27,6 +29,7 @@ export type ProjectDetail = {
   suitableFor?: string[]; // 适用专业，如「软件工程」
   deliverablesFormat?: string[]; // 交付物形态，如「完整源码」「答辩 PPT」
   notes?: string; // 补充说明（如测试账号、部署提示、特别说明）
+  faqs?: ProjectFaqItem[]; // 项目级售前问答（Q&A）
 };
 
 export const emptyDetail = (): ProjectDetail => ({
@@ -50,6 +53,7 @@ export const DETAIL_SECTIONS = [
   { key: "suitableFor", title: "适用专业", hint: "每行一条，如「软件工程」" },
   { key: "deliverablesFormat", title: "交付物形态", hint: "每行一条，如「答辩 PPT」" },
   { key: "notes", title: "补充说明", hint: "自由多行文本，如测试账号、部署提示" },
+  { key: "faqs", title: "售前问答（Q&A）", hint: "解答买家高频疑问，如运行环境、文档资料等" },
 ] as const;
 
 export type DetailSectionKey = (typeof DETAIL_SECTIONS)[number]["key"];
@@ -98,6 +102,21 @@ function toFeatures(v: unknown): FeatureGroup[] {
   return out;
 }
 
+function toFaqs(v: unknown): ProjectFaqItem[] {
+  if (!Array.isArray(v)) return [];
+  const out: ProjectFaqItem[] = [];
+  for (const item of v) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const q = str(o.q ?? o.question).trim().slice(0, 200);
+    const a = str(o.a ?? o.answer).trim().slice(0, 1000);
+    if (!q && !a) continue;
+    out.push({ q, a });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
 // 容错解析：任何异常输入都退化为空结构，绝不抛错
 export function normalizeDetail(raw: unknown): ProjectDetail {
   let input: unknown = raw;
@@ -117,6 +136,7 @@ export function normalizeDetail(raw: unknown): ProjectDetail {
   const deliverablesFormat = strArray(o.deliverablesFormat);
   const notesRaw =
     typeof o.notes === "string" ? o.notes.trim().slice(0, 5000) : "";
+  const faqs = toFaqs(o.faqs);
 
   return {
     techStack: toTechStack(o.techStack),
@@ -131,6 +151,7 @@ export function normalizeDetail(raw: unknown): ProjectDetail {
     suitableFor: suitableFor.length ? suitableFor : undefined,
     deliverablesFormat: deliverablesFormat.length ? deliverablesFormat : undefined,
     notes: notesRaw || undefined,
+    faqs: faqs.length ? faqs : undefined,
   };
 }
 
@@ -154,7 +175,8 @@ export function isEmptyDetail(d: ProjectDetail): boolean {
     (d.targetAudience?.length ?? 0) === 0 &&
     (d.suitableFor?.length ?? 0) === 0 &&
     (d.deliverablesFormat?.length ?? 0) === 0 &&
-    !(d.notes && d.notes.trim())
+    !(d.notes && d.notes.trim()) &&
+    (d.faqs?.length ?? 0) === 0
   );
 }
 

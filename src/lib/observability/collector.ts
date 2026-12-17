@@ -10,6 +10,7 @@ import { evaluateAllAlertRules } from "./alerts";
 import { runRetentionCleanup } from "./retention";
 import { runDailyAutoBackupIfDue } from "@/lib/backup";
 import { runDailyAutoLinkCheckIfDue } from "@/lib/link-checker";
+import { retryDueOutboxEmails } from "@/lib/mailer";
 import { logger } from "./logger";
 
 /**
@@ -124,6 +125,16 @@ export async function runOneCollectionCycle(): Promise<void> {
       recordRunLog: false,
     },
     () => evaluateAllAlertRules()
+  );
+
+  await runJob(
+    {
+      jobKey: "email_outbox_retry",
+      expectedIntervalSec: OBS_CONFIG.samplingIntervalSec,
+      maxRuntimeSec: 25,
+      recordRunLog: false,
+    },
+    () => retryDueOutboxEmails(10)
   );
 }
 

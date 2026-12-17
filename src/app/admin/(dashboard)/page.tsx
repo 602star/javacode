@@ -45,12 +45,12 @@ export default function Dashboard() {
   const stats = db
     .prepare(
       `SELECT
-        (SELECT COUNT(*) FROM projects) AS projects,
-        (SELECT COUNT(*) FROM projects WHERE status = 'published') AS published,
+        (SELECT COUNT(*) FROM projects WHERE deleted_at IS NULL) AS projects,
+        (SELECT COUNT(*) FROM projects WHERE status = 'published' AND deleted_at IS NULL) AS published,
         (SELECT COUNT(*) FROM redeem_codes) AS codes,
         (SELECT COUNT(*) FROM redeem_codes WHERE status = 'used') AS usedCodes,
         (SELECT COUNT(*) FROM redeem_codes WHERE status = 'unused') AS unusedCodes,
-        (SELECT COALESCE(SUM(views), 0) FROM projects) AS totalViews,
+        (SELECT COALESCE(SUM(views), 0) FROM projects WHERE deleted_at IS NULL) AS totalViews,
         (SELECT COUNT(*) FROM redeem_logs WHERE result = 'success') AS redeemSuccess,
         (SELECT COUNT(*) FROM redeem_logs WHERE result = 'fail') AS redeemFail,
         (SELECT COUNT(*) FROM page_views) AS pageViews,
@@ -66,9 +66,12 @@ export default function Dashboard() {
         (SELECT COUNT(*) FROM download_logs WHERE result = 'denied') AS deniedDownloads,
         (SELECT COUNT(*) FROM projects
           WHERE status = 'published'
+            AND deleted_at IS NULL
             AND (delivery_url IS NULL OR delivery_url = '')
             AND (delivery_note IS NULL OR delivery_note = '')
-            AND (delivery_file IS NULL OR delivery_file = '')) AS noDelivery,
+            AND (delivery_file IS NULL OR delivery_file = '')
+            AND (delivery_files IS NULL OR delivery_files = '' OR delivery_files = '[]')
+            AND (delivery_links IS NULL OR delivery_links = '' OR delivery_links = '[]')) AS noDelivery,
         (SELECT COUNT(*) FROM delivery_issue_reports WHERE status = 'open') AS pendingIssues,
         (SELECT COUNT(*) FROM grant_renewal_requests WHERE status = 'pending') AS pendingRenewals`
     )
@@ -103,7 +106,7 @@ export default function Dashboard() {
                   AND rc.issued_order_no IS NULL
                   AND (rc.expires_at IS NULL OR rc.expires_at > datetime('now','localtime'))) AS stock
          FROM projects p
-        WHERE p.status = 'published'
+        WHERE p.status = 'published' AND p.deleted_at IS NULL
         ORDER BY grants DESC, p.views DESC
         LIMIT 8`
     )

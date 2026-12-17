@@ -87,7 +87,7 @@ export function deleteCategory(slug: string): { ok: boolean; error?: string } {
   const db = getDb();
   const used = (
     db
-      .prepare("SELECT COUNT(*) AS c FROM projects WHERE category = ?")
+      .prepare("SELECT COUNT(*) AS c FROM projects WHERE category = ? AND deleted_at IS NULL")
       .get(slug) as { c: number }
   ).c;
   if (used > 0) {

@@ -269,7 +269,7 @@ export async function POST(req: NextRequest) {
   const db = getDb();
   const projectRow = db
     .prepare(
-      "SELECT id, title, price, delivery_expire_days, delivery_max_downloads FROM projects WHERE id = ?"
+      "SELECT id, title, price, delivery_expire_days, delivery_max_downloads FROM projects WHERE id = ? AND deleted_at IS NULL"
     )
     .get(projectId) as
     | {

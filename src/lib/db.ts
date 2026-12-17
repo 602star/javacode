@@ -607,6 +607,24 @@ function migrate(db: Database.Database) {
       created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
     );
+
+    -- —— 项目套餐 / 合集展示（配合套餐兑换码在前台展示打包优惠）——
+    CREATE TABLE IF NOT EXISTS project_bundles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      subtitle TEXT,
+      badge TEXT,
+      project_ids TEXT NOT NULL DEFAULT '[]',
+      price TEXT NOT NULL,
+      original_price TEXT,
+      purchase_url TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_project_bundles_enabled_sort
+      ON project_bundles(enabled, sort_order DESC, id DESC);
   `);
 
   // 定时上架时间（选填，到点自动对外展示）
@@ -623,6 +641,14 @@ function migrate(db: Database.Database) {
   ensureColumn(db, "project_reviews", "admin_reply_at", "admin_reply_at TEXT");
   // 工单处理人
   ensureColumn(db, "delivery_issue_reports", "handled_by", "handled_by TEXT");
+  // 发件箱自动重试计数与下次重试时间
+  ensureColumn(
+    db,
+    "email_outbox",
+    "retry_count",
+    "retry_count INTEGER NOT NULL DEFAULT 0"
+  );
+  ensureColumn(db, "email_outbox", "next_retry_at", "next_retry_at TEXT");
 
   // 预置 3 个常用邮件模板（仅在空表时写入）
   const tplCount = (

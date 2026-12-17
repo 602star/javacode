@@ -253,7 +253,8 @@ export async function POST(req: NextRequest) {
         .prepare(
           `SELECT id, title, price, summary, delivery_file, delivery_files, delivery_url, delivery_links, delivery_code, delivery_note
              FROM projects
-            WHERE status = 'published'
+            WHERE status = 'published' AND deleted_at IS NULL
+              AND (publish_at IS NULL OR publish_at = '' OR publish_at <= datetime('now','localtime'))
             ORDER BY sort_order DESC, updated_at DESC`
         )
         .all() as Array<{
