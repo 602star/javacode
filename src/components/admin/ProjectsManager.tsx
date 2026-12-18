@@ -2,15 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
-import DetailEditor from "@/components/admin/DetailEditor";
-import DeliveryEditor from "@/components/admin/DeliveryEditor";
 import ImportExportPanel from "@/components/admin/ImportExportPanel";
-import BilibiliPlayerModal from "@/components/BilibiliPlayerModal";
-import { parseVideoSource } from "@/lib/video";
 import {
   MAX_IMAGE_BYTES,
   MAX_VIDEO_BYTES,
-  VIDEO_ACCEPT,
   fmtBytes,
   isImageFile,
   isVideoFile,
@@ -21,16 +16,12 @@ import {
   normalizeDeliveryLinks,
 } from "@/lib/delivery";
 import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
-import {
-  emptyDetail,
-  isEmptyDetail,
-  normalizeDetail,
-} from "@/lib/detail";
+import { emptyDetail, normalizeDetail } from "@/lib/detail";
 import ProjectChangelogModal from "./projects/ProjectChangelogModal";
-import ProjectMediaFields from "./projects/ProjectMediaFields";
+import ProjectFormModal from "./projects/ProjectFormModal";
+import ProjectTable from "./projects/ProjectTable";
 import {
   EMPTY_FORM,
-  INPUT_CLS,
   MAX_GALLERY_COUNT,
   type CategoryOption,
   type ProjectRow,
@@ -744,8 +735,6 @@ export default function ProjectsManager({
     load();
   }
 
-  const inputCls = INPUT_CLS;
-
   const filteredProjects = projects.filter((p) => {
     if (statusFilter && p.status !== statusFilter) return false;
     if (catFilter && p.category !== catFilter) return false;
@@ -1132,693 +1121,61 @@ export default function ProjectsManager({
         </div>
       )}
 
-      <div className="mt-4 overflow-x-auto rounded-2xl border border-line bg-surface">
-        <table className="w-full min-w-[940px] text-sm">
-          <thead>
-            <tr className="border-b border-line text-left text-xs text-muted">
-              <th className="w-10 px-3 py-3">
-                <input
-                  type="checkbox"
-                  aria-label="全选当前列表项目"
-                  checked={allFilteredSelected}
-                  onChange={(e) =>
-                    setSelectedIds(
-                      e.target.checked ? filteredProjects.map((p) => p.id) : []
-                    )
-                  }
-                />
-              </th>
-              <th className="px-4 py-3 font-medium">项目</th>
-              <th className="px-4 py-3 font-medium">分类</th>
-              <th className="px-4 py-3 font-medium">价格</th>
-              <th className="px-4 py-3 font-medium">交付</th>
-              <th className="px-4 py-3 font-medium">库存 / 浏览</th>
-              <th className="px-4 py-3 font-medium">状态</th>
-              <th className="px-4 py-3 font-medium">更新时间</th>
-              <th className="px-4 py-3 font-medium">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr>
-                <td colSpan={9} className="px-4 py-10 text-center text-muted">
-                  加载中...
-                </td>
-              </tr>
-            ) : filteredProjects.length === 0 ? (
-              <tr>
-                <td colSpan={9} className="px-4 py-10 text-center text-muted">
-                  暂无匹配项目
-                </td>
-              </tr>
-            ) : (
-              filteredProjects.map((p) => (
-                <tr key={p.id} className="border-b border-line last:border-0">
-                  <td className="px-3 py-3">
-                    <input
-                      type="checkbox"
-                      aria-label={`选择 ${p.title}`}
-                      checked={selectedIds.includes(p.id)}
-                      onChange={(e) =>
-                        setSelectedIds((prev) =>
-                          e.target.checked
-                            ? [...prev, p.id]
-                            : prev.filter((id) => id !== p.id)
-                        )
-                      }
-                    />
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      {p.cover ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={p.cover}
-                          alt=""
-                          className="h-8 w-12 rounded object-cover"
-                        />
-                      ) : (
-                        <span className="flex h-8 w-12 items-center justify-center rounded bg-bg text-xs text-muted">
-                          无图
-                        </span>
-                      )}
-                      <div>
-                        <div className="font-medium text-ink">{p.title}</div>
-                        <div className="mt-0.5 text-xs text-muted">
-                          {(p.tags || []).join(" · ")}
-                        </div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-ink-soft">
-                    {categories.find((c) => c.slug === p.category)?.label ??
-                      p.category}
-                  </td>
-                  <td className="px-4 py-3 text-ink-soft">
-                    {p.promo_price ? (
-                      <div className="flex flex-col">
-                        <span className="font-semibold text-red-600">
-                          {p.promo_price}
-                          <span className="ml-1 rounded bg-red-50 px-1 py-0.5 text-[10px] font-medium text-red-600">
-                            特价
-                          </span>
-                        </span>
-                        {p.price && (
-                          <span className="text-[11px] text-muted line-through">
-                            {p.price}
-                          </span>
-                        )}
-                      </div>
-                    ) : (
-                      p.price || "—"
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    {(() => {
-                      const fCount = normalizeDeliveryFiles(
-                        p.delivery_files,
-                        p.delivery_file
-                      ).length;
-                      const lCount = normalizeDeliveryLinks(
-                        p.delivery_links,
-                        p.delivery_url,
-                        p.delivery_code
-                      ).length;
-                      if (fCount > 0 && lCount > 0) {
-                        return (
-                          <span className="rounded-md bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
-                            站内({fCount}) + 外链({lCount})
-                          </span>
-                        );
-                      }
-                      if (fCount > 0) {
-                        return (
-                          <span className="rounded-md bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
-                            站内托管{fCount > 1 ? `(${fCount})` : ""}
-                          </span>
-                        );
-                      }
-                      if (lCount > 0 || p.delivery_note || p.delivery_code) {
-                        return (
-                          <span className="rounded-md bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">
-                            外链{lCount > 1 ? `(${lCount})` : ""}
-                          </span>
-                        );
-                      }
-                      return (
-                        <span className="rounded-md bg-line px-2 py-0.5 text-xs font-medium text-muted">
-                          未配置
-                        </span>
-                      );
-                    })()}
-                  </td>
-                  <td className="px-4 py-3 text-xs text-ink-soft">
-                    <div>
-                      码库存{" "}
-                      <span
-                        className={
-                          (p.unused_codes_count ?? 0) === 0
-                            ? "font-semibold text-amber-600"
-                            : "font-medium text-ink"
-                        }
-                      >
-                        {p.unused_codes_count ?? 0}
-                      </span>
-                    </div>
-                    <div className="text-muted">
-                      {p.views.toLocaleString()} 浏览
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`rounded-md px-2 py-0.5 text-xs font-medium ${
-                        p.status === "published"
-                          ? "bg-success/10 text-success"
-                          : "bg-line text-muted"
-                      }`}
-                    >
-                      {p.status === "published" ? "已发布" : "草稿"}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-ink-soft">
-                    {viewMode === "trash" && p.deleted_at ? (
-                      <div className="text-xs">
-                        <div className="text-red-600">删于 {p.deleted_at}</div>
-                        <div className="text-muted">更于 {p.updated_at}</div>
-                      </div>
-                    ) : (
-                      p.updated_at
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    {viewMode === "trash" ? (
-                      <div className="flex flex-wrap gap-3">
-                        <button
-                          type="button"
-                          onClick={() => restoreProject(p)}
-                          className="text-sm font-medium text-success hover:underline"
-                        >
-                          恢复项目
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => purgeProject(p)}
-                          className="text-sm text-red-600 hover:underline"
-                        >
-                          彻底删除
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          onClick={() => toggleStatus(p)}
-                          disabled={togglingId === p.id}
-                          className={`text-sm hover:underline disabled:opacity-50 ${
-                            p.status === "published"
-                              ? "text-amber-600"
-                              : "text-success"
-                          }`}
-                        >
-                          {togglingId === p.id
-                            ? "处理中..."
-                            : p.status === "published"
-                              ? "下架"
-                              : "上架"}
-                        </button>
-                        <a
-                          href={`/project/${p.id}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-sm text-ink-soft hover:text-primary hover:underline"
-                        >
-                          预览
-                        </a>
-                        <button
-                          onClick={() => openEdit(p)}
-                          className="text-sm text-primary hover:underline"
-                        >
-                          编辑
-                        </button>
-                        <button
-                          onClick={() => exportOne(p, "json")}
-                          title="导出此项目为 JSON"
-                          className="text-sm text-ink-soft hover:text-primary hover:underline"
-                        >
-                          导出
-                        </button>
-                        <button
-                          onClick={() => exportOne(p, "zip")}
-                          title="导出此项目为 ZIP（含相册图片与视频）"
-                          className="text-sm text-ink-soft hover:text-primary hover:underline"
-                        >
-                          导出ZIP
-                        </button>
-                        <button
-                          onClick={() => openClone(p)}
-                          className="text-sm text-ink-soft hover:text-primary hover:underline"
-                        >
-                          复制
-                        </button>
-                        <button
-                          onClick={() => openChangelog(p)}
-                          className="text-sm text-ink-soft hover:text-primary hover:underline"
-                        >
-                          日志
-                        </button>
-                        <button
-                          onClick={() => remove(p)}
-                          className="text-sm text-red-500 hover:underline"
-                        >
-                          移入回收站
-                        </button>
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      <ProjectTable
+        loading={loading}
+        projects={filteredProjects}
+        categories={categories}
+        viewMode={viewMode}
+        selectedIds={selectedIds}
+        allSelected={allFilteredSelected}
+        togglingId={togglingId}
+        onToggleAll={(checked) =>
+          setSelectedIds(checked ? filteredProjects.map((p) => p.id) : [])
+        }
+        onToggleOne={(id, checked) =>
+          setSelectedIds((prev) =>
+            checked ? [...prev, id] : prev.filter((x) => x !== id)
+          )
+        }
+        onToggleStatus={(p) => void toggleStatus(p)}
+        onEdit={openEdit}
+        onExport={exportOne}
+        onClone={openClone}
+        onChangelog={openChangelog}
+        onRemove={(p) => void remove(p)}
+        onRestore={(p) => void restoreProject(p)}
+        onPurge={(p) => void purgeProject(p)}
+      />
 
       {formOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onKeyDown={(e) => {
-            if (e.key === "Escape") void closeModal();
-          }}
-        >
-          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-surface shadow-xl">
-            {/* 固定顶部：标题 + 分组 Tab + 关闭 */}
-            <div className="shrink-0 border-b border-line px-6 pt-5 pb-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <h2 className="font-display text-lg font-semibold text-ink">
-                    {editingId ? "编辑项目" : "新增项目"}
-                  </h2>
-                  {isDirty && (
-                    <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">
-                      未保存
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void closeModal()}
-                  aria-label="关闭弹窗"
-                  className="rounded-lg p-1.5 text-muted transition-colors hover:bg-bg hover:text-ink"
-                >
-                  ✕
-                </button>
-              </div>
-
-              {restoredDraft && !editingId && (
-                <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
-                  <span>已恢复上次未保存草稿</span>
-                  <button
-                    type="button"
-                    onClick={discardDraft}
-                    className="font-medium text-amber-900 underline hover:opacity-80"
-                  >
-                    清空草稿
-                  </button>
-                </div>
-              )}
-
-              <div className="mt-3 flex flex-wrap gap-2">
-                {(
-                  [
-                    { id: "basic", label: "基本信息" },
-                    {
-                      id: "detail",
-                      label: "详情内容",
-                      badge: !isEmptyDetail(normalizeDetail(form.detail))
-                        ? "已填"
-                        : undefined,
-                    },
-                    {
-                      id: "delivery",
-                      label: "交付配置",
-                      badge:
-                        form.deliveryFiles.length > 0 ||
-                        form.deliveryLinks.length > 0 ||
-                        form.deliveryNote
-                          ? "已配"
-                          : "未配",
-                    },
-                  ] as const
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setFormTab(t.id)}
-                    className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                      formTab === t.id
-                        ? "bg-primary text-white"
-                        : "bg-bg text-ink-soft hover:text-ink"
-                    }`}
-                  >
-                    <span>{t.label}</span>
-                    {"badge" in t && t.badge && (
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] ${
-                          formTab === t.id
-                            ? "bg-white/20 text-white"
-                            : t.badge === "未配"
-                              ? "bg-amber-100 text-amber-700"
-                              : "bg-success/15 text-success"
-                        }`}
-                      >
-                        {t.badge}
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <form
-              onSubmit={handleSubmit}
-              className="flex min-h-0 flex-1 flex-col"
-            >
-              <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
-                {/* Tab 1: 基本信息 */}
-                <div
-                  className={formTab === "basic" ? "space-y-4" : "hidden"}
-                  onPaste={handleBasicPaste}
-                >
-              <div>
-                <label htmlFor="pm-title" className="mb-1 block text-sm font-medium text-ink">
-                  标题 *
-                </label>
-                <input
-                  id="pm-title"
-                  value={form.title}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label htmlFor="pm-summary" className="mb-1 block text-sm font-medium text-ink">
-                  简介
-                </label>
-                <textarea
-                  id="pm-summary"
-                  value={form.summary}
-                  onChange={(e) => setForm({ ...form, summary: e.target.value })}
-                  rows={3}
-                  className={inputCls}
-                />
-              </div>
-
-              <ProjectMediaFields
-                cover={form.cover}
-                gallery={form.gallery}
-                uploading={uploading}
-                mediaPct={mediaPct}
-                galleryProgress={galleryProgress}
-                onCoverChange={(url) => setForm((f) => ({ ...f, cover: url }))}
-                onUploadCover={(file) => void uploadCoverFile(file)}
-                onUploadGallery={(files) => void uploadGalleryFiles(files)}
-                onMoveGallery={moveGallery}
-                onRemoveGallery={(idx) =>
-                  setForm((f) => ({
-                    ...f,
-                    gallery: f.gallery.filter((_, i) => i !== idx),
-                  }))
-                }
-              />
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div>
-                  <label htmlFor="pm-category" className="mb-1 block text-sm font-medium text-ink">
-                    分类
-                  </label>
-                  <select
-                    id="pm-category"
-                    value={form.category}
-                    onChange={(e) => setForm({ ...form, category: e.target.value })}
-                    className={inputCls}
-                  >
-                    {categories.map((c) => (
-                      <option key={c.slug} value={c.slug}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="pm-price" className="mb-1 block text-sm font-medium text-ink">
-                    常规售价 <span className="font-normal text-muted">（特价时显示为划线原价）</span>
-                  </label>
-                  <input
-                    id="pm-price"
-                    value={form.price}
-                    onChange={(e) => setForm({ ...form, price: e.target.value })}
-                    placeholder="如 ¥199"
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="pm-promo-price" className="mb-1 block text-sm font-medium text-ink">
-                    限时活动价 <span className="font-normal text-muted">（选填，留空不打折）</span>
-                  </label>
-                  <input
-                    id="pm-promo-price"
-                    value={form.promoPrice}
-                    onChange={(e) => setForm({ ...form, promoPrice: e.target.value })}
-                    placeholder="如 ¥99"
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="pm-promo-ends" className="mb-1 block text-sm font-medium text-ink">
-                    特价截止时间 <span className="font-normal text-muted">（选填，到期自动恢复原价）</span>
-                  </label>
-                  <input
-                    id="pm-promo-ends"
-                    type="datetime-local"
-                    value={form.promoEndsAt}
-                    onChange={(e) => setForm({ ...form, promoEndsAt: e.target.value })}
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="pm-sort" className="mb-1 block text-sm font-medium text-ink">
-                    置顶权重 <span className="font-normal text-muted">（越大越靠前）</span>
-                  </label>
-                  <input
-                    id="pm-sort"
-                    type="number"
-                    min={0}
-                    max={100000}
-                    value={form.sortOrder}
-                    onChange={(e) =>
-                      setForm({ ...form, sortOrder: Number(e.target.value) || 0 })
-                    }
-                    className={inputCls}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="pm-tags" className="mb-1 block text-sm font-medium text-ink">
-                  技术栈标签（逗号分隔）
-                </label>
-                <input
-                  id="pm-tags"
-                  value={form.tagsText}
-                  onChange={(e) => setForm({ ...form, tagsText: e.target.value })}
-                  placeholder="SpringBoot, Vue3, 小程序"
-                  list="known-tags"
-                  className={inputCls}
-                />
-                <datalist id="known-tags">
-                  {tagOptions.map((t) => (
-                    <option key={t.id} value={t.name} />
-                  ))}
-                </datalist>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="pm-video" className="mb-1 block text-sm font-medium text-ink">
-                    演示视频（本地上传 / B 站链接 / BV 号 / 直链 MP4）
-                  </label>
-                  <input
-                    id="pm-video"
-                    value={form.videoId}
-                    onChange={(e) => setForm({ ...form, videoId: e.target.value })}
-                    placeholder="BVxxxx / B站链接 / https://.../demo.mp4"
-                    className={inputCls}
-                  />
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                    <input
-                      type="file"
-                      accept={VIDEO_ACCEPT}
-                      disabled={uploading}
-                      aria-label="上传本地演示视频"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void uploadDemoVideo(f);
-                        e.target.value = "";
-                      }}
-                      className="block text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
-                    />
-                    {videoUploading && (
-                      <span className="text-xs text-primary">
-                        上传中 {mediaPct ?? 0}%（最大 10GB，分片上传）
-                      </span>
-                    )}
-                  </div>
-                  {form.videoId.trim() && (() => {
-                    const parsedVideo = parseVideoSource(form.videoId);
-                    if (!parsedVideo) {
-                      return (
-                        <p className="mt-1 text-xs text-amber-700">
-                          无法识别该地址，请填 B 站 BV 号/链接或 http(s):// 直链 MP4
-                        </p>
-                      );
-                    }
-                    return (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
-                        <span className="text-success">
-                          {parsedVideo.kind === "bilibili"
-                            ? `✓ 已识别 B 站视频：${parsedVideo.id}`
-                            : form.videoId.startsWith("/covers/")
-                              ? "✓ 已上传本地视频"
-                              : "✓ 已识别直链 MP4 视频"}
-                        </span>
-                        <BilibiliPlayerModal
-                          videoId={form.videoId}
-                          title={form.title || "视频预览"}
-                          buttonLabel="▶ 预览视频"
-                          buttonClassName="rounded border border-primary/40 px-2 py-0.5 text-xs font-medium text-primary hover:bg-primary-soft"
-                        />
-                      </div>
-                    );
-                  })()}
-                </div>
-                <div>
-                  <label htmlFor="pm-status" className="mb-1 block text-sm font-medium text-ink">
-                    状态
-                  </label>
-                  <select
-                    id="pm-status"
-                    value={form.status}
-                    onChange={(e) => setForm({ ...form, status: e.target.value })}
-                    className={inputCls}
-                  >
-                    <option value="published">发布</option>
-                    <option value="draft">草稿</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="pm-demo" className="mb-1 block text-sm font-medium text-ink">
-                    在线演示地址
-                  </label>
-                  <input
-                    id="pm-demo"
-                    value={form.demoUrl}
-                    onChange={(e) => setForm({ ...form, demoUrl: e.target.value })}
-                    placeholder="https://demo.example.com/xxx"
-                    className={inputCls}
-                  />
-                  <p className="mt-1 text-xs text-muted">
-                    填写后项目页显示「查看在线演示」按钮（http/https）。
-                  </p>
-                </div>
-                <div>
-                  <label htmlFor="pm-purchase" className="mb-1 block text-sm font-medium text-ink">
-                    购买 / 发卡直达链接（选填）
-                  </label>
-                  <input
-                    id="pm-purchase"
-                    value={form.purchaseUrl}
-                    onChange={(e) => setForm({ ...form, purchaseUrl: e.target.value })}
-                    placeholder="https://mbd.pub/... 或发卡商品页"
-                    className={inputCls}
-                  />
-                  <p className="mt-1 text-xs text-muted">
-                    留空则使用站点默认购买地址或微信扫码购买引导。
-                  </p>
-                </div>
-              </div>
-                </div>
-
-                {/* Tab 3: 交付配置 */}
-                <div className={formTab === "delivery" ? "space-y-4" : "hidden"}>
-                  <DeliveryEditor
-                    projectId={editingId}
-                    files={form.deliveryFiles}
-                    links={form.deliveryLinks}
-                    note={form.deliveryNote}
-                    expireDays={form.deliveryExpireDays}
-                    maxDownloads={form.deliveryMaxDownloads}
-                    onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
-                    onUploadingChange={setDeliveryUploading}
-                    onError={setError}
-                  />
-                </div>
-
-                {/* Tab 2: 详情内容模块 */}
-                <div className={formTab === "detail" ? "space-y-4" : "hidden"}>
-                  <DetailEditor
-                    value={form.detail}
-                    onChange={(detail) => setForm({ ...form, detail })}
-                    projectTitle={form.title}
-                    projectSummary={form.summary}
-                    existingProjects={projects
-                      .filter((p) => p.id !== editingId)
-                      .map((p) => ({
-                        id: p.id,
-                        title: p.title,
-                        detail: p.detail,
-                      }))}
-                  />
-                </div>
-              </div>
-
-              {/* 固定吸底操作栏 */}
-              <div className="shrink-0 border-t border-line bg-surface px-6 py-3.5">
-                {error && (
-                  <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
-                    {error}
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-xs text-muted">
-                    {!form.title.trim()
-                      ? "请先在「基本信息」填写项目标题"
-                      : form.status === "published"
-                        ? "当前状态：已发布（保存后前台可见）"
-                        : "当前状态：草稿（保存后仅管理员可预览）"}
-                  </span>
-                  <div className="flex gap-3">
-                    <button
-                      type="button"
-                      onClick={() => void closeModal()}
-                      className="rounded-lg border border-line px-4 py-2 text-sm text-ink-soft transition-colors hover:bg-bg"
-                    >
-                      取消
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={saving || !form.title.trim()}
-                      className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
-                    >
-                      {saving ? "保存中..." : "保存"}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
+        <ProjectFormModal
+          editingId={editingId}
+          form={form}
+          setForm={setForm}
+          formTab={formTab}
+          setFormTab={setFormTab}
+          isDirty={isDirty}
+          restoredDraft={restoredDraft}
+          saving={saving}
+          uploading={uploading}
+          mediaPct={mediaPct}
+          videoUploading={videoUploading}
+          galleryProgress={galleryProgress}
+          error={error}
+          setError={setError}
+          categories={categories}
+          tagOptions={tagOptions}
+          projects={projects}
+          onClose={() => void closeModal()}
+          onDiscardDraft={discardDraft}
+          onSubmit={handleSubmit}
+          onBasicPaste={handleBasicPaste}
+          onUploadCover={(file) => void uploadCoverFile(file)}
+          onUploadGallery={(files) => void uploadGalleryFiles(files)}
+          onUploadDemoVideo={(file) => void uploadDemoVideo(file)}
+          onMoveGallery={moveGallery}
+          onDeliveryUploadingChange={setDeliveryUploading}
+        />
       )}
       <ProjectChangelogModal
         key={changelogProj?.id ?? "none"}

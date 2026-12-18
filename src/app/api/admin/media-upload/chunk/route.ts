@@ -8,8 +8,6 @@ import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 import { COVERS_DIR } from "@/lib/covers";
 import {
-  CHUNK_SIZE_BYTES,
-  MAX_CHUNK_BYTES,
   MAX_IMAGE_BYTES,
   MAX_PACKAGE_BYTES,
   MAX_VIDEO_BYTES,
@@ -17,11 +15,16 @@ import {
   detectVideoExt,
   processImage,
   readHead,
-  STORAGE_ROOT,
   IMPORT_TMP_DIR,
 } from "@/lib/media";
-
-const CHUNKS_ROOT = path.join(STORAGE_ROOT, ".media-chunks");
+import { MEDIA_CHUNKS_DIR } from "@/lib/storage-paths";
+import {
+  cleanupChunkDir,
+  cleanupChunkUpload,
+  moveFileAtomic,
+  receiveChunk,
+  sanitizeUploadId,
+} from "@/lib/chunked-upload";
 
 type Kind = "image" | "video" | "package";
 
@@ -31,11 +34,7 @@ const LIMITS: Record<Kind, number> = {
   package: MAX_PACKAGE_BYTES,
 };
 
-/**
- * 通用大文件分片上传（图片 > 80MB / 视频 / 项目导入包）。
- * 每片按偏移直接写入同一个预分配文件，最后一片只做校验与改名，
- * 避免超大文件在最后一个请求里合并而触发 Cloudflare 的 100 秒超时。
- */
+/** 通用大文件分片上传（图片 > 80MB / 视频 / 项目导入包），基于偏移直写引擎 */
 export async function POST(req: NextRequest) {
   const guard = await requireOperator();
   if ("error" in guard) return guard.error;
@@ -52,78 +51,32 @@ export async function POST(req: NextRequest) {
   if (kind !== "image" && kind !== "video" && kind !== "package") {
     return NextResponse.json({ error: "kind 不合法" }, { status: 400 });
   }
-  const uploadId = String(form.get("uploadId") ?? "")
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]/g, "");
-  const chunkIndex = Math.floor(Number(form.get("chunkIndex")));
-  const totalChunks = Math.floor(Number(form.get("totalChunks")));
-  const totalSize = Math.floor(Number(form.get("totalSize")));
-  const rawName = path.basename(String(form.get("fileName") ?? "file"));
   const chunk = form.get("chunk");
-
-  const maxChunks = Math.ceil(LIMITS[kind] / CHUNK_SIZE_BYTES) + 1;
-  if (
-    uploadId.length < 6 ||
-    !Number.isFinite(chunkIndex) ||
-    !Number.isFinite(totalChunks) ||
-    !Number.isFinite(totalSize) ||
-    chunkIndex < 0 ||
-    totalChunks < 1 ||
-    totalChunks > maxChunks ||
-    chunkIndex >= totalChunks ||
-    totalSize <= 0 ||
-    !(chunk instanceof Blob)
-  ) {
+  if (!(chunk instanceof Blob)) {
     return NextResponse.json({ error: "分片参数不合法" }, { status: 400 });
   }
-  if (totalSize > LIMITS[kind]) {
-    return NextResponse.json({ error: "文件超过大小上限" }, { status: 413 });
-  }
-  if (chunk.size === 0 || chunk.size > MAX_CHUNK_BYTES) {
-    return NextResponse.json({ error: "分片大小超出限制" }, { status: 413 });
-  }
-  const isLast = chunkIndex === totalChunks - 1;
-  const expectedSize = isLast
-    ? totalSize - CHUNK_SIZE_BYTES * (totalChunks - 1)
-    : CHUNK_SIZE_BYTES;
-  if (chunk.size !== expectedSize) {
-    return NextResponse.json({ error: "分片大小与声明不一致" }, { status: 400 });
-  }
 
-  const dir = path.join(CHUNKS_ROOT, uploadId);
-  const dataFile = path.join(dir, "data.bin");
-  fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
+  const rawName = path.basename(String(form.get("fileName") ?? "file"));
+  const totalChunks = Math.floor(Number(form.get("totalChunks")));
+  const res = await receiveChunk({
+    chunksRoot: MEDIA_CHUNKS_DIR,
+    uploadId: sanitizeUploadId(form.get("uploadId")),
+    chunkIndex: Math.floor(Number(form.get("chunkIndex"))),
+    totalChunks,
+    totalSize: Math.floor(Number(form.get("totalSize"))),
+    maxTotalBytes: LIMITS[kind],
+    chunk,
+  });
 
-  // 按偏移写入
-  const buf = Buffer.from(await chunk.arrayBuffer());
-  const fh = await fsp.open(dataFile, fs.existsSync(dataFile) ? "r+" : "w+");
-  try {
-    await fh.write(buf, 0, buf.length, chunkIndex * CHUNK_SIZE_BYTES);
-  } finally {
-    await fh.close();
+  if (!res.ok) {
+    return NextResponse.json({ error: res.error }, { status: res.status });
   }
-  fs.writeFileSync(path.join(dir, `${chunkIndex}.ok`), "");
-
-  if (!isLast) {
-    return NextResponse.json({ ok: true, completed: false, chunkIndex });
-  }
-
-  // 最后一片：校验所有分片均已到达
-  for (let i = 0; i < totalChunks; i++) {
-    if (!fs.existsSync(path.join(dir, `${i}.ok`))) {
-      return NextResponse.json(
-        { error: `缺少第 ${i + 1} 片，请重新上传` },
-        { status: 400 }
-      );
-    }
-  }
-  if (fs.statSync(dataFile).size !== totalSize) {
-    fs.rmSync(dir, { recursive: true, force: true });
-    return NextResponse.json({ error: "文件大小校验失败，请重新上传" }, { status: 400 });
+  if (!res.completed) {
+    return NextResponse.json({ ok: true, completed: false, chunkIndex: res.chunkIndex });
   }
 
   try {
-    const head = readHead(dataFile, 16);
+    const head = readHead(res.dataFile, 16);
 
     if (kind === "package") {
       if (!(head[0] === 0x50 && head[1] === 0x4b)) {
@@ -131,9 +84,9 @@ export async function POST(req: NextRequest) {
       }
       fs.mkdirSync(IMPORT_TMP_DIR, { recursive: true });
       const token = `${Date.now()}-${randomBytes(6).toString("hex")}`;
-      await moveFile(dataFile, path.join(IMPORT_TMP_DIR, `${token}.zip`));
-      logAdmin(session, "upload.package", token, `${rawName} (${fmt(totalSize)})`, getClientIp(req));
-      return NextResponse.json({ ok: true, completed: true, token, size: totalSize });
+      await moveFileAtomic(res.dataFile, path.join(IMPORT_TMP_DIR, `${token}.zip`));
+      logAdmin(session, "upload.package", token, `${rawName} (${fmt(res.totalSize)})`, getClientIp(req));
+      return NextResponse.json({ ok: true, completed: true, token, size: res.totalSize });
     }
 
     fs.mkdirSync(COVERS_DIR, { recursive: true });
@@ -148,13 +101,12 @@ export async function POST(req: NextRequest) {
         );
       }
       const name = `${stamp}.${ext}`;
-      await moveFile(dataFile, path.join(COVERS_DIR, name));
-      logAdmin(session, "upload.video", name, `${ext.toUpperCase()} (${fmt(totalSize)}, ${totalChunks} 片)`, getClientIp(req));
-      return NextResponse.json({ ok: true, completed: true, url: `/covers/${name}`, size: totalSize });
+      await moveFileAtomic(res.dataFile, path.join(COVERS_DIR, name));
+      logAdmin(session, "upload.video", name, `${ext.toUpperCase()} (${fmt(res.totalSize)}, ${totalChunks} 片)`, getClientIp(req));
+      return NextResponse.json({ ok: true, completed: true, url: `/covers/${name}`, size: res.totalSize });
     }
 
-    // image
-    const raw = await fsp.readFile(dataFile);
+    const raw = await fsp.readFile(res.dataFile);
     const imgExt = detectImageExt(raw);
     if (!imgExt) {
       return NextResponse.json(
@@ -176,11 +128,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "处理上传文件失败" }, { status: 500 });
   } finally {
-    try {
-      fs.rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
+    cleanupChunkDir(res.dir);
   }
 }
 
@@ -188,16 +136,8 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const guard = await requireOperator();
   if ("error" in guard) return guard.error;
-  const uploadId = (req.nextUrl.searchParams.get("uploadId") ?? "")
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]/g, "");
-  if (uploadId.length < 6) {
+  if (!cleanupChunkUpload(MEDIA_CHUNKS_DIR, req.nextUrl.searchParams.get("uploadId"))) {
     return NextResponse.json({ error: "无效的 uploadId" }, { status: 400 });
-  }
-  try {
-    fs.rmSync(path.join(CHUNKS_ROOT, uploadId), { recursive: true, force: true });
-  } catch {
-    // ignore
   }
   return NextResponse.json({ ok: true });
 }
@@ -206,14 +146,4 @@ function fmt(n: number): string {
   return n >= 1024 * 1024 * 1024
     ? `${(n / 1024 / 1024 / 1024).toFixed(2)}GB`
     : `${(n / 1024 / 1024).toFixed(1)}MB`;
-}
-
-async function moveFile(from: string, to: string) {
-  try {
-    await fsp.rename(from, to);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e;
-    await fsp.copyFile(from, to);
-    await fsp.unlink(from);
-  }
 }

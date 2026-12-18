@@ -5,9 +5,12 @@ import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import { formatFileSize } from "@/lib/delivery";
 import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
-const MAX_DELIVERY_BYTES = 500 * 1024 * 1024;
-const CHUNK_THRESHOLD_BYTES = 10 * 1024 * 1024;
-const CHUNK_SIZE_BYTES = 5 * 1024 * 1024;
+import {
+  CHUNK_SIZE,
+  MAX_DELIVERY_BYTES,
+  fmtBytes,
+  uploadDeliveryChunked,
+} from "@/lib/media-upload-client";
 
 type ResourceItem = {
   path: string;
@@ -125,47 +128,26 @@ export default function ResourcesManager() {
   }
 
   async function uploadChunked(file: File, shared = false): Promise<{ path: string; name?: string }> {
-    const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE_BYTES));
-    const uploadId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const ac = new AbortController();
     abortChunkRef.current = ac;
-    activeUploadIdRef.current = uploadId;
     setProgress({ percent: 0, loaded: 0, total: file.size, fileName: file.name });
 
-    let lastData: { path?: string; name?: string; error?: string } = {};
     try {
-      for (let i = 0; i < totalChunks; i++) {
-        const start = i * CHUNK_SIZE_BYTES;
-        const end = Math.min(file.size, start + CHUNK_SIZE_BYTES);
-        const blob = file.slice(start, end);
-        const fd = new FormData();
-        fd.append("uploadId", uploadId);
-        fd.append("chunkIndex", String(i));
-        fd.append("totalChunks", String(totalChunks));
-        fd.append("fileName", file.name);
-        fd.append("totalSize", String(file.size));
-        if (shared) fd.append("shared", "1");
-        fd.append("chunk", blob, file.name);
-        const res = await fetch("/api/admin/delivery-upload/chunk", {
-          method: "POST",
-          body: fd,
-          signal: ac.signal,
-        });
-        lastData = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(lastData.error || `第 ${i + 1}/${totalChunks} 分片上传失败`);
-        }
-        setProgress({
-          percent: Math.min(100, Math.round((end / file.size) * 100)),
-          loaded: end,
-          total: file.size,
-          fileName: file.name,
-        });
-      }
-      if (!lastData.path) {
-        throw new Error("分片合并未返回文件路径");
-      }
-      return { path: lastData.path, name: lastData.name };
+      const uploaded = await uploadDeliveryChunked(file, {
+        shared,
+        signal: ac.signal,
+        onUploadId: (uid) => {
+          activeUploadIdRef.current = uid;
+        },
+        onProgress: (loaded, total) =>
+          setProgress({
+            percent: Math.min(100, Math.round((loaded / total) * 100)),
+            loaded,
+            total,
+            fileName: file.name,
+          }),
+      });
+      return { path: uploaded.path, name: uploaded.name };
     } finally {
       abortChunkRef.current = null;
       activeUploadIdRef.current = null;
@@ -175,13 +157,13 @@ export default function ResourcesManager() {
   async function uploadShared(file: File) {
     if (file.size === 0) return;
     if (file.size > MAX_DELIVERY_BYTES) {
-      setNotice({ ok: false, text: "单文件不能超过 500MB" });
+      setNotice({ ok: false, text: `单文件不能超过 ${fmtBytes(MAX_DELIVERY_BYTES)}` });
       return;
     }
     setUploading(true);
     setNotice(null);
     try {
-      if (file.size > CHUNK_THRESHOLD_BYTES) {
+      if (file.size > CHUNK_SIZE) {
         const uploaded = await uploadChunked(file, true);
         setNotice({
           ok: true,
@@ -223,7 +205,7 @@ export default function ResourcesManager() {
     pendingReplaceTarget.current = null;
     if (!targetPath) return;
     if (file.size > MAX_DELIVERY_BYTES) {
-      setNotice({ ok: false, text: "替换文件不能超过 500MB" });
+      setNotice({ ok: false, text: `替换文件不能超过 ${fmtBytes(MAX_DELIVERY_BYTES)}` });
       return;
     }
     setReplacingPath(targetPath);
@@ -231,7 +213,7 @@ export default function ResourcesManager() {
     try {
       let ok = false;
       let data: { updatedProjects?: number; error?: string } = {};
-      if (file.size > CHUNK_THRESHOLD_BYTES) {
+      if (file.size > CHUNK_SIZE) {
         const uploaded = await uploadChunked(file, false);
         const res = await fetch("/api/admin/delivery-files", {
           method: "PUT",

@@ -71,3 +71,5 @@ export const EMPTY_FORM = {
   deliveryMaxDownloads: 0,
   detail: emptyDetail(),
 };
+
+export type ProjectFormState = typeof EMPTY_FORM;

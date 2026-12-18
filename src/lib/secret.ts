@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { DATA_DIR } from "./storage-paths";
 
 /**
  * 会话 / 下载凭证的签名密钥（后台会话与前台用户会话共用）。
@@ -15,12 +16,7 @@ import { randomBytes } from "node:crypto";
  */
 
 const DEV_FALLBACK_SECRET = "dev-only-insecure-secret-do-not-use-in-production";
-const SECRET_FILE = path.join(
-  process.env.APP_DATA_DIR
-    ? path.resolve(process.env.APP_DATA_DIR)
-    : path.join(process.cwd(), "data"),
-  ".session-secret"
-);
+const SECRET_FILE = path.join(DATA_DIR, ".session-secret");
 
 let cached: string | null = null;
 

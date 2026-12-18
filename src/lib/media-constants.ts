@@ -11,6 +11,8 @@ export const MAX_CHUNK_BYTES = 90 * MB;
 
 export const MAX_IMAGE_BYTES = 100 * MB;
 export const MAX_VIDEO_BYTES = 10 * GB;
+/** 交付文件（源码包）上限：支持分片上传最大 10GB */
+export const MAX_DELIVERY_BYTES = 10 * GB;
 /** 项目导入包（zip）上限 */
 export const MAX_PACKAGE_BYTES = 20 * GB;
 

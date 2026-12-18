@@ -8,9 +8,12 @@ import {
   type DeliveryLinkItem,
 } from "@/lib/delivery";
 
-const MAX_DELIVERY_BYTES = 500 * 1024 * 1024;
-const CHUNK_THRESHOLD_BYTES = 10 * 1024 * 1024;
-const CHUNK_SIZE_BYTES = 5 * 1024 * 1024;
+import {
+  CHUNK_SIZE,
+  MAX_DELIVERY_BYTES,
+  fmtBytes,
+  uploadDeliveryChunked,
+} from "@/lib/media-upload-client";
 
 const inputCls =
   "w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
@@ -153,11 +156,8 @@ export default function DeliveryEditor({
   }
 
   async function uploadFileChunked(file: File) {
-    const totalChunks = Math.ceil(file.size / CHUNK_SIZE_BYTES);
-    const uploadId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const ac = new AbortController();
     abortChunkRef.current = ac;
-    activeUploadIdRef.current = uploadId;
 
     setUploading(true);
     onUploadingChange?.(true);
@@ -165,45 +165,29 @@ export default function DeliveryEditor({
     onError("");
 
     try {
-      for (let i = 0; i < totalChunks; i++) {
-        const start = i * CHUNK_SIZE_BYTES;
-        const end = Math.min(start + CHUNK_SIZE_BYTES, file.size);
-        const fd = new FormData();
-        fd.append("uploadId", uploadId);
-        fd.append("chunkIndex", String(i));
-        fd.append("totalChunks", String(totalChunks));
-        fd.append("fileName", file.name);
-        fd.append("projectId", projectId ?? "");
-        if (saveAsShared) fd.append("shared", "1");
-        fd.append("chunk", file.slice(start, end), file.name);
-
-        const res = await fetch("/api/admin/delivery-upload/chunk", {
-          method: "POST",
-          body: fd,
-          signal: ac.signal,
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          onError(data.error || `分片上传失败（HTTP ${res.status}）`);
-          return;
-        }
-        setProgress({
-          percent: Math.min(100, Math.round((end / file.size) * 100)),
-          loaded: end,
-          total: file.size,
-        });
-        if (data.completed && data.path) {
-          const item: DeliveryFileItem = {
-            label: data.name || defaultFileLabel(data.path),
-            path: data.path,
-            size: typeof data.size === "number" ? data.size : file.size,
-          };
-          onChange({ deliveryFiles: [...filesRef.current, item] });
-        }
-      }
+      const uploaded = await uploadDeliveryChunked(file, {
+        projectId: projectId ?? undefined,
+        shared: saveAsShared,
+        signal: ac.signal,
+        onUploadId: (uid) => {
+          activeUploadIdRef.current = uid;
+        },
+        onProgress: (loaded, total) =>
+          setProgress({
+            percent: Math.min(100, Math.round((loaded / total) * 100)),
+            loaded,
+            total,
+          }),
+      });
+      const item: DeliveryFileItem = {
+        label: uploaded.name || defaultFileLabel(uploaded.path),
+        path: uploaded.path,
+        size: uploaded.size,
+      };
+      onChange({ deliveryFiles: [...filesRef.current, item] });
     } catch (e) {
       if (!(e instanceof DOMException && e.name === "AbortError")) {
-        onError("网络错误，分片上传中断");
+        onError(e instanceof Error && e.message !== "network" ? e.message : "网络错误，分片上传中断");
       }
     } finally {
       abortChunkRef.current = null;
@@ -220,7 +204,7 @@ export default function DeliveryEditor({
       return;
     }
     if (file.size > MAX_DELIVERY_BYTES) {
-      onError("交付文件不能超过 500MB");
+      onError(`交付文件不能超过 ${fmtBytes(MAX_DELIVERY_BYTES)}`);
       return;
     }
     if (files.length >= 20) {
@@ -228,7 +212,7 @@ export default function DeliveryEditor({
       return;
     }
 
-    if (file.size > CHUNK_THRESHOLD_BYTES) {
+    if (file.size > CHUNK_SIZE) {
       void uploadFileChunked(file);
       return;
     }
