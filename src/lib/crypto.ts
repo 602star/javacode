@@ -3,6 +3,9 @@ import {
   scryptSync,
   timingSafeEqual,
   createHmac,
+  createHash,
+  createCipheriv,
+  createDecipheriv,
 } from "node:crypto";
 import { getSessionSecret } from "./secret";
 
@@ -110,4 +113,42 @@ export function verifyGrant(
   if (!token) return false;
   const payload = unsign<{ p: string; exp: number }>(token);
   return !!payload && payload.p === projectId;
+}
+
+// —— 对称加密（AES-256-GCM，用于将敏感凭据加密落库）——
+
+const SECRET_BOX_PREFIX = "enc:v1:";
+
+function deriveSecretBoxKey(): Buffer {
+  return createHash("sha256")
+    .update(`codenice:secret-box:v1:${getSecret()}`)
+    .digest();
+}
+
+export function encryptSecret(plaintext: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", deriveSecretBoxKey(), iv);
+  const encrypted = Buffer.concat([
+    cipher.update(plaintext, "utf8"),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  return `${SECRET_BOX_PREFIX}${iv.toString("base64url")}.${tag.toString("base64url")}.${encrypted.toString("base64url")}`;
+}
+
+export function decryptSecret(ciphertext: string | null | undefined): string | null {
+  if (!ciphertext || !ciphertext.startsWith(SECRET_BOX_PREFIX)) return null;
+  const parts = ciphertext.slice(SECRET_BOX_PREFIX.length).split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const iv = Buffer.from(parts[0], "base64url");
+    const tag = Buffer.from(parts[1], "base64url");
+    const data = Buffer.from(parts[2], "base64url");
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = createDecipheriv("aes-256-gcm", deriveSecretBoxKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+  } catch {
+    return null;
+  }
 }

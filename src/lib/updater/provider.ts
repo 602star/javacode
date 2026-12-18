@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
+import { getDb } from "@/lib/db";
+import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { getSetting } from "@/lib/settings";
 import { isAllowedDownloadUrl } from "./crypto";
 import type {
@@ -14,14 +16,17 @@ import type {
  * GitHub 私有仓库 Releases 适配器（设计基线 9 / 10.3）。
  *
  * 凭据读取优先级（绝不写入镜像或前端）：
- * 1. RELEASE_TOKEN_FILE（推荐：Docker Compose file-based secret，如 /run/secrets/release_read_token）
+ * 1. RELEASE_TOKEN_FILE（Docker Compose file-based secret，如 /run/secrets/release_read_token）
  * 2. RELEASE_TOKEN 环境变量
+ * 3. 数据库加密存储（site_settings.update_release_token_enc，AES-256-GCM 加密，后台 /admin/updates 配置）
  *
  * 下载私有 Release 资产时：
  * - 第一步带 Authorization 请求 api.github.com 的 asset endpoint（Accept: application/octet-stream），使用 redirect: 'manual'；
  * - 拿到 302 Location（通常指向 objects.githubusercontent.com 预签名短期 URL）后校验域名白名单，
  *   再发起**不带 Authorization 头**的第二步流式下载，防止 Token 泄露给第三方对象存储，同时限制文件体积上限。
  */
+
+const DB_RELEASE_TOKEN_KEY = "update_release_token_enc";
 
 function readTokenFile(): string | null {
   const tokenFile = process.env.RELEASE_TOKEN_FILE?.trim();
@@ -36,10 +41,37 @@ function readTokenFile(): string | null {
   return null;
 }
 
+export function readDbReleaseToken(): string | null {
+  try {
+    const row = getDb()
+      .prepare("SELECT value FROM site_settings WHERE key = ?")
+      .get(DB_RELEASE_TOKEN_KEY) as { value: string | null } | undefined;
+    if (!row?.value) return null;
+    const plain = decryptSecret(row.value)?.trim();
+    return plain || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveDbReleaseToken(token: string | null): void {
+  const db = getDb();
+  const clean = token?.trim() ?? "";
+  if (!clean) {
+    db.prepare("DELETE FROM site_settings WHERE key = ?").run(DB_RELEASE_TOKEN_KEY);
+    return;
+  }
+  const encrypted = encryptSecret(clean);
+  db.prepare(
+    `INSERT INTO site_settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(DB_RELEASE_TOKEN_KEY, encrypted);
+}
+
 export function readReleaseToken(): string | null {
   const envToken = readTokenFile() || process.env.RELEASE_TOKEN?.trim();
   if (envToken) return envToken;
-  return null;
+  return readDbReleaseToken();
 }
 
 export function getUpdateRepo(): string {
@@ -54,18 +86,25 @@ export function getUpdateChannel(): ReleaseChannel {
 export function getProviderConfigStatus(): {
   provider: string;
   repo: string;
+  repoFromEnv: boolean;
   channel: ReleaseChannel;
+  channelFromEnv: boolean;
   tokenConfigured: boolean;
-  tokenSource: "secret_file" | "env" | "none";
+  tokenSource: "secret_file" | "env" | "db" | "none";
+  dbTokenConfigured: boolean;
 } {
   const hasFile = Boolean(readTokenFile());
   const hasEnv = Boolean(process.env.RELEASE_TOKEN?.trim());
+  const hasDb = Boolean(readDbReleaseToken());
   return {
     provider: "github",
     repo: getUpdateRepo(),
+    repoFromEnv: Boolean(process.env.UPDATE_REPO?.trim()),
     channel: getUpdateChannel(),
-    tokenConfigured: hasFile || hasEnv,
-    tokenSource: hasFile ? "secret_file" : hasEnv ? "env" : "none",
+    channelFromEnv: Boolean(process.env.UPDATE_CHANNEL?.trim()),
+    tokenConfigured: hasFile || hasEnv || hasDb,
+    tokenSource: hasFile ? "secret_file" : hasEnv ? "env" : hasDb ? "db" : "none",
+    dbTokenConfigured: hasDb,
   };
 }
 

@@ -1,48 +1,44 @@
 services:
   app:
     # 生产部署请指向你的 GHCR 私有镜像（首次安装由宿主机 docker login ghcr.io 认证）
-    image: ${APP_IMAGE:-ghcr.io/your-owner/codenice-clone:latest}
+    image: ${APP_IMAGE:-ghcr.io/602star/javacode:latest}
     container_name: codenice-app
     restart: unless-stopped
     init: true
     ports:
-      - "${APP_PORT:-3789}:3789"
+      # 推荐仅监听本机，由 Nginx/Caddy 反代提供 HTTPS；若临时直连测试可去掉 127.0.0.1:
+      - "127.0.0.1:${APP_PORT:-3789}:3789"
     environment:
       NODE_ENV: production
-      APP_RUNTIME_DIR: /app/runtime
-      APP_DATA_DIR: /app/data
-      APP_STORAGE_DIR: /app/storage
-      # 仅传递文件路径，Token 内容通过下方 file-based secret 只读挂载，不进镜像
-      RELEASE_TOKEN_FILE: /run/secrets/release_read_token
+      APP_RUNTIME_DIR: /data/runtime
+      APP_DATA_DIR: /data/db
+      APP_STORAGE_DIR: /data/storage
+      # 更新源仓库与 Release 只读 Token 可直接在后台 /admin/updates 配置（Token 使用 AES-256-GCM 加密存库）
       UPDATE_REPO: ${UPDATE_REPO:-}
       UPDATE_CHANNEL: ${UPDATE_CHANNEL:-stable}
-      # 签名公钥（可公开，多公钥用 || 分隔便于轮换；私钥仅保存在 CI Secrets）
+      # 签名公钥默认使用镜像内置公钥；需要轮换时可用 || 分隔多把公钥覆盖
       UPDATE_SIGNING_PUBLIC_KEYS: ${UPDATE_SIGNING_PUBLIC_KEYS:-}
+      # 留空会自动在 /data/db/.session-secret 生成并持久化随机密钥
       ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
-      # 可选：多层反代时的可信代理 IP/CIDR 列表（逗号分隔），单层反代留空即可
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
-      # 可选：Bark 告警推送
+      # 多层反代时的可信代理 IP/CIDR 列表（逗号分隔），默认信任常见本机/内网代理段
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,10.0.0.0/8,172.16.0.0/12}
+      # 可选：若更倾向通过宿主机文件挂载 Release Token，取消此处及下方 secrets 注释即可（优先级高于数据库）
+      # RELEASE_TOKEN_FILE: /run/secrets/release_read_token
+      # 可选：Bark 告警推送（也可在后台 /admin/settings 配置）
       BARK_ENABLED: ${BARK_ENABLED:-false}
       BARK_URL: ${BARK_URL:-https://api.day.app}
       BARK_DEVICE_KEY: ${BARK_DEVICE_KEY:-}
-    secrets:
-      - release_read_token
+    # secrets:
+    #   - release_read_token
     volumes:
-      - app_runtime:/app/runtime
-      - app_data:/app/data
-      - app_storage:/app/storage
+      # 单目录持久化（宿主机首次启动前请执行: sudo mkdir -p /opt/codenice/data && sudo chown -R 1001:1001 /opt/codenice/data）
+      - /opt/codenice/data:/data
     logging:
       driver: local
       options:
         max-size: "20m"
         max-file: "5"
 
-secrets:
-  release_read_token:
-    # 宿主机上应设置 chmod 400/440 且与容器 uid 1001 可读
-    file: ./secrets/release_read_token
-
-volumes:
-  app_runtime:
-  app_data:
-  app_storage:
+# secrets:
+#   release_read_token:
+#     file: ./secrets/release_read_token

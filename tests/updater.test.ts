@@ -10,7 +10,14 @@ import { acquireUpdateLock, ensureRuntimeLayout, releaseUpdateLock, writeUpdateS
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "updater-"));
 process.env.APP_RUNTIME_DIR = tmp;
 process.env.APP_DATA_DIR = tmp;
-const { GitHubReleaseProvider } = await import("../src/lib/updater/provider");
+const {
+  GitHubReleaseProvider,
+  getProviderConfigStatus,
+  readReleaseToken,
+  saveDbReleaseToken,
+} = await import("../src/lib/updater/provider");
+const { getDb } = await import("../src/lib/db");
+const { encryptSecret, decryptSecret } = await import("../src/lib/crypto");
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 test("发布清单必须通过 Ed25519 验签，空配置回退到镜像公钥", () => {
@@ -58,4 +65,31 @@ test("只向目标仓库的 GitHub API 发送 Token，跳转后不携带凭据",
   await provider.downloadAsset(asset, destination, 10);
   assert.equal(fs.readFileSync(destination, "utf8"), "{}");
   await assert.rejects(provider.downloadAsset({ ...asset, size: 3 }, destination, 10), /长度/);
+});
+
+test("Release Token 使用 AES-256-GCM 加密存库且不被明文暴露", () => {
+  delete process.env.RELEASE_TOKEN_FILE;
+  delete process.env.RELEASE_TOKEN;
+
+  const plain = "github_pat_test_secret_token_123456";
+  const enc = encryptSecret(plain);
+  assert.ok(enc.startsWith("enc:v1:"));
+  assert.equal(enc.includes(plain), false);
+  assert.equal(decryptSecret(enc), plain);
+  assert.equal(decryptSecret(enc + "x"), null);
+
+  saveDbReleaseToken(plain);
+  const rawRow = getDb()
+    .prepare("SELECT value FROM site_settings WHERE key = ?")
+    .get("update_release_token_enc") as { value: string } | undefined;
+  assert.ok(rawRow?.value?.startsWith("enc:v1:"));
+  assert.equal(rawRow?.value?.includes(plain), false);
+  assert.equal(readReleaseToken(), plain);
+  assert.equal(getProviderConfigStatus().tokenSource, "db");
+  assert.equal(getProviderConfigStatus().dbTokenConfigured, true);
+
+  saveDbReleaseToken(null);
+  assert.equal(readReleaseToken(), null);
+  assert.equal(getProviderConfigStatus().tokenSource, "none");
+  assert.equal(getProviderConfigStatus().dbTokenConfigured, false);
 });

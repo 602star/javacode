@@ -321,7 +321,7 @@ export const SETTING_FIELDS: Array<{
   {
     key: "update_repo",
     label: "更新源仓库 (owner/repo)",
-    hint: "如 your-org/codenice-clone；也可通过环境变量 UPDATE_REPO 指定。Token 请通过 Secret 文件挂载，不存此处",
+    hint: "如 602star/javacode；也可在「系统更新」页面配置仓库与加密存储的 Release 只读 Token",
     group: "系统更新",
   },
   {

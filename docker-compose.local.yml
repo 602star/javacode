@@ -11,10 +11,6 @@ services:
     environment:
       NODE_ENV: production
     volumes:
-      - local_data:/app/data
-      - local_storage:/app/storage
-      - local_runtime:/app/runtime
+      - local_data:/data
 volumes:
   local_data:
-  local_storage:
-  local_runtime:

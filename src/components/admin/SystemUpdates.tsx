@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
 import { formatBytes } from "@/lib/format";
 import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
@@ -20,9 +19,12 @@ type Overview = {
   provider: {
     provider: string;
     repo: string;
+    repoFromEnv?: boolean;
     channel: string;
+    channelFromEnv?: boolean;
     tokenConfigured: boolean;
     tokenSource: string;
+    dbTokenConfigured?: boolean;
   };
   installed: Array<{
     version: string;
@@ -84,6 +86,11 @@ export default function SystemUpdates() {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [showConfig, setShowConfig] = useState(false);
+  const [cfgRepo, setCfgRepo] = useState("");
+  const [cfgChannel, setCfgChannel] = useState<"stable" | "beta">("stable");
+  const [cfgToken, setCfgToken] = useState("");
+  const [savingCfg, setSavingCfg] = useState(false);
   const active = ACTIVE_PHASES.has(overview?.state.phase ?? "");
 
   const loadOverview = useCallback(async (signal: AbortSignal) => {
@@ -92,6 +99,8 @@ export default function SystemUpdates() {
     const data = (await res.json()) as Overview;
     if (signal.aborted) return;
     setOverview(data);
+    setCfgRepo((prev) => (prev ? prev : data.provider.repo || ""));
+    setCfgChannel(data.provider.channel === "beta" ? "beta" : "stable");
     if (pendingId && data.state.taskId !== pendingId) {
       setPendingId(null);
       setMsg("");
@@ -222,6 +231,68 @@ export default function SystemUpdates() {
     }
   }
 
+  async function handleSaveConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingCfg(true);
+    setMsg("");
+    setErr("");
+    try {
+      const payload: Record<string, unknown> = {};
+      if (!overview?.provider.repoFromEnv) payload.repo = cfgRepo.trim();
+      if (!overview?.provider.channelFromEnv) payload.channel = cfgChannel;
+      if (cfgToken.trim()) payload.token = cfgToken.trim();
+      const res = await fetch("/api/admin/updates/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setErr(json.error || "保存更新源配置失败");
+      } else {
+        setCfgToken("");
+        setMsg("更新源配置已保存（Token 已使用 AES-256-GCM 加密存入数据库）");
+        setOverview((prev) => (prev ? { ...prev, provider: json.provider } : prev));
+        setShowConfig(false);
+      }
+    } catch {
+      setErr("网络错误，保存配置失败");
+    } finally {
+      setSavingCfg(false);
+    }
+  }
+
+  async function handleClearDbToken() {
+    const ok = await confirmDialog({
+      title: "确认清除数据库 Token",
+      message: "清除后，若未挂载 Docker Secret 文件或环境变量，将无法访问私有仓库 Release。",
+      danger: true,
+      confirmText: "确认清除",
+    });
+    if (!ok) return;
+    setSavingCfg(true);
+    setMsg("");
+    setErr("");
+    try {
+      const res = await fetch("/api/admin/updates/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clearToken: true }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setErr(json.error || "清除失败");
+      } else {
+        setMsg("已清除数据库中保存的 Release Token");
+        setOverview((prev) => (prev ? { ...prev, provider: json.provider } : prev));
+      }
+    } catch {
+      setErr("网络错误，清除失败");
+    } finally {
+      setSavingCfg(false);
+    }
+  }
+
   async function handleRestart() {
     const ok = await confirmDialog({
       title: "确认重启服务",
@@ -282,6 +353,18 @@ export default function SystemUpdates() {
             {checking ? "检查中..." : "🔍 检查更新"}
           </button>
           <button
+            onClick={() => {
+              if (overview) {
+                setCfgRepo(overview.provider.repo || "");
+                setCfgChannel(overview.provider.channel === "beta" ? "beta" : "stable");
+              }
+              setShowConfig((v) => !v);
+            }}
+            className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm text-ink-soft hover:border-primary hover:text-primary"
+          >
+            ⚙️ 更新源配置
+          </button>
+          <button
             onClick={handleRestart}
             disabled={!overview.managed || busy || isRunning}
             className="rounded-lg border border-line bg-surface px-3.5 py-2 text-sm text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50"
@@ -321,7 +404,11 @@ export default function SystemUpdates() {
           </div>
           <div className="mt-1 text-xs text-muted">
             渠道：{overview.provider.channel} · Token：
-            {overview.provider.tokenConfigured ? `已挂载 (${overview.provider.tokenSource})` : "未配置"}
+            {overview.provider.tokenConfigured
+              ? overview.provider.tokenSource === "db"
+                ? "已加密入库 (db)"
+                : `已挂载 (${overview.provider.tokenSource})`
+              : "未配置"}
           </div>
         </div>
 
@@ -344,15 +431,138 @@ export default function SystemUpdates() {
         </div>
       </div>
 
-      {!overview.provider.repo && (
-        <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-          尚未配置更新源仓库（owner/repo）。请前往{" "}
-          <Link href="/admin/settings" className="underline">
-            站点设置 → 系统更新
-          </Link>{" "}
-          或通过环境变量 <code className="font-mono">UPDATE_REPO</code> 配置，并通过 Docker Secret 文件挂载只读{" "}
-          <code className="font-mono">RELEASE_TOKEN_FILE</code>。
+      {(!overview.provider.repo || !overview.provider.tokenConfigured) && !showConfig && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+          <span>
+            {!overview.provider.repo
+              ? "尚未配置更新源仓库（owner/repo）。"
+              : "尚未配置 GitHub Release 只读 Token（私有仓库拉取更新必填）。"}
+            可直接点击右侧按钮在后台配置（Token 将使用 AES-256-GCM 加密保存在数据库中，无需宿主机 Secret 文件）。
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowConfig(true)}
+            className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 font-medium text-white hover:bg-amber-700"
+          >
+            立即配置
+          </button>
         </div>
+      )}
+
+      {showConfig && (
+        <form
+          onSubmit={handleSaveConfig}
+          className="mt-5 rounded-2xl border border-line bg-surface p-5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-ink">更新源与 Release Token 配置</h2>
+              <p className="mt-0.5 text-xs text-muted">
+                Token 仅需 GitHub 私有仓库 <code className="font-mono">contents:read</code> 只读权限，提交后使用 AES-256-GCM 加密写入 SQLite，绝不回传前端。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowConfig(false)}
+              className="text-xs text-muted hover:text-ink"
+            >
+              收起
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-ink-soft">
+                更新源仓库 (owner/repo)
+              </label>
+              <input
+                type="text"
+                value={cfgRepo}
+                onChange={(e) => setCfgRepo(e.target.value)}
+                disabled={Boolean(overview.provider.repoFromEnv)}
+                placeholder="例如 602star/javacode"
+                className="mt-1.5 w-full rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink disabled:opacity-60"
+              />
+              {overview.provider.repoFromEnv && (
+                <p className="mt-1 text-xs text-muted">当前由环境变量 UPDATE_REPO 锁定</p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-ink-soft">更新渠道</label>
+              <select
+                value={cfgChannel}
+                onChange={(e) => setCfgChannel(e.target.value === "beta" ? "beta" : "stable")}
+                disabled={Boolean(overview.provider.channelFromEnv)}
+                className="mt-1.5 w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink disabled:opacity-60"
+              >
+                <option value="stable">稳定版 (stable)</option>
+                <option value="beta">测试版 (beta)</option>
+              </select>
+              {overview.provider.channelFromEnv && (
+                <p className="mt-1 text-xs text-muted">当前由环境变量 UPDATE_CHANNEL 锁定</p>
+              )}
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-medium text-ink-soft">
+                GitHub Release 只读 Token
+                {overview.provider.tokenConfigured && (
+                  <span className="ml-2 font-normal text-emerald-700">
+                    （当前状态：
+                    {overview.provider.tokenSource === "db"
+                      ? "已加密保存在数据库，留空表示不修改"
+                      : `由 ${overview.provider.tokenSource} 提供，优先级高于数据库`}
+                    ）
+                  </span>
+                )}
+              </label>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={cfgToken}
+                onChange={(e) => setCfgToken(e.target.value)}
+                placeholder={
+                  overview.provider.dbTokenConfigured
+                    ? "已保存（输入新 Token 可覆盖，留空保持不变）"
+                    : "github_pat_... 或 ghp_..."
+                }
+                className="mt-1.5 w-full rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink"
+              />
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              {overview.provider.dbTokenConfigured && (
+                <button
+                  type="button"
+                  onClick={handleClearDbToken}
+                  disabled={savingCfg}
+                  className="rounded-lg border border-red-300 px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 disabled:opacity-50"
+                >
+                  清除数据库 Token
+                </button>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowConfig(false)}
+                className="rounded-lg border border-line px-3.5 py-1.5 text-sm text-ink-soft hover:text-ink"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={savingCfg}
+                className="rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-white hover:bg-primary-hover disabled:opacity-50"
+              >
+                {savingCfg ? "保存中..." : "保存配置"}
+              </button>
+            </div>
+          </div>
+        </form>
       )}
 
       {/* 检查结果面板 */}

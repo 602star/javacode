@@ -32,9 +32,9 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     APP_VERSION=${APP_VERSION} \
     APP_BUILD_COMMIT=${APP_BUILD_COMMIT} \
-    APP_RUNTIME_DIR=/app/runtime \
-    APP_DATA_DIR=/app/data \
-    APP_STORAGE_DIR=/app/storage \
+    APP_RUNTIME_DIR=/data/runtime \
+    APP_DATA_DIR=/data/db \
+    APP_STORAGE_DIR=/data/storage \
     IMAGE_SIGNING_PUBLIC_KEYS=${UPDATE_SIGNING_PUBLIC_KEYS}
 
 # 仅安装最小运行工具（tar 用于安全解压自更新包，ca-certificates 用于 HTTPS）
@@ -57,7 +57,7 @@ RUN chmod +x /app/bootstrap-entrypoint.sh \
        > /app/bootstrap/release-meta.json \
     && chown nextjs:nodejs /app/bootstrap/release-meta.json
 
-# 持久化目录：runtime（Web 自更新版本目录）、data（SQLite）、storage（交付文件）
+# 持久化目录：统一挂载 /data（包含 runtime 自更新目录、db SQLite、storage 交付与媒体文件）
 # 同时清理可能被 Next.js 文件追踪带入的源码、脚本与服务端 sourcemap
 RUN rm -rf \
       /app/bootstrap/data \
@@ -68,10 +68,10 @@ RUN rm -rf \
       /app/bootstrap/deploy \
       /app/bootstrap/docker-compose*.yml \
     && find /app/bootstrap/.next -type f -name '*.map' -delete \
-    && mkdir -p /app/runtime /app/data /app/storage \
-    && chown -R nextjs:nodejs /app/runtime /app/data /app/storage
+    && mkdir -p /data/runtime /data/db /data/storage \
+    && chown -R nextjs:nodejs /data
 
-VOLUME ["/app/runtime", "/app/data", "/app/storage"]
+VOLUME ["/data"]
 
 USER nextjs
 EXPOSE 3789
