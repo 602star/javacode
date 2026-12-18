@@ -37,13 +37,13 @@ const stageDir = path.join(outDir, "stage");
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(stageDir, { recursive: true });
 
-// 组装可独立运行的发布目录（排除本地 data/storage）
+// 组装可独立运行的发布目录（排除本地 data/storage、源码及 sourcemap）
 fs.cpSync(standaloneDir, stageDir, {
   recursive: true,
   verbatimSymlinks: true,
   filter: (src) => {
     const rel = path.relative(standaloneDir, src);
-    return !/^(data|storage|runtime|secrets|dist-release|public|tests|scripts|deploy|src|docker-compose.yml)(\/|$)|^\.env|\.(pem|key)$/.test(rel);
+    return !/^(data|storage|runtime|secrets|dist-release|public|tests|scripts|deploy|src|docker-compose(?:\.[^/]+)?\.yml)(\/|$)|^\.env|\.(pem|key|map)$/.test(rel);
   },
 });
 if (fs.existsSync(staticDir)) {

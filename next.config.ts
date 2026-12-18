@@ -13,10 +13,18 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["better-sqlite3"],
   // 独立产物：部署时无需带完整 node_modules，显著减小体积
   output: "standalone",
-  // 不要把本地数据库与交付文件打进产物：
-  // 否则构建机上的账号/数据会随镜像分发出去，部署时应从空库开始。
+  // 不要把本地数据库、交付文件及源码/运维脚本打进产物：
+  // 否则构建机上的账号/数据或源码会随镜像分发出去，部署时应从空库开始。
   outputFileTracingExcludes: {
-    "*": ["./data/**", "./storage/**"],
+    "*": [
+      "./data/**",
+      "./storage/**",
+      "./src/**",
+      "./tests/**",
+      "./scripts/**",
+      "./deploy/**",
+      "./docker-compose*.yml",
+    ],
   },
   experimental: {
     // /api/admin 经 proxy 时请求体默认只缓冲 10MB；分片上传单片 80MB（Cloudflare 单请求上限 100MB）

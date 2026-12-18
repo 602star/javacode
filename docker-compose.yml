@@ -19,6 +19,8 @@ services:
       # 签名公钥（可公开，多公钥用 || 分隔便于轮换；私钥仅保存在 CI Secrets）
       UPDATE_SIGNING_PUBLIC_KEYS: ${UPDATE_SIGNING_PUBLIC_KEYS:-}
       ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
+      # 可选：多层反代时的可信代理 IP/CIDR 列表（逗号分隔），单层反代留空即可
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       # 可选：Bark 告警推送
       BARK_ENABLED: ${BARK_ENABLED:-false}
       BARK_URL: ${BARK_URL:-https://api.day.app}

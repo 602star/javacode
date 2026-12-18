@@ -58,7 +58,16 @@ RUN chmod +x /app/bootstrap-entrypoint.sh \
     && chown nextjs:nodejs /app/bootstrap/release-meta.json
 
 # 持久化目录：runtime（Web 自更新版本目录）、data（SQLite）、storage（交付文件）
-RUN rm -rf /app/bootstrap/data /app/bootstrap/storage \
+# 同时清理可能被 Next.js 文件追踪带入的源码、脚本与服务端 sourcemap
+RUN rm -rf \
+      /app/bootstrap/data \
+      /app/bootstrap/storage \
+      /app/bootstrap/src \
+      /app/bootstrap/tests \
+      /app/bootstrap/scripts \
+      /app/bootstrap/deploy \
+      /app/bootstrap/docker-compose*.yml \
+    && find /app/bootstrap/.next -type f -name '*.map' -delete \
     && mkdir -p /app/runtime /app/data /app/storage \
     && chown -R nextjs:nodejs /app/runtime /app/data /app/storage
 
