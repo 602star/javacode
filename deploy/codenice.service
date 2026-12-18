@@ -13,6 +13,7 @@ WorkingDirectory=/opt/codenice
 Environment=NODE_ENV=production
 Environment=PORT=3789
 Environment=NEXT_TELEMETRY_DISABLED=1
+Environment=APP_DATA_DIR=/opt/codenice/data
 Environment=APP_STORAGE_DIR=/opt/codenice/storage
 # 建议在 Nginx 入口层再加一道接口限流（应用内已有全站兜底，但入口层更可靠）
 # 环境变量文件（含 ADMIN_SESSION_SECRET），不存在时忽略

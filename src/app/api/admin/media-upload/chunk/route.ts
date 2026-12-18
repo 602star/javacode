@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
-import fsp from "node:fs/promises";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { requireOperator } from "@/lib/auth";
@@ -13,7 +12,6 @@ import {
   MAX_VIDEO_BYTES,
   detectImageExt,
   detectVideoExt,
-  processImage,
   readHead,
   IMPORT_TMP_DIR,
 } from "@/lib/media";
@@ -106,24 +104,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, completed: true, url: `/covers/${name}`, size: res.totalSize });
     }
 
-    const raw = await fsp.readFile(res.dataFile);
-    const imgExt = detectImageExt(raw);
+    // 仅用前 16 字节魔数验真后直接原子改名，避免将 100MB 大图整文件读入内存
+    const imgExt = detectImageExt(head);
     if (!imgExt) {
       return NextResponse.json(
         { error: "仅支持 PNG / JPG / WEBP / GIF / AVIF 真实图片文件" },
         { status: 415 }
       );
     }
-    const processed = await processImage(raw, imgExt);
-    const name = `${stamp}.${processed.ext}`;
-    await fsp.writeFile(path.join(COVERS_DIR, name), processed.buffer);
-    logAdmin(session, "upload.cover", name, `${processed.ext.toUpperCase()} (${fmt(processed.buffer.length)}, 分片)`, getClientIp(req));
+    const name = `${stamp}.${imgExt}`;
+    await moveFileAtomic(res.dataFile, path.join(COVERS_DIR, name));
+    logAdmin(session, "upload.cover", name, `${imgExt.toUpperCase()} (${fmt(res.totalSize)}, 分片)`, getClientIp(req));
     return NextResponse.json({
       ok: true,
       completed: true,
       url: `/covers/${name}`,
-      size: processed.buffer.length,
-      savedPct: processed.savedPct,
+      size: res.totalSize,
+      savedPct: 0,
     });
   } catch {
     return NextResponse.json({ error: "处理上传文件失败" }, { status: 500 });

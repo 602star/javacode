@@ -31,7 +31,7 @@ module.exports = {
         // ADMIN_SESSION_SECRET: "请填入 32 字节随机串",
       },
 
-      max_memory_restart: "512M",
+      max_memory_restart: "1G",
       autorestart: true,
       max_restarts: 10,
       restart_delay: 3000,

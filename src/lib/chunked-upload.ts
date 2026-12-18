@@ -92,10 +92,19 @@ export async function receiveChunk(opts: {
   const dataFile = path.join(dir, "data.bin");
   fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
 
-  const buf = Buffer.from(await opts.chunk.arrayBuffer());
+  // 流式分块按偏移写入，避免 arrayBuffer() + Buffer.from() 复制整片 80MB 内存
   const fh = await fsp.open(/*turbopackIgnore: true*/ dataFile, fs.existsSync(/*turbopackIgnore: true*/ dataFile) ? "r+" : "w+");
   try {
-    await fh.write(buf, 0, buf.length, opts.chunkIndex * chunkSize);
+    let pos = opts.chunkIndex * chunkSize;
+    const reader = opts.chunk.stream().getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        await fh.write(value, 0, value.byteLength, pos);
+        pos += value.byteLength;
+      }
+    }
   } finally {
     await fh.close();
   }
