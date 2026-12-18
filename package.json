@@ -1,6 +1,9 @@
 {
   "name": "codenice-clone",
-  "version": "0.1.0",
+  "version": "0.0.3",
+  "engines": {
+    "node": ">=24 <25"
+  },
   "private": true,
   "scripts": {
     "dev": "next dev -p 3789",

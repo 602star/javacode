@@ -1,0 +1,20 @@
+# 本地以与生产相同的镜像运行：docker compose -f docker-compose.local.yml up --build
+services:
+  app:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-0.0.3}
+        APP_BUILD_COMMIT: ${APP_BUILD_COMMIT:-local}
+    ports:
+      - "3789:3789"
+    environment:
+      NODE_ENV: production
+    volumes:
+      - local_data:/app/data
+      - local_storage:/app/storage
+      - local_runtime:/app/runtime
+volumes:
+  local_data:
+  local_storage:
+  local_runtime:

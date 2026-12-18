@@ -22,7 +22,7 @@ RUN npm run build
 FROM node:24-bookworm-slim AS runner
 WORKDIR /app
 
-ARG APP_VERSION=0.1.0
+ARG APP_VERSION=0.0.3
 ARG APP_BUILD_COMMIT=dev
 ARG UPDATE_SIGNING_PUBLIC_KEYS=""
 
