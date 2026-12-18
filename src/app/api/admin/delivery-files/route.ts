@@ -11,11 +11,9 @@ import {
 } from "@/lib/delivery";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
+import { DELIVERY_DIR, STORAGE_ROOT } from "@/lib/storage-paths";
 
-const STORAGE_DIR = process.env.APP_STORAGE_DIR
-  ? path.resolve(process.env.APP_STORAGE_DIR)
-  : path.join(process.cwd(), "storage");
-const DELIVERY_DIR = path.join(STORAGE_DIR, "delivery");
+const STORAGE_DIR = STORAGE_ROOT;
 
 const MAX_BYTES = 200 * 1024 * 1024;
 const ALLOWED_EXT = new Set([

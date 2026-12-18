@@ -74,7 +74,7 @@ function migrateCovers(version) {
   const legacy = path.join(releaseDir(version), "public", "covers");
   if (!fs.existsSync(legacy)) return;
   for (const file of fs.readdirSync(legacy, { withFileTypes: true })) {
-    if (!file.isFile() || !/^\d+-[a-f0-9]{8}\.(png|jpg|webp|gif|avif)$/.test(file.name)) continue;
+    if (!file.isFile() || !/^\d+-[a-f0-9]{8}\.(png|jpg|webp|gif|avif|mp4|webm|mov|m4v)$/.test(file.name)) continue;
     const dest = path.join(covers, file.name);
     if (fs.existsSync(dest)) continue;
     fs.copyFileSync(path.join(legacy, file.name), dest + ".tmp");

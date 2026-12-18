@@ -24,10 +24,10 @@ import {
   releaseDownloadSlot,
 } from "@/lib/ip-block";
 
+import { STORAGE_ROOT } from "@/lib/storage-paths";
+
 // 站内托管交付文件目录（不在 public 下，必须凭有效凭证才能取）
-const STORAGE_DIR = process.env.APP_STORAGE_DIR
-  ? path.resolve(process.env.APP_STORAGE_DIR)
-  : path.join(process.cwd(), "storage");
+const STORAGE_DIR = STORAGE_ROOT;
 
 // 断点续传/多线程分片下载的免重复扣次窗口（2 小时）
 const RESUME_GRACE_MS = 2 * 60 * 60 * 1000;

@@ -1,15 +1,27 @@
 // 浏览器端媒体上传：小文件单请求，大文件 80MB 分片（兼容 Cloudflare 单请求 100MB 限制）。
 // 纯客户端模块，不要在服务端引入 node 模块。
 
-export const MB = 1024 * 1024;
-export const GB = 1024 * MB;
-export const CHUNK_SIZE = 80 * MB;
-export const MAX_IMAGE_BYTES = 100 * MB;
-export const MAX_VIDEO_BYTES = 10 * GB;
-export const MAX_PACKAGE_BYTES = 20 * GB;
+import {
+  MB,
+  GB,
+  CHUNK_SIZE_BYTES,
+  MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
+  MAX_PACKAGE_BYTES,
+  VIDEO_ACCEPT,
+  IMAGE_ACCEPT,
+} from "@/lib/media-constants";
 
-export const VIDEO_ACCEPT = "video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v";
-export const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,image/avif";
+export {
+  MB,
+  GB,
+  MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
+  MAX_PACKAGE_BYTES,
+  VIDEO_ACCEPT,
+  IMAGE_ACCEPT,
+};
+export const CHUNK_SIZE = CHUNK_SIZE_BYTES;
 
 export function isVideoFile(f: File): boolean {
   return f.type.startsWith("video/") || /\.(mp4|webm|mov|m4v)$/i.test(f.name);

@@ -3,6 +3,7 @@ import path from "node:path";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { getDb } from "./db";
+import { getDeliveryDir, getImportTmpDir, getMediaChunksDir } from "./storage-paths";
 import { normalizeDeliveryLinks } from "./delivery";
 import { getSetting } from "./settings";
 import { sendBarkNotification } from "./observability/bark";
@@ -250,29 +251,52 @@ export async function checkAllPublishedProjectLinks(): Promise<{
   return { total: results.length, failed, results };
 }
 
-/** 清理超过 24 小时的未完成上传分片目录 */
+/** 清理超过 24 小时的未完成上传分片目录与临时导入包 */
 export function cleanupStaleUploadChunks(): number {
-  const storageRoot = process.env.APP_STORAGE_DIR
-    ? path.resolve(process.env.APP_STORAGE_DIR)
-    : path.join(process.cwd(), "storage");
-  const chunksRoot = path.join(storageRoot, "delivery", ".chunks");
-  if (!fs.existsSync(/*turbopackIgnore: true*/ chunksRoot)) return 0;
-
   const cutoff = Date.now() - 24 * 3600 * 1000;
   let removed = 0;
-  for (const entry of fs.readdirSync(/*turbopackIgnore: true*/ chunksRoot, {
-    withFileTypes: true,
-  })) {
-    if (!entry.isDirectory()) continue;
-    const full = path.join(chunksRoot, entry.name);
-    try {
-      const stat = fs.statSync(/*turbopackIgnore: true*/ full);
-      if (stat.mtimeMs < cutoff) {
-        fs.rmSync(/*turbopackIgnore: true*/ full, { recursive: true, force: true });
-        removed += 1;
+
+  // 分片目录（交付文件 + 媒体/导入包）
+  const chunkDirs = [
+    path.join(getDeliveryDir(), ".chunks"),
+    getMediaChunksDir(),
+  ];
+  for (const chunksRoot of chunkDirs) {
+    if (!fs.existsSync(/*turbopackIgnore: true*/ chunksRoot)) continue;
+    for (const entry of fs.readdirSync(/*turbopackIgnore: true*/ chunksRoot, {
+      withFileTypes: true,
+    })) {
+      if (!entry.isDirectory()) continue;
+      const full = path.join(chunksRoot, entry.name);
+      try {
+        const stat = fs.statSync(/*turbopackIgnore: true*/ full);
+        if (stat.mtimeMs < cutoff) {
+          fs.rmSync(/*turbopackIgnore: true*/ full, { recursive: true, force: true });
+          removed += 1;
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
+    }
+  }
+
+  // 未确认导入的临时 ZIP 文件
+  const importTmp = getImportTmpDir();
+  if (fs.existsSync(/*turbopackIgnore: true*/ importTmp)) {
+    for (const entry of fs.readdirSync(/*turbopackIgnore: true*/ importTmp, {
+      withFileTypes: true,
+    })) {
+      if (!entry.isFile()) continue;
+      const full = path.join(importTmp, entry.name);
+      try {
+        const stat = fs.statSync(/*turbopackIgnore: true*/ full);
+        if (stat.mtimeMs < cutoff) {
+          fs.rmSync(/*turbopackIgnore: true*/ full, { force: true });
+          removed += 1;
+        }
+      } catch {
+        // ignore
+      }
     }
   }
   return removed;

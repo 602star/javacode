@@ -4,13 +4,9 @@ import path from "node:path";
 import { requireOperator } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
+import { DELIVERY_DIR } from "@/lib/storage-paths";
 
-const STORAGE_DIR = path.join(
-  process.env.APP_STORAGE_DIR
-    ? path.resolve(process.env.APP_STORAGE_DIR)
-    : path.join(process.cwd(), "storage"),
-  "delivery"
-);
+const STORAGE_DIR = DELIVERY_DIR;
 const CHUNKS_ROOT = path.join(STORAGE_DIR, ".chunks");
 const MAX_TOTAL_BYTES = 500 * 1024 * 1024; // 分片上传支持最大 500MB
 const MAX_CHUNK_BYTES = 10 * 1024 * 1024; // 单片最大 10MB

@@ -9,13 +9,10 @@ import { requireOperator } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
+import { DELIVERY_DIR } from "@/lib/storage-paths";
+
 // 交付文件（源码包）上传：存到 storage 下，不在 public，必须凭凭证下载
-const STORAGE_DIR = path.join(
-  process.env.APP_STORAGE_DIR
-    ? path.resolve(process.env.APP_STORAGE_DIR)
-    : path.join(process.cwd(), "storage"),
-  "delivery"
-);
+const STORAGE_DIR = DELIVERY_DIR;
 const MAX_SIZE = 200 * 1024 * 1024; // 200MB
 const ALLOWED_EXT = [
   ".zip",

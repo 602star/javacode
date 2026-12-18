@@ -6,9 +6,8 @@ import DetailEditor from "@/components/admin/DetailEditor";
 import DeliveryEditor from "@/components/admin/DeliveryEditor";
 import ImportExportPanel from "@/components/admin/ImportExportPanel";
 import BilibiliPlayerModal from "@/components/BilibiliPlayerModal";
-import { parseVideoSource, isVideoUrl } from "@/lib/video";
+import { parseVideoSource } from "@/lib/video";
 import {
-  IMAGE_ACCEPT,
   MAX_IMAGE_BYTES,
   MAX_VIDEO_BYTES,
   VIDEO_ACCEPT,
@@ -20,76 +19,23 @@ import {
 import {
   normalizeDeliveryFiles,
   normalizeDeliveryLinks,
-  type DeliveryFileItem,
-  type DeliveryLinkItem,
 } from "@/lib/delivery";
 import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 import {
   emptyDetail,
   isEmptyDetail,
   normalizeDetail,
-  type ProjectDetail,
 } from "@/lib/detail";
-
-const MAX_GALLERY_COUNT = 20;
-
-type ProjectRow = {
-  id: string;
-  title: string;
-  summary: string;
-  cover: string | null;
-  tags: string[];
-  category: string;
-  views: number;
-  price: string | null;
-  promo_price?: string | null;
-  promo_ends_at?: string | null;
-  sort_order?: number;
-  video_id: string | null;
-  status: string;
-  updated_at: string;
-  delivery_url: string | null;
-  delivery_code: string | null;
-  delivery_note: string | null;
-  delivery_file: string | null;
-  delivery_files?: DeliveryFileItem[];
-  delivery_links?: DeliveryLinkItem[];
-  delivery_expire_days: number | null;
-  delivery_max_downloads: number | null;
-  demo_url: string | null;
-  purchase_url?: string | null;
-  gallery: string[];
-  detail: ProjectDetail;
-  unused_codes_count?: number;
-  active_grants_count?: number;
-  deleted_at?: string | null;
-};
-
-type CategoryOption = { slug: string; label: string };
-type TagOption = { id: number; name: string };
-
-const EMPTY_FORM = {
-  title: "",
-  summary: "",
-  category: "featured",
-  price: "",
-  promoPrice: "",
-  promoEndsAt: "",
-  sortOrder: 0,
-  tagsText: "",
-  videoId: "",
-  demoUrl: "",
-  purchaseUrl: "",
-  status: "draft",
-  cover: "",
-  gallery: [] as string[],
-  deliveryNote: "",
-  deliveryFiles: [] as DeliveryFileItem[],
-  deliveryLinks: [] as DeliveryLinkItem[],
-  deliveryExpireDays: 0,
-  deliveryMaxDownloads: 0,
-  detail: emptyDetail(),
-};
+import ProjectChangelogModal from "./projects/ProjectChangelogModal";
+import ProjectMediaFields from "./projects/ProjectMediaFields";
+import {
+  EMPTY_FORM,
+  INPUT_CLS,
+  MAX_GALLERY_COUNT,
+  type CategoryOption,
+  type ProjectRow,
+  type TagOption,
+} from "./projects/types";
 
 export default function ProjectsManager({
   initialQuery = "",
@@ -118,7 +64,6 @@ export default function ProjectsManager({
   const [mediaPct, setMediaPct] = useState<number | null>(null);
   const [videoUploading, setVideoUploading] = useState(false);
   const [deliveryUploading, setDeliveryUploading] = useState(false);
-  const [dragZone, setDragZone] = useState<"cover" | "gallery" | null>(null);
   const [error, setError] = useState("");
   const [searchQ, setSearchQ] = useState(initialQuery);
   const [statusFilter, setStatusFilter] = useState(initialStatus);
@@ -136,14 +81,6 @@ export default function ProjectsManager({
 
   // 更新日志弹窗
   const [changelogProj, setChangelogProj] = useState<{ id: string; title: string } | null>(null);
-  const [changelogs, setChangelogs] = useState<
-    Array<{ id: number; version: string; content: string; notified_count: number; created_at: string }>
-  >([]);
-  const [clVersion, setClVersion] = useState("");
-  const [clContent, setClContent] = useState("");
-  const [clNotify, setClNotify] = useState(false);
-  const [clBusy, setClBusy] = useState(false);
-  const [clMsg, setClMsg] = useState("");
 
   // 外链死链巡检
   const { toast, confirmDialog } = useAdminFeedback();
@@ -391,51 +328,8 @@ export default function ProjectsManager({
     setFormOpen(true);
   }
 
-  async function openChangelog(p: ProjectRow) {
+  function openChangelog(p: ProjectRow) {
     setChangelogProj({ id: p.id, title: p.title });
-    setClVersion("");
-    setClContent("");
-    setClNotify(false);
-    setClMsg("");
-    const res = await fetch(`/api/admin/projects/${p.id}/changelogs`);
-    const d = await res.json().catch(() => ({}));
-    setChangelogs(d.changelogs || []);
-  }
-
-  async function publishChangelog(e: React.FormEvent) {
-    e.preventDefault();
-    if (!changelogProj || !clVersion.trim() || !clContent.trim()) return;
-    setClBusy(true);
-    setClMsg("");
-    try {
-      const res = await fetch(`/api/admin/projects/${changelogProj.id}/changelogs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          version: clVersion.trim(),
-          content: clContent.trim(),
-          notifyBuyers: clNotify,
-        }),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (res.ok) {
-        setClVersion("");
-        setClContent("");
-        setClMsg(
-          clNotify
-            ? `已发布更新日志，并通知了 ${d.notified ?? 0} 位已购用户`
-            : "已发布更新日志"
-        );
-        const listRes = await fetch(`/api/admin/projects/${changelogProj.id}/changelogs`);
-        const listData = await listRes.json().catch(() => ({}));
-        setChangelogs(listData.changelogs || []);
-        load();
-      } else {
-        setClMsg(d.error || "发布失败");
-      }
-    } finally {
-      setClBusy(false);
-    }
   }
 
   async function checkLinks() {
@@ -554,13 +448,6 @@ export default function ProjectsManager({
     }
   }
 
-  async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    await uploadCoverFile(file);
-    e.target.value = "";
-  }
-
   // 相册：图片 / 视频混排，支持多选 / 拖拽 / 粘贴；大文件自动分片，显示逐个文件进度
   async function uploadGalleryFiles(rawFiles: File[]) {
     const remaining = MAX_GALLERY_COUNT - form.gallery.length;
@@ -650,13 +537,6 @@ export default function ProjectsManager({
       setUploading(false);
       setMediaPct(null);
     }
-  }
-
-  async function handleGalleryUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    if (files.length === 0) return;
-    await uploadGalleryFiles(files);
-    e.target.value = "";
   }
 
   // 支持在「基本信息」页直接 Ctrl+V / Cmd+V 粘贴截图
@@ -864,8 +744,7 @@ export default function ProjectsManager({
     load();
   }
 
-  const inputCls =
-    "w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
+  const inputCls = INPUT_CLS;
 
   const filteredProjects = projects.filter((p) => {
     if (statusFilter && p.status !== statusFilter) return false;
@@ -1653,185 +1532,23 @@ export default function ProjectsManager({
                 />
               </div>
 
-              {/* 封面 */}
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragZone("cover");
-                }}
-                onDragLeave={() => setDragZone((z) => (z === "cover" ? null : z))}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragZone(null);
-                  const f = e.dataTransfer.files?.[0];
-                  if (f) void uploadCoverFile(f);
-                }}
-                className={`rounded-xl border p-3 transition-colors ${
-                  dragZone === "cover"
-                    ? "border-primary bg-primary-soft/30"
-                    : "border-transparent bg-transparent p-0"
-                }`}
-              >
-                <span className="mb-1 block text-sm font-medium text-ink">
-                  封面图{" "}
-                  <span className="font-normal text-muted">
-                    （支持拖拽上传或 Ctrl+V 直接粘贴截图，≤ 5MB）
-                  </span>
-                </span>
-                <div className="flex items-center gap-3">
-                  {form.cover ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={form.cover}
-                      alt=""
-                      className="h-14 w-20 rounded border border-line object-cover"
-                    />
-                  ) : (
-                    <span className="flex h-14 w-20 items-center justify-center rounded border border-dashed border-line text-xs text-muted">
-                      无封面
-                    </span>
-                  )}
-                  <div className="flex-1 space-y-2">
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
-                      onChange={handleUpload}
-                      disabled={uploading}
-                      aria-label="上传封面图"
-                      className="block w-full text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
-                    />
-                    <input
-                      value={form.cover}
-                      onChange={(e) => setForm({ ...form, cover: e.target.value })}
-                      placeholder="或直接填写图片路径 /covers/xxx.png"
-                      aria-label="封面图路径"
-                      className={inputCls}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* 相册 */}
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragZone("gallery");
-                }}
-                onDragLeave={() => setDragZone((z) => (z === "gallery" ? null : z))}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragZone(null);
-                  const files = Array.from(e.dataTransfer.files ?? []);
-                  if (files.length > 0) void uploadGalleryFiles(files);
-                }}
-                className={`rounded-xl border border-dashed p-3 transition-colors ${
-                  dragZone === "gallery"
-                    ? "border-primary bg-primary-soft/30"
-                    : "border-line bg-bg/50"
-                }`}
-              >
-                <span className="mb-1.5 block text-sm font-medium text-ink">
-                  项目相册{" "}
-                  <span className="font-normal text-muted">
-                    （{form.gallery.length}/{MAX_GALLERY_COUNT} 项，图片或视频均可，支持多选、拖拽或 Ctrl+V 粘贴；图片 ≤100MB，视频 ≤10GB，大文件自动分片）
-                  </span>
-                </span>
-                {form.gallery.length > 0 && (
-                  <div className="mb-2.5 flex flex-wrap gap-2.5">
-                    {form.gallery.map((src, i) => (
-                      <div
-                        key={`${src}-${i}`}
-                        className="relative flex flex-col items-center rounded-lg border border-line bg-surface p-1"
-                      >
-                        {isVideoUrl(src) ? (
-                          <div className="relative h-16 w-24 overflow-hidden rounded bg-black">
-                            <video
-                              src={src}
-                              preload="metadata"
-                              muted
-                              className="h-full w-full object-cover"
-                            />
-                            <span className="absolute inset-0 flex items-center justify-center text-lg text-white drop-shadow">
-                              ▶
-                            </span>
-                          </div>
-                        ) : (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={src}
-                            alt=""
-                            className="h-16 w-24 rounded object-cover"
-                          />
-                        )}
-                        <div className="mt-1 flex w-full items-center justify-between gap-1 px-0.5 text-[11px] text-muted">
-                          <button
-                            type="button"
-                            disabled={i === 0}
-                            onClick={() => moveGallery(i, i - 1)}
-                            title="前移"
-                            aria-label={`前移第 ${i + 1} 张相册图`}
-                            className="rounded px-1 hover:bg-bg hover:text-primary disabled:opacity-30"
-                          >
-                            ←
-                          </button>
-                          <button
-                            type="button"
-                            hidden={isVideoUrl(src)}
-                            onClick={() => setForm((f) => ({ ...f, cover: src }))}
-                            title="设为封面图"
-                            className={`rounded px-1 transition-colors ${
-                              form.cover === src
-                                ? "font-medium text-primary"
-                                : "hover:bg-bg hover:text-primary"
-                            }`}
-                          >
-                            {form.cover === src ? "★ 封面" : "设封面"}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={i === form.gallery.length - 1}
-                            onClick={() => moveGallery(i, i + 1)}
-                            title="后移"
-                            aria-label={`后移第 ${i + 1} 张相册图`}
-                            className="rounded px-1 hover:bg-bg hover:text-primary disabled:opacity-30"
-                          >
-                            →
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setForm((f) => ({
-                              ...f,
-                              gallery: f.gallery.filter((_, idx) => idx !== i),
-                            }))
-                          }
-                          className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-xs text-white"
-                          title="移除"
-                          aria-label={`移除第 ${i + 1} 张相册图`}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <input
-                  type="file"
-                  multiple
-                  accept={`${IMAGE_ACCEPT},${VIDEO_ACCEPT}`}
-                  onChange={handleGalleryUpload}
-                  disabled={uploading}
-                  aria-label="上传项目相册图片或视频"
-                  className="block w-full text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
-                />
-                {galleryProgress && (
-                  <p className="mt-1.5 text-xs text-primary">
-                    正在上传第 {Math.min(galleryProgress.done + 1, galleryProgress.total)} / {galleryProgress.total} 个
-                    {mediaPct !== null ? `（${mediaPct}%）` : ""}…
-                  </p>
-                )}
-              </div>
+              <ProjectMediaFields
+                cover={form.cover}
+                gallery={form.gallery}
+                uploading={uploading}
+                mediaPct={mediaPct}
+                galleryProgress={galleryProgress}
+                onCoverChange={(url) => setForm((f) => ({ ...f, cover: url }))}
+                onUploadCover={(file) => void uploadCoverFile(file)}
+                onUploadGallery={(files) => void uploadGalleryFiles(files)}
+                onMoveGallery={moveGallery}
+                onRemoveGallery={(idx) =>
+                  setForm((f) => ({
+                    ...f,
+                    gallery: f.gallery.filter((_, i) => i !== idx),
+                  }))
+                }
+              />
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
@@ -2103,90 +1820,12 @@ export default function ProjectsManager({
           </div>
         </div>
       )}
-      {/* 更新日志弹窗 */}
-      {changelogProj && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setChangelogProj(null)}
-        >
-          <div
-            className="w-full max-w-lg rounded-2xl bg-surface p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-semibold text-ink">
-                📝 更新日志 · {changelogProj.title}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setChangelogProj(null)}
-                className="rounded-lg p-1 text-muted hover:bg-bg hover:text-ink"
-              >
-                ✕
-              </button>
-            </div>
-            <form onSubmit={publishChangelog} className="mt-4 space-y-3">
-              <input
-                required
-                value={clVersion}
-                onChange={(e) => setClVersion(e.target.value)}
-                placeholder="版本号，如 v1.2.0"
-                className={inputCls}
-              />
-              <textarea
-                required
-                rows={3}
-                value={clContent}
-                onChange={(e) => setClContent(e.target.value)}
-                placeholder="本次更新内容（如升级 Spring Boot 3.4、修复 SQL 导入兼容性问题）"
-                className={inputCls}
-              />
-              <label className="flex items-center gap-2 text-xs text-ink-soft">
-                <input
-                  type="checkbox"
-                  checked={clNotify}
-                  onChange={(e) => setClNotify(e.target.checked)}
-                />
-                发布后自动发送邮件通知该项目的所有已购用户
-              </label>
-              <div className="flex items-center justify-between gap-2">
-                {clMsg ? (
-                  <span className="text-xs text-success">{clMsg}</span>
-                ) : (
-                  <span />
-                )}
-                <button
-                  type="submit"
-                  disabled={clBusy}
-                  className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
-                >
-                  {clBusy ? "发布中..." : "发布更新日志"}
-                </button>
-              </div>
-            </form>
-            {changelogs.length > 0 && (
-              <div className="mt-4 max-h-52 space-y-2 overflow-y-auto border-t border-line pt-3 text-xs">
-                {changelogs.map((c) => (
-                  <div key={c.id} className="rounded-lg bg-bg p-2.5">
-                    <div className="flex items-center justify-between text-muted">
-                      <span className="font-mono font-semibold text-primary">
-                        {c.version}
-                      </span>
-                      <span>
-                        {c.created_at.slice(0, 16)}
-                        {c.notified_count > 0 ? ` · 已通知 ${c.notified_count} 人` : ""}
-                      </span>
-                    </div>
-                    <p className="mt-1 whitespace-pre-line text-ink-soft">
-                      {c.content}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <ProjectChangelogModal
+        key={changelogProj?.id ?? "none"}
+        project={changelogProj}
+        onClose={() => setChangelogProj(null)}
+        onPublished={load}
+      />
 
       <ImportExportPanel onImported={load} />
     </div>

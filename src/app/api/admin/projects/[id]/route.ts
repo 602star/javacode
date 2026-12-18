@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import fs from "node:fs";
 import path from "node:path";
 import { getDb } from "@/lib/db";
+import { getDeliveryDir, getStorageRoot } from "@/lib/storage-paths";
 import { requireOperator } from "@/lib/auth";
 import { parseProjectInput } from "@/lib/project-input";
 import { normalizeDeliveryFiles } from "@/lib/delivery";
@@ -231,10 +232,8 @@ export async function DELETE(
 
   // 再删磁盘文件（失败只记日志，不回滚数据库）
   // 支持跨项目复用共享文件：删除前必须检查是否仍有其他项目引用同一路径，绝不误删共享资源！
-  const storageRoot = process.env.APP_STORAGE_DIR
-    ? path.resolve(process.env.APP_STORAGE_DIR)
-    : path.join(process.cwd(), "storage");
-  const deliveryRoot = path.join(storageRoot, "delivery");
+  const storageRoot = getStorageRoot();
+  const deliveryRoot = getDeliveryDir();
 
   if (candidateFiles.length > 0) {
     const otherRows = db

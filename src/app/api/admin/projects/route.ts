@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import fs from "node:fs";
 import path from "node:path";
 import { getDb } from "@/lib/db";
+import { getDeliveryDir, getStorageRoot } from "@/lib/storage-paths";
 import { requireAdmin, requireOperator, unauthorized } from "@/lib/auth";
 import { normalizeDetail } from "@/lib/detail";
 import { parseProjectInput } from "@/lib/project-input";
@@ -375,10 +376,8 @@ export async function PATCH(req: NextRequest) {
       ).run(...targetIds);
     })();
 
-    const storageRoot = process.env.APP_STORAGE_DIR
-      ? path.resolve(process.env.APP_STORAGE_DIR)
-      : path.join(process.cwd(), "storage");
-    const deliveryRoot = path.join(storageRoot, "delivery");
+    const storageRoot = getStorageRoot();
+    const deliveryRoot = getDeliveryDir();
 
     if (candidateFiles.size > 0) {
       const otherRows = db

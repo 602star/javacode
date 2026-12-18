@@ -6,13 +6,10 @@ import { requireSuper } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
-import { COVERS_DIR } from "@/lib/covers";
+import { COVERS_DIR, DELIVERY_DIR, STORAGE_ROOT } from "@/lib/storage-paths";
 import { normalizeDeliveryFiles } from "@/lib/delivery";
 
-const STORAGE_DIR = process.env.APP_STORAGE_DIR
-  ? path.resolve(process.env.APP_STORAGE_DIR)
-  : path.join(process.cwd(), "storage");
-const DELIVERY_DIR = path.join(STORAGE_DIR, "delivery");
+const STORAGE_DIR = STORAGE_ROOT;
 
 export type OrphanFile = {
   id: string; // e.g. "covers/abc.png" or "delivery/proj1/pkg.zip"

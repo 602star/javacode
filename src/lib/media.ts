@@ -1,24 +1,19 @@
-// 站内媒体（图片 / 视频）通用常量与服务端工具。
-// 与 Cloudflare 兼容：单个请求体需小于 100MB（免费/Pro），因此大文件一律分片，单片 80MB。
+// 站内媒体（图片 / 视频）服务端识别工具与路径导出。
+// 常量定义统一收敛在 media-constants.ts，路径定义收敛在 storage-paths.ts。
 
 import fs from "node:fs";
-import path from "node:path";
-
-export const MB = 1024 * 1024;
-export const GB = 1024 * MB;
-
-/** 前端分片大小（CF 单请求 100MB 上限，留出 multipart 开销余量） */
-export const CHUNK_SIZE_BYTES = 80 * MB;
-/** 服务端接受的单片上限（含 multipart 头开销） */
-export const MAX_CHUNK_BYTES = 90 * MB;
-
-export const MAX_IMAGE_BYTES = 100 * MB;
-export const MAX_VIDEO_BYTES = 10 * GB;
-/** 项目导入包（zip）上限 */
-export const MAX_PACKAGE_BYTES = 20 * GB;
-
-export const VIDEO_EXTS = ["mp4", "webm", "mov", "m4v"] as const;
-export const IMAGE_EXTS = ["png", "jpg", "webp", "gif", "avif"] as const;
+export {
+  MB,
+  GB,
+  CHUNK_SIZE_BYTES,
+  MAX_CHUNK_BYTES,
+  MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
+  MAX_PACKAGE_BYTES,
+  VIDEO_EXTS,
+  IMAGE_EXTS,
+} from "@/lib/media-constants";
+export { STORAGE_ROOT, IMPORT_TMP_DIR } from "@/lib/storage-paths";
 
 /** 通过文件头魔数识别真实图片格式 */
 export function detectImageExt(buf: Buffer): string | null {
@@ -92,31 +87,13 @@ export function readHead(file: string, n = 16): Buffer {
 }
 
 /**
- * 图片后处理：非 GIF 自动限宽（≤1600px）并转 WebP；sharp 不可用或未变小则回退原图。
+ * 图片后处理占位：当前不引入原生图片转码依赖（如 sharp），直接保留原图，
+ * 避免 Docker 多架构原生编译膨胀与构建不稳定。
  */
 export async function processImage(
   raw: Buffer,
   ext: string
 ): Promise<{ buffer: Buffer; ext: string; savedPct: number }> {
-  if (ext === "gif") return { buffer: raw, ext, savedPct: 0 };
-  try {
-    const sharpMod = await import("sharp");
-    const compressed = await sharpMod
-      .default(raw)
-      .rotate()
-      .resize({ width: 1600, withoutEnlargement: true })
-      .webp({ quality: 82 })
-      .toBuffer();
-    if (compressed.length > 0 && compressed.length < raw.length) {
-      return {
-        buffer: compressed,
-        ext: "webp",
-        savedPct: Math.round((1 - compressed.length / raw.length) * 100),
-      };
-    }
-  } catch {
-    // sharp 异常时静默回退原图
-  }
   return { buffer: raw, ext, savedPct: 0 };
 }
 
@@ -134,10 +111,3 @@ export const MIME_BY_EXT: Record<string, string> = {
   mov: "video/quicktime",
   m4v: "video/x-m4v",
 };
-
-/** 持久化存储根目录（与交付文件、封面共用） */
-export const STORAGE_ROOT = process.env.APP_STORAGE_DIR
-  ? path.resolve(process.env.APP_STORAGE_DIR)
-  : path.join(process.cwd(), "storage");
-/** 项目导入包的临时目录 */
-export const IMPORT_TMP_DIR = path.join(STORAGE_ROOT, ".import-tmp");

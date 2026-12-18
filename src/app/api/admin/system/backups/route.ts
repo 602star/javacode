@@ -3,6 +3,7 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { requireSuper } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
+import { getStorageRoot } from "@/lib/storage-paths";
 import { getClientIp } from "@/lib/rate-limit";
 import { backupsDir, createDbBackup } from "@/lib/backup";
 import { getDbPaths } from "@/lib/db";
@@ -31,9 +32,7 @@ export async function GET() {
   if ("error" in auth) return auth.error;
 
   const dir = backupsDir();
-  const storageDir = process.env.APP_STORAGE_DIR
-    ? path.resolve(process.env.APP_STORAGE_DIR)
-    : path.join(process.cwd(), "storage");
+  const storageDir = getStorageRoot();
   const { dbPath } = getDbPaths();
   let dbBytes = 0;
   try {

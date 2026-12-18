@@ -45,3 +45,7 @@ jobs:
 
       - name: Build Next.js standalone
         run: npm run build
+
+      - name: Exercise signed upgrade and recovery
+        timeout-minutes: 4
+        run: node tests/update-smoke.mjs

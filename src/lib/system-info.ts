@@ -2,6 +2,7 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { getDb, getDbPaths } from "./db";
+import { getStorageRoot } from "./storage-paths";
 
 /**
  * 系统运行状态采集。
@@ -191,9 +192,7 @@ export function getSystemInfo(): SystemInfo {
   const cpus = os.cpus();
   const loadAvg = os.loadavg();
 
-  const storageDir = process.env.APP_STORAGE_DIR
-    ? path.resolve(process.env.APP_STORAGE_DIR)
-    : path.join(process.cwd(), "storage");
+  const storageDir = getStorageRoot();
   const storageExists = fs.existsSync(storageDir);
   const storage = storageExists
     ? dirStats(storageDir)

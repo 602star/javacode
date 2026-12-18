@@ -4,7 +4,7 @@ services:
     build:
       context: .
       args:
-        APP_VERSION: ${APP_VERSION:-0.0.3}
+        APP_VERSION: ${APP_VERSION:-0.0.0-dev}
         APP_BUILD_COMMIT: ${APP_BUILD_COMMIT:-local}
     ports:
       - "3789:3789"
