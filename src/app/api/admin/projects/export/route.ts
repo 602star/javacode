@@ -4,6 +4,8 @@ import { exportProjectPackage } from "@/lib/project-export";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 import { getSetting } from "@/lib/settings";
+import { buildProjectZip } from "@/lib/project-zip";
+import { Readable } from "node:stream";
 
 export async function GET(req: NextRequest) {
   const guard = await requireOperator();
@@ -39,6 +41,25 @@ export async function GET(req: NextRequest) {
     `导出 ${pkg.projects.length} 个项目`,
     getClientIp(req)
   );
+
+  const format = req.nextUrl.searchParams.get("format") === "zip" ? "zip" : "json";
+  if (format === "zip") {
+    const { stream, mediaCount } = buildProjectZip(pkg);
+    const base =
+      pkg.projects.length === 1 && pkg.projects[0].slug
+        ? pkg.projects[0].slug
+        : "projects";
+    const zipName = `${base}-${new Date().toISOString().slice(0, 10)}.zip`;
+    return new NextResponse(Readable.toWeb(stream) as ReadableStream, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/zip",
+        "Content-Disposition": `attachment; filename="${encodeURIComponent(zipName)}"; filename*=UTF-8''${encodeURIComponent(zipName)}`,
+        "X-Media-Count": String(mediaCount),
+        "Cache-Control": "no-store",
+      },
+    });
+  }
 
   const filename = `projects-${new Date().toISOString().slice(0, 10)}.json`;
 

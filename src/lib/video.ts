@@ -79,3 +79,8 @@ export function parseVideoSource(raw: string | undefined | null): VideoSource | 
 
   return { kind: "direct", url: norm };
 }
+
+/** 判断相册条目是否为视频（按扩展名，忽略查询串；客户端/服务端通用） */
+export function isVideoUrl(u: string): boolean {
+  return /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(u);
+}

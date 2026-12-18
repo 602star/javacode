@@ -1,3 +1,4 @@
+import { isVideoUrl } from "@/lib/video";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { cookies, headers } from "next/headers";
@@ -526,7 +527,7 @@ export default async function ProjectPage({
                   ? project.gallery
                   : [project.cover]
                 )
-                  .filter((img): img is string => Boolean(img))
+                  .filter((img): img is string => Boolean(img) && !isVideoUrl(img as string))
                   .map((img) =>
                     /^https?:\/\//i.test(img)
                       ? img

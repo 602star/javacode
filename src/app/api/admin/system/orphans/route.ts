@@ -56,16 +56,18 @@ function collectReferencedSet(): { covers: Set<string>; deliveries: Set<string> 
   };
 
   const projects = db
-    .prepare("SELECT cover, gallery, delivery_file, delivery_files FROM projects")
+    .prepare("SELECT cover, gallery, video_id, delivery_file, delivery_files FROM projects")
     .all() as Array<{
     cover: string | null;
     gallery: string | null;
+    video_id: string | null;
     delivery_file: string | null;
     delivery_files: string | null;
   }>;
 
   for (const p of projects) {
     addCoverRef(p.cover);
+    addCoverRef(p.video_id);
     if (p.gallery) {
       try {
         const arr = JSON.parse(p.gallery);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { isVideoUrl } from "@/lib/video";
 
 export default function ProjectGallery({
   images,
@@ -39,13 +40,31 @@ export default function ProjectGallery({
             onClick={() => setActiveIndex(i)}
             className="group overflow-hidden rounded-xl border border-line bg-surface text-left focus:outline-none focus:ring-2 focus:ring-primary/40"
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={src}
-              alt={`${title} 截图 ${i + 1}`}
-              className="aspect-[16/10] w-full object-cover transition-transform duration-300 group-hover:scale-105"
-              loading="lazy"
-            />
+            {isVideoUrl(src) ? (
+              <div className="relative aspect-[16/10] w-full bg-black">
+                <video
+                  src={src}
+                  preload="metadata"
+                  muted
+                  playsInline
+                  aria-label={`${title} 演示视频 ${i + 1}`}
+                  className="h-full w-full object-cover"
+                />
+                <span className="absolute inset-0 flex items-center justify-center">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-lg text-white shadow-lg transition-transform group-hover:scale-110">
+                    ▶
+                  </span>
+                </span>
+              </div>
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={src}
+                alt={`${title} 截图 ${i + 1}`}
+                className="aspect-[16/10] w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                loading="lazy"
+              />
+            )}
           </button>
         ))}
       </div>
@@ -98,12 +117,24 @@ export default function ProjectGallery({
             className="flex max-h-[88vh] max-w-5xl flex-col items-center"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={images[activeIndex]}
-              alt={`${title} 截图 ${activeIndex + 1}`}
-              className="max-h-[80vh] w-auto max-w-full rounded-xl object-contain shadow-2xl"
-            />
+            {isVideoUrl(images[activeIndex]) ? (
+              <video
+                key={images[activeIndex]}
+                src={images[activeIndex]}
+                controls
+                autoPlay
+                playsInline
+                preload="metadata"
+                className="max-h-[80vh] w-auto max-w-full rounded-xl bg-black shadow-2xl"
+              />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={images[activeIndex]}
+                alt={`${title} 截图 ${activeIndex + 1}`}
+                className="max-h-[80vh] w-auto max-w-full rounded-xl object-contain shadow-2xl"
+              />
+            )}
             <div className="mt-3 flex items-center gap-4 text-xs text-white/80">
               <span>
                 {activeIndex + 1} / {images.length}
@@ -114,7 +145,7 @@ export default function ProjectGallery({
                 rel="noopener noreferrer"
                 className="underline hover:text-white"
               >
-                在新标签打开原图
+                {isVideoUrl(images[activeIndex]) ? "在新标签打开视频" : "在新标签打开原图"}
               </a>
             </div>
           </div>

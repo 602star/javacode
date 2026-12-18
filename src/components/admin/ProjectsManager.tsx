@@ -6,7 +6,17 @@ import DetailEditor from "@/components/admin/DetailEditor";
 import DeliveryEditor from "@/components/admin/DeliveryEditor";
 import ImportExportPanel from "@/components/admin/ImportExportPanel";
 import BilibiliPlayerModal from "@/components/BilibiliPlayerModal";
-import { parseVideoSource } from "@/lib/video";
+import { parseVideoSource, isVideoUrl } from "@/lib/video";
+import {
+  IMAGE_ACCEPT,
+  MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
+  VIDEO_ACCEPT,
+  fmtBytes,
+  isImageFile,
+  isVideoFile,
+  uploadMedia,
+} from "@/lib/media-upload-client";
 import {
   normalizeDeliveryFiles,
   normalizeDeliveryLinks,
@@ -21,7 +31,6 @@ import {
   type ProjectDetail,
 } from "@/lib/detail";
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_GALLERY_COUNT = 20;
 
 type ProjectRow = {
@@ -106,6 +115,8 @@ export default function ProjectsManager({
     done: number;
     total: number;
   } | null>(null);
+  const [mediaPct, setMediaPct] = useState<number | null>(null);
+  const [videoUploading, setVideoUploading] = useState(false);
   const [deliveryUploading, setDeliveryUploading] = useState(false);
   const [dragZone, setDragZone] = useState<"cover" | "gallery" | null>(null);
   const [error, setError] = useState("");
@@ -520,27 +531,26 @@ export default function ProjectsManager({
   }
 
   async function uploadCoverFile(file: File) {
-    if (!file.type.startsWith("image/")) {
+    if (!isImageFile(file)) {
       setError("请选择 PNG / JPG / WEBP / GIF / AVIF 图片");
       return;
     }
     if (file.size > MAX_IMAGE_BYTES) {
-      setError(`图片「${file.name || "剪贴板图片"}」超过 5MB 限制`);
+      setError(`图片「${file.name || "剪贴板图片"}」超过 ${fmtBytes(MAX_IMAGE_BYTES)} 限制`);
       return;
     }
     setUploading(true);
     setError("");
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch("/api/admin/upload", { method: "POST", body: fd });
-      const data = await res.json();
-      if (res.ok) setForm((f) => ({ ...f, cover: data.url }));
-      else setError(data.error || "上传失败");
-    } catch {
-      setError("上传失败，请重试");
+      const { url } = await uploadMedia(file, "image", (l, t) =>
+        setMediaPct(Math.round((l / t) * 100))
+      );
+      if (url) setForm((f) => ({ ...f, cover: url }));
+    } catch (e) {
+      setError(e instanceof Error && e.message !== "network" ? e.message : "上传失败，请重试");
     } finally {
       setUploading(false);
+      setMediaPct(null);
     }
   }
 
@@ -551,29 +561,31 @@ export default function ProjectsManager({
     e.target.value = "";
   }
 
-  // 相册：支持多选 / 拖拽 / 粘贴，前端预校验大小与上限，并显示逐张进度
+  // 相册：图片 / 视频混排，支持多选 / 拖拽 / 粘贴；大文件自动分片，显示逐个文件进度
   async function uploadGalleryFiles(rawFiles: File[]) {
     const remaining = MAX_GALLERY_COUNT - form.gallery.length;
     if (remaining <= 0) {
-      setError(`项目相册最多 ${MAX_GALLERY_COUNT} 张，请先移除部分图片`);
+      setError(`项目相册最多 ${MAX_GALLERY_COUNT} 项，请先移除部分内容`);
       return;
     }
     const valid: File[] = [];
     const skipped: string[] = [];
     for (const file of rawFiles) {
-      if (!file.type.startsWith("image/")) {
-        skipped.push(`${file.name || "文件"}（非图片）`);
+      const video = isVideoFile(file);
+      if (!video && !isImageFile(file)) {
+        skipped.push(`${file.name || "文件"}（非图片/视频）`);
         continue;
       }
-      if (file.size > MAX_IMAGE_BYTES) {
-        skipped.push(`${file.name || "图片"}（超过 5MB）`);
+      const limit = video ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+      if (file.size > limit) {
+        skipped.push(`${file.name || "文件"}（超过 ${fmtBytes(limit)}）`);
         continue;
       }
       valid.push(file);
     }
     const batch = valid.slice(0, remaining);
     if (valid.length > remaining) {
-      skipped.push(`超出 ${MAX_GALLERY_COUNT} 张上限，已忽略 ${valid.length - remaining} 张`);
+      skipped.push(`超出 ${MAX_GALLERY_COUNT} 项上限，已忽略 ${valid.length - remaining} 个`);
     }
     if (batch.length === 0) {
       if (skipped.length > 0) setError(`未上传：${skipped.join("；")}`);
@@ -586,12 +598,17 @@ export default function ProjectsManager({
     const added: string[] = [];
     try {
       for (let i = 0; i < batch.length; i++) {
-        const fd = new FormData();
-        fd.append("file", batch[i]);
-        const res = await fetch("/api/admin/upload", { method: "POST", body: fd });
-        const data = await res.json();
-        if (res.ok) added.push(data.url);
-        else setError(data.error || "部分图片上传失败");
+        setMediaPct(0);
+        try {
+          const { url } = await uploadMedia(
+            batch[i],
+            isVideoFile(batch[i]) ? "video" : "image",
+            (l, t) => setMediaPct(Math.round((l / t) * 100))
+          );
+          if (url) added.push(url);
+        } catch (e) {
+          setError(e instanceof Error && e.message !== "network" ? e.message : "部分文件上传失败");
+        }
         setGalleryProgress({ done: i + 1, total: batch.length });
       }
       if (added.length > 0) {
@@ -600,11 +617,38 @@ export default function ProjectsManager({
           gallery: [...f.gallery, ...added].slice(0, MAX_GALLERY_COUNT),
         }));
       }
-    } catch {
-      setError("上传失败，请重试");
     } finally {
       setUploading(false);
       setGalleryProgress(null);
+      setMediaPct(null);
+    }
+  }
+
+  // 演示视频：本地上传（分片，最大 10GB），完成后自动填入站内地址
+  async function uploadDemoVideo(file: File) {
+    if (!isVideoFile(file)) {
+      setError("请选择 MP4 / WebM / MOV / M4V 视频文件");
+      return;
+    }
+    if (file.size > MAX_VIDEO_BYTES) {
+      setError(`视频超过 ${fmtBytes(MAX_VIDEO_BYTES)} 限制`);
+      return;
+    }
+    setVideoUploading(true);
+    setUploading(true);
+    setMediaPct(0);
+    setError("");
+    try {
+      const { url } = await uploadMedia(file, "video", (l, t) =>
+        setMediaPct(Math.round((l / t) * 100))
+      );
+      if (url) setForm((f) => ({ ...f, videoId: url }));
+    } catch (e) {
+      setError(e instanceof Error && e.message !== "network" ? e.message : "视频上传失败，请重试");
+    } finally {
+      setVideoUploading(false);
+      setUploading(false);
+      setMediaPct(null);
     }
   }
 
@@ -755,6 +799,16 @@ export default function ProjectsManager({
     } finally {
       setTogglingId(null);
     }
+  }
+
+  // 导出单个项目：json（仅数据）或 zip（含站内图片/视频）；浏览器直接下载，不整体读入内存
+  function exportOne(p: ProjectRow, format: "json" | "zip") {
+    const a = document.createElement("a");
+    a.href = `/api/admin/projects/export?ids=${encodeURIComponent(p.id)}&format=${format}`;
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
 
   async function remove(p: ProjectRow) {
@@ -1427,6 +1481,20 @@ export default function ProjectsManager({
                           编辑
                         </button>
                         <button
+                          onClick={() => exportOne(p, "json")}
+                          title="导出此项目为 JSON"
+                          className="text-sm text-ink-soft hover:text-primary hover:underline"
+                        >
+                          导出
+                        </button>
+                        <button
+                          onClick={() => exportOne(p, "zip")}
+                          title="导出此项目为 ZIP（含相册图片与视频）"
+                          className="text-sm text-ink-soft hover:text-primary hover:underline"
+                        >
+                          导出ZIP
+                        </button>
+                        <button
                           onClick={() => openClone(p)}
                           className="text-sm text-ink-soft hover:text-primary hover:underline"
                         >
@@ -1665,7 +1733,7 @@ export default function ProjectsManager({
                 <span className="mb-1.5 block text-sm font-medium text-ink">
                   项目相册{" "}
                   <span className="font-normal text-muted">
-                    （{form.gallery.length}/{MAX_GALLERY_COUNT} 张，支持多选、拖拽或 Ctrl+V 粘贴）
+                    （{form.gallery.length}/{MAX_GALLERY_COUNT} 项，图片或视频均可，支持多选、拖拽或 Ctrl+V 粘贴；图片 ≤100MB，视频 ≤10GB，大文件自动分片）
                   </span>
                 </span>
                 {form.gallery.length > 0 && (
@@ -1675,12 +1743,26 @@ export default function ProjectsManager({
                         key={`${src}-${i}`}
                         className="relative flex flex-col items-center rounded-lg border border-line bg-surface p-1"
                       >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={src}
-                          alt=""
-                          className="h-16 w-24 rounded object-cover"
-                        />
+                        {isVideoUrl(src) ? (
+                          <div className="relative h-16 w-24 overflow-hidden rounded bg-black">
+                            <video
+                              src={src}
+                              preload="metadata"
+                              muted
+                              className="h-full w-full object-cover"
+                            />
+                            <span className="absolute inset-0 flex items-center justify-center text-lg text-white drop-shadow">
+                              ▶
+                            </span>
+                          </div>
+                        ) : (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={src}
+                            alt=""
+                            className="h-16 w-24 rounded object-cover"
+                          />
+                        )}
                         <div className="mt-1 flex w-full items-center justify-between gap-1 px-0.5 text-[11px] text-muted">
                           <button
                             type="button"
@@ -1694,6 +1776,7 @@ export default function ProjectsManager({
                           </button>
                           <button
                             type="button"
+                            hidden={isVideoUrl(src)}
                             onClick={() => setForm((f) => ({ ...f, cover: src }))}
                             title="设为封面图"
                             className={`rounded px-1 transition-colors ${
@@ -1736,15 +1819,16 @@ export default function ProjectsManager({
                 <input
                   type="file"
                   multiple
-                  accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                  accept={`${IMAGE_ACCEPT},${VIDEO_ACCEPT}`}
                   onChange={handleGalleryUpload}
                   disabled={uploading}
-                  aria-label="上传项目相册图片"
+                  aria-label="上传项目相册图片或视频"
                   className="block w-full text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
                 />
                 {galleryProgress && (
                   <p className="mt-1.5 text-xs text-primary">
-                    正在上传第 {galleryProgress.done} / {galleryProgress.total} 张…
+                    正在上传第 {Math.min(galleryProgress.done + 1, galleryProgress.total)} / {galleryProgress.total} 个
+                    {mediaPct !== null ? `（${mediaPct}%）` : ""}…
                   </p>
                 )}
               </div>
@@ -1843,7 +1927,7 @@ export default function ProjectsManager({
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="pm-video" className="mb-1 block text-sm font-medium text-ink">
-                    演示视频（B 站链接 / BV 号 或 直链 MP4）
+                    演示视频（本地上传 / B 站链接 / BV 号 / 直链 MP4）
                   </label>
                   <input
                     id="pm-video"
@@ -1852,6 +1936,25 @@ export default function ProjectsManager({
                     placeholder="BVxxxx / B站链接 / https://.../demo.mp4"
                     className={inputCls}
                   />
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    <input
+                      type="file"
+                      accept={VIDEO_ACCEPT}
+                      disabled={uploading}
+                      aria-label="上传本地演示视频"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void uploadDemoVideo(f);
+                        e.target.value = "";
+                      }}
+                      className="block text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
+                    />
+                    {videoUploading && (
+                      <span className="text-xs text-primary">
+                        上传中 {mediaPct ?? 0}%（最大 10GB，分片上传）
+                      </span>
+                    )}
+                  </div>
                   {form.videoId.trim() && (() => {
                     const parsedVideo = parseVideoSource(form.videoId);
                     if (!parsedVideo) {
@@ -1866,7 +1969,9 @@ export default function ProjectsManager({
                         <span className="text-success">
                           {parsedVideo.kind === "bilibili"
                             ? `✓ 已识别 B 站视频：${parsedVideo.id}`
-                            : "✓ 已识别直链 MP4 视频"}
+                            : form.videoId.startsWith("/covers/")
+                              ? "✓ 已上传本地视频"
+                              : "✓ 已识别直链 MP4 视频"}
                         </span>
                         <BilibiliPlayerModal
                           videoId={form.videoId}

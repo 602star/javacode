@@ -18,6 +18,10 @@ const nextConfig: NextConfig = {
   outputFileTracingExcludes: {
     "*": ["./data/**", "./storage/**"],
   },
+  experimental: {
+    // /api/admin 经 proxy 时请求体默认只缓冲 10MB；分片上传单片 80MB（Cloudflare 单请求上限 100MB）
+    proxyClientMaxBodySize: "100mb",
+  },
   // 全局安全响应头
   async headers() {
     return [
