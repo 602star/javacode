@@ -4,14 +4,52 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const root = path.resolve(process.env.APP_RUNTIME_DIR || "/app/runtime");
+const root = path.resolve(process.env.APP_RUNTIME_DIR || "/data/runtime");
 const bootstrap = process.env.APP_BOOTSTRAP_DIR || "/app/bootstrap";
 const releases = path.join(root, "releases");
 const statePath = path.join(root, "update-state.json");
 const lockPath = path.join(root, "update.lock");
-const covers = path.resolve(process.env.APP_STORAGE_DIR || "/app/storage", "covers");
+const bootstrapMarkerPath = path.join(root, ".bootstrap-version");
+const covers = path.resolve(process.env.APP_STORAGE_DIR || "/data/storage", "covers");
 const versionPattern = /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/;
+const semverRe = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
+
+function compareSemver(a, b) {
+  const ma = semverRe.exec(String(a || "").trim());
+  const mb = semverRe.exec(String(b || "").trim());
+  if (!ma || !mb) return 0;
+  for (let i = 1; i <= 3; i++) {
+    const diff = Number(ma[i]) - Number(mb[i]);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  const pa = ma[4] ? ma[4].split(".") : [];
+  const pb = mb[4] ? mb[4].split(".") : [];
+  if (pa.length === 0 && pb.length > 0) return 1;
+  if (pa.length > 0 && pb.length === 0) return -1;
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    if (pa[i] === undefined) return -1;
+    if (pb[i] === undefined) return 1;
+    const na = /^\d+$/.test(pa[i]) ? Number(pa[i]) : null;
+    const nb = /^\d+$/.test(pb[i]) ? Number(pb[i]) : null;
+    if (na !== null && nb !== null && na !== nb) return na > nb ? 1 : -1;
+    if (na !== null && nb === null) return -1;
+    if (na === null && nb !== null) return 1;
+    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+  }
+  return 0;
+}
+
+function installBootstrap(version) {
+  const dir = releaseDir(version);
+  if (!installed(version)) {
+    const tmp = fs.mkdtempSync(path.join(root, "tmp", "bootstrap-"));
+    fs.cpSync(bootstrap, tmp, { recursive: true, verbatimSymlinks: true });
+    if (fs.existsSync(dir)) fs.renameSync(dir, tmp + ".incomplete");
+    fs.renameSync(tmp, dir);
+  }
+}
 
 fs.mkdirSync(releases, { recursive: true });
 fs.mkdirSync(path.join(root, "tmp"), { recursive: true });
@@ -51,6 +89,19 @@ function point(name, version) {
   fs.renameSync(dest + ".next", dest);
 }
 
+function readBootstrapMarker() {
+  try {
+    return fs.readFileSync(bootstrapMarkerPath, "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeBootstrapMarker(version) {
+  fs.writeFileSync(bootstrapMarkerPath + ".tmp", version + "\n", { flush: true });
+  fs.renameSync(bootstrapMarkerPath + ".tmp", bootstrapMarkerPath);
+}
+
 function initialize() {
   const previous = linkedVersion("previous");
   if (previous) {
@@ -58,15 +109,28 @@ function initialize() {
     return previous;
   }
   const version = readJson(path.join(bootstrap, "release-meta.json")).version;
-  const dir = releaseDir(version);
-  if (!installed(version)) {
-    const tmp = fs.mkdtempSync(path.join(root, "tmp", "bootstrap-"));
-    fs.cpSync(bootstrap, tmp, { recursive: true, verbatimSymlinks: true });
-    if (fs.existsSync(dir)) fs.renameSync(dir, tmp + ".incomplete");
-    fs.renameSync(tmp, dir);
-  }
+  installBootstrap(version);
   point("current", version);
+  writeBootstrapMarker(version);
   return version;
+}
+
+function syncNewerBootstrap(active) {
+  try {
+    const imageVersion = readJson(path.join(bootstrap, "release-meta.json")).version;
+    const lastSynced = readBootstrapMarker();
+    if (imageVersion && imageVersion !== lastSynced && compareSemver(imageVersion, active) > 0) {
+      installBootstrap(imageVersion);
+      point("previous", active);
+      point("current", imageVersion);
+      writeBootstrapMarker(imageVersion);
+      console.log("[launcher] 检测到新镜像版本 v" + imageVersion + " (> v" + active + ")，已自动切换运行目录");
+      return imageVersion;
+    }
+  } catch (err) {
+    console.warn("[launcher] 检查镜像版本失败，继续使用当前版本 v" + active, err);
+  }
+  return active;
 }
 
 // 兼容旧版上传路径，只迁移上传器生成的图片，保留原文件和已有持久化数据。
@@ -173,7 +237,9 @@ async function main() {
   }
   if (!state || ["idle", "completed", "failed"].includes(state.phase)) {
     fs.rmSync(lockPath, { force: true });
-    return start(active);
+    const nextActive = syncNewerBootstrap(active);
+    if (nextActive !== active) migrateCovers(nextActive);
+    return start(nextActive);
   }
 
   // 在新进程探活通过前保留 current。若探活中被断电或杀死，下一次启动直接恢复原版本。
