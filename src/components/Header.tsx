@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import UserMenu from "@/components/UserMenu";
 import MobileNav from "@/components/MobileNav";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -25,9 +26,14 @@ export default async function Header() {
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
         {/* Logo */}
         <Link href="/" className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-lg font-bold text-white shadow-sm">
-            {s.site_logo_text || "青"}
-          </span>
+          <Image
+            src="/logo.png"
+            alt={s.site_name}
+            width={36}
+            height={36}
+            className="h-9 w-9 rounded-lg shadow-sm"
+            priority
+          />
           <span className="font-display text-lg font-semibold text-ink">
             {s.site_name}
           </span>

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import ThemeToggle from "@/components/ThemeToggle";
 import AdminQuickSearch from "@/components/admin/AdminQuickSearch";
@@ -76,7 +77,7 @@ export default function AdminNav({
   username,
   role = "admin",
   siteName = "管理后台",
-  logoText = "青",
+  logoText = "源",
   pendingRenewals = 0,
   pendingIssues = 0,
 }: {
@@ -121,9 +122,13 @@ export default function AdminNav({
     <>
       <div className="flex items-center justify-between border-b border-line px-5 py-4">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-white">
-            {logoText}
-          </span>
+          <Image
+            src="/logo.png"
+            alt={siteName || logoText}
+            width={32}
+            height={32}
+            className="h-8 w-8 rounded-lg shadow-sm"
+          />
           <div className="leading-tight">
             <div className="text-sm font-semibold text-ink">管理后台</div>
             <div className="text-xs text-muted">
@@ -244,9 +249,13 @@ export default function AdminNav({
       {/* 移动端顶栏 */}
       <div className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-surface px-4 py-3 lg:hidden">
         <div className="flex items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-xs font-bold text-white">
-            {logoText}
-          </span>
+          <Image
+            src="/logo.png"
+            alt={siteName || logoText}
+            width={28}
+            height={28}
+            className="h-7 w-7 rounded-md shadow-sm"
+          />
           <span className="text-sm font-semibold text-ink">
             管理后台 · {siteName}
           </span>

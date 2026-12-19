@@ -2,9 +2,9 @@
 
 export const SETTING_DEFAULTS: Record<string, string> = {
   // 品牌
-  site_name: "青戈技术小栈",
-  site_logo_text: "青",
-  site_tagline: "优质原创计算机实战项目资源平台",
+  site_name: "源仓",
+  site_logo_text: "源",
+  site_tagline: "精品原创计算机实战项目源码库",
   // 全站顶部公告栏
   announcement_enabled: "false",
   announcement_text: "",
@@ -101,7 +101,7 @@ export const SETTING_FIELDS: Array<{
   {
     key: "site_url",
     label: "站点地址",
-    hint: "如 https://codenice.cn。用于 sitemap、分享卡片徽图与邮件里的绝对下载链接；留空则自动用当前访问域名",
+    hint: "如 https://codevault.cn。用于 sitemap、分享卡片徽图与邮件里的绝对下载链接；留空则自动用当前访问域名",
     group: "品牌",
   },
   {

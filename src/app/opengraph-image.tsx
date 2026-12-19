@@ -29,7 +29,7 @@ function plainImage() {
 
 export default async function Image() {
   const s = getSettings();
-  const name = s.site_name || "青戈技术小栈";
+  const name = s.site_name || "源仓";
   const tagline = s.site_tagline || "优质原创计算机实战项目资源平台";
 
   const font = await loadCjkFont();
@@ -67,7 +67,7 @@ export default async function Image() {
             fontWeight: 700,
           }}
         >
-          {(s.site_logo_text || "青").slice(0, 1)}
+          {(s.site_logo_text || "源").slice(0, 1)}
         </div>
         <div style={{ fontSize: 34, color: "#2b2320", fontWeight: 600 }}>
           {name}

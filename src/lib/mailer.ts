@@ -98,7 +98,7 @@ function escapeHtml(s: string): string {
 
 /** 将纯文本邮件自动渲染为带品牌顶栏与可点击链接的响应式 HTML 邮件 */
 export function renderEmailHtml(subject: string, text: string): string {
-  const siteName = rawDbValue("site_name") || "青戈技术小栈";
+  const siteName = rawDbValue("site_name") || "源仓";
   const lines = text.split(/\r?\n/).map((line) => {
     const escaped = escapeHtml(line);
     // 将 http(s) 链接转为可点击的按钮/链接

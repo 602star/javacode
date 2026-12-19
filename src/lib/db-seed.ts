@@ -1,5 +1,4 @@
 import type Database from "better-sqlite3";
-import { randomBytes } from "node:crypto";
 import { hashPassword } from "./crypto";
 import { TECH_TAGS } from "./constants";
 import { SETTING_DEFAULTS } from "./site-defaults";
@@ -211,41 +210,26 @@ const SEED_CODES: Array<[string, string]> = [
 // 站点设置默认值统一维护在 site-defaults.ts，避免两处不一致
 
 export function seed(db: Database.Database) {
-  // 默认管理员。
-  // 不再硬编码 admin/admin123：任何空库（含 Docker 从空库启动）都会得到
-  // 一个弱口令超管，配合后台接口可读 SMTP 配置 / 审计日志 / 主机信息。
-  // 改为优先读环境变量 ADMIN_INITIAL_PASSWORD，否则生成随机强口令并打印一次。
+  // 默认管理员：优先读环境变量 ADMIN_INITIAL_USERNAME / ADMIN_INITIAL_PASSWORD，
+  // 未设置时默认创建 admin / admin（首次登录后请尽快修改密码）。
   const adminCount = (
     db.prepare("SELECT COUNT(*) AS c FROM admins").get() as { c: number }
   ).c;
   if (adminCount === 0) {
     const envUser = (process.env.ADMIN_INITIAL_USERNAME || "").trim() || "admin";
     const envPwd = (process.env.ADMIN_INITIAL_PASSWORD || "").trim();
-    const password =
-      envPwd.length >= 12 ? envPwd : randomBytes(12).toString("base64url");
+    const password = envPwd || "admin";
     db.prepare(
       "INSERT INTO admins (username, password_hash, role) VALUES (?, ?, 'super')"
     ).run(envUser, hashPassword(password));
 
-    if (envPwd.length >= 12) {
+    if (envPwd) {
       console.warn(
         `[security] 已用 ADMIN_INITIAL_PASSWORD 创建初始超管「${envUser}」，请尽快在后台修改密码。`
       );
     } else {
       console.warn(
-        "[security] ============================================================"
-      );
-      console.warn(
-        `[security] 已创建初始超管账号：${envUser} / ${password}`
-      );
-      console.warn(
-        "[security] 该口令仅显示这一次，请立即登录并修改；也可通过环境变量"
-      );
-      console.warn(
-        "[security] ADMIN_INITIAL_PASSWORD（≥12 位）在首次启动前指定。"
-      );
-      console.warn(
-        "[security] ============================================================"
+        `[security] 已创建默认超管账号：${envUser} / admin，首次登录后请立即修改密码！`
       );
     }
   }

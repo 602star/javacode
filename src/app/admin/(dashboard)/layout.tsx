@@ -47,7 +47,7 @@ export default async function AdminDashboardLayout({
         username={session.username}
         role={session.role}
         siteName={s.site_name}
-        logoText={s.site_logo_text || "青"}
+        logoText={s.site_logo_text || "源"}
         pendingRenewals={pendingRenewals}
         pendingIssues={pendingIssues}
       />

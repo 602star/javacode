@@ -37,9 +37,9 @@ ENV NODE_ENV=production \
     APP_STORAGE_DIR=/data/storage \
     IMAGE_SIGNING_PUBLIC_KEYS=${UPDATE_SIGNING_PUBLIC_KEYS}
 
-# 仅安装最小运行工具（tar 用于安全解压自更新包，ca-certificates 用于 HTTPS）
+# 仅安装最小运行工具（tar 用于安全解压自更新包，ca-certificates 用于 HTTPS，gosu 用于入口降权至 1001）
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates tar \
+      ca-certificates tar gosu \
     && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd --system --gid 1001 nodejs \
@@ -73,7 +73,7 @@ RUN rm -rf \
 
 VOLUME ["/data"]
 
-USER nextjs
+# 入口脚本以 root 检查并修正挂载卷权限后，通过 gosu 降权为 nextjs (1001:1001) 运行应用
 EXPOSE 3789
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

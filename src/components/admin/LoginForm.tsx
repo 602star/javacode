@@ -1,11 +1,12 @@
 "use client";
 
 import { useRef, useState, useSyncExternalStore } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 
 export default function LoginForm({
-  siteName = "青戈技术小栈",
-  siteLogoText = "青",
+  siteName = "源仓",
+  siteLogoText = "源",
 }: {
   siteName?: string;
   siteLogoText?: string;
@@ -65,14 +66,19 @@ export default function LoginForm({
     <div className="flex min-h-screen items-center justify-center bg-bg px-4">
       <div className="w-full max-w-sm rounded-2xl border border-line bg-surface p-8 shadow-sm">
         <div className="text-center">
-          <span className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-xl font-bold text-white">
-            {siteLogoText || "青"}
-          </span>
+          <Image
+            src="/logo.png"
+            alt={siteName || siteLogoText || "源仓"}
+            width={48}
+            height={48}
+            className="mx-auto h-12 w-12 rounded-xl shadow-sm"
+            priority
+          />
           <h1 className="mt-4 font-display text-xl font-semibold text-ink">
             后台管理登录
           </h1>
           <p className="mt-1 text-sm text-muted">
-            {siteName || "青戈技术小栈"} · 管理后台
+            {siteName || "源仓"} · 管理后台
           </p>
         </div>
 
@@ -122,7 +128,7 @@ export default function LoginForm({
         </form>
 
         <p className="mt-6 text-center text-xs text-muted">
-          首次启动空库时，初始超管口令由 ADMIN_INITIAL_PASSWORD 指定或随机生成并打印在服务端日志中
+          首次启动空库默认账号为 admin / admin（也可通过 ADMIN_INITIAL_PASSWORD 指定），登录后请及时修改密码
         </p>
       </div>
     </div>

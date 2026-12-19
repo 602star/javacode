@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import { getSettings } from "@/lib/settings";
 import FooterQr from "@/components/FooterQr";
 
@@ -13,9 +14,13 @@ export default function Footer() {
           {/* 品牌 */}
           <div className="text-center md:text-left">
             <div className="flex items-center justify-center gap-2.5 md:justify-start">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-lg font-bold text-white">
-                {s.site_logo_text || "青"}
-              </span>
+              <Image
+                src="/logo.png"
+                alt={s.site_name}
+                width={36}
+                height={36}
+                className="h-9 w-9 rounded-lg shadow-sm"
+              />
               <span className="font-display text-lg font-semibold text-ink">
                 {s.site_name}
               </span>

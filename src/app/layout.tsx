@@ -26,7 +26,7 @@ const notoSerif = Noto_Serif_SC({
 // 站点标题 / 描述由后台设置驱动
 export function generateMetadata(): Metadata {
   const s = getSettings();
-  const name = s.site_name || "青戈技术小栈";
+  const name = s.site_name || "源仓";
   const tagline = s.site_tagline || "优质原创计算机实战项目资源平台";
   // metadataBase 决定相对 URL（如 OG 图）如何解析；不设会回落到 localhost，
   // 导致分享卡片图片指向本机地址而失效。
@@ -115,7 +115,7 @@ export default function RootLayout({
           maintenance={{
             enabled: s.maintenance_enabled === "true",
             message: s.maintenance_message || "",
-            siteName: s.site_name || "青戈技术小栈",
+            siteName: s.site_name || "源仓",
           }}
         >
           {children}
