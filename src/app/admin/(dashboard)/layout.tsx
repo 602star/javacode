@@ -1,5 +1,6 @@
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { hasValidAdminGate } from "@/lib/admin-gate";
 import AdminNav from "@/components/admin/AdminNav";
 import { AdminFeedbackProvider } from "@/components/admin/AdminFeedbackProvider";
 import { getSettings } from "@/lib/settings";
@@ -15,7 +16,10 @@ export default async function AdminDashboardLayout({
   children: React.ReactNode;
 }) {
   const session = await getSession();
-  if (!session) redirect("/admin/login");
+  if (!session) {
+    if (!(await hasValidAdminGate())) notFound();
+    redirect("/admin/login");
+  }
 
   const s = getSettings();
   let pendingRenewals = 0;

@@ -10,6 +10,7 @@ import { renderSystemTemplate } from "@/lib/email-templates";
 import { getSettings } from "@/lib/settings";
 import { getSiteUrl } from "@/lib/site-url";
 import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
+import { verifyCaptcha } from "@/lib/captcha";
 
 // 防止邮箱轰炸与枚举：同 IP 每 15 分钟最多 5 次
 const checkRate = createGuardedLimiter({
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { email?: string };
+  let body: { email?: string; captchaToken?: string; captchaCode?: string };
   try {
     body = await req.json();
   } catch {
@@ -48,6 +49,11 @@ export async function POST(req: NextRequest) {
       },
       { status: 503 }
     );
+  }
+
+  const cap = verifyCaptcha(body.captchaToken, body.captchaCode);
+  if (!cap.ok) {
+    return NextResponse.json({ error: cap.error }, { status: 400 });
   }
 
   // 无论邮箱是否存在都返回一致的成功提示，避免暴露已注册邮箱

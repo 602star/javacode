@@ -1,8 +1,9 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import CaptchaField, { type CaptchaValue } from "@/components/CaptchaField";
 
 export default function AuthForm({
   mode,
@@ -23,6 +24,15 @@ export default function AuthForm({
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const nicknameRef = useRef<HTMLInputElement>(null);
+  const honeypotRef = useRef<HTMLInputElement>(null);
+
+  const [captcha, setCaptcha] = useState<CaptchaValue>({
+    enabled: true,
+    token: "",
+    code: "",
+  });
+  const [captchaRefresh, setCaptchaRefresh] = useState(0);
+  const handleCaptchaChange = useCallback((v: CaptchaValue) => setCaptcha(v), []);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -40,13 +50,28 @@ export default function AuthForm({
     const email = emailRef.current?.value.trim() ?? "";
     const password = passwordRef.current?.value ?? "";
     const nickname = nicknameRef.current?.value ?? "";
+    const website = honeypotRef.current?.value ?? "";
 
     try {
       const res = await fetch(`/api/user/${mode}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
-          isRegister ? { email, password, nickname } : { email, password }
+          isRegister
+            ? {
+                email,
+                password,
+                nickname,
+                website,
+                captchaToken: captcha.token,
+                captchaCode: captcha.code,
+              }
+            : {
+                email,
+                password,
+                captchaToken: captcha.token,
+                captchaCode: captcha.code,
+              }
         ),
       });
       const data = await res.json().catch(() => ({}));
@@ -55,9 +80,11 @@ export default function AuthForm({
         router.refresh();
       } else {
         setError(data.error || "操作失败，请重试");
+        setCaptchaRefresh((n) => n + 1);
       }
     } catch {
       setError("网络错误，请稍后重试");
+      setCaptchaRefresh((n) => n + 1);
     } finally {
       setLoading(false);
     }
@@ -120,24 +147,42 @@ export default function AuthForm({
         </div>
 
         {isRegister && (
-          <div>
-            <label
-              htmlFor="nickname"
-              className="mb-2 block text-sm font-medium text-ink"
-            >
-              昵称 <span className="font-normal text-muted">（选填）</span>
-            </label>
+          <>
+            <div>
+              <label
+                htmlFor="nickname"
+                className="mb-2 block text-sm font-medium text-ink"
+              >
+                昵称 <span className="font-normal text-muted">（选填）</span>
+              </label>
+              <input
+                id="nickname"
+                name="nickname"
+                type="text"
+                ref={nicknameRef}
+                defaultValue=""
+                placeholder="怎么称呼你"
+                className={inputCls}
+              />
+            </div>
+            {/* 隐藏蜜罐字段，拦截自动填表脚本 */}
             <input
-              id="nickname"
-              name="nickname"
               type="text"
-              ref={nicknameRef}
+              name="website"
+              ref={honeypotRef}
               defaultValue=""
-              placeholder="怎么称呼你"
-              className={inputCls}
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              className="hidden"
             />
-          </div>
+          </>
         )}
+
+        <CaptchaField
+          refreshSignal={captchaRefresh}
+          onChange={handleCaptchaChange}
+        />
 
         <button
           type="submit"

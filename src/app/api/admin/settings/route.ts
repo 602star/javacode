@@ -10,6 +10,13 @@ import {
   reloadObservabilityCollectorSchedule,
   syncHighFreqGuard,
 } from "@/lib/observability/collector";
+import {
+  ADMIN_GATE_COOKIE,
+  adminGateCookieOptions,
+  normalizeAdminSafePath,
+  signAdminGateCookie,
+} from "@/lib/admin-gate";
+import { isSecureRequest } from "@/lib/cookie-secure";
 
 // 不应回传给前端的敏感字段：返回占位符，表示"已设置"但不泄露内容
 const SECRET_KEYS = ["smtp_pass", "issue_api_secret", "bark_device_key"] as const;
@@ -162,9 +169,21 @@ export async function PUT(req: NextRequest) {
   revalidatePath("/robots.txt");
 
   logAdmin(session, "settings.update", null, `更新 ${n} 项`, getClientIp(req));
-  return NextResponse.json({
+  const res = NextResponse.json({
     ok: true,
     updated: n,
     settings: maskSecrets(getSettings()),
   });
+  // 若超管刚刚设置了新的后台安全入口，自动为当前浏览器签发新入口 Cookie，防止把自己锁在门外
+  if ("admin_safe_path" in patch) {
+    const normalized = normalizeAdminSafePath(patch.admin_safe_path);
+    if (normalized) {
+      res.cookies.set(
+        ADMIN_GATE_COOKIE,
+        signAdminGateCookie(normalized),
+        adminGateCookieOptions(isSecureRequest(req))
+      );
+    }
+  }
+  return res;
 }

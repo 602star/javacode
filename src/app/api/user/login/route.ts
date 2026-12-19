@@ -9,6 +9,7 @@ import { isIpBlocked } from "@/lib/ip-block";
 import { generateRequestId } from "@/lib/observability/config";
 import { recordLoginEvent } from "@/lib/observability/login-audit";
 import { httpMetrics } from "@/lib/observability/http-metrics";
+import { verifyCaptcha } from "@/lib/captcha";
 
 // 防撞库：同 IP 每分钟最多 8 次登录尝试
 const checkRate = createGuardedLimiter({
@@ -59,12 +60,33 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: msg }, { status: 429, headers: { "X-Request-Id": requestId } });
   }
 
-  let body: { email?: string; password?: string };
+  let body: {
+    email?: string;
+    password?: string;
+    captchaToken?: string;
+    captchaCode?: string;
+  };
   try {
     body = await req.json();
   } catch {
     track(400, "INVALID_PAYLOAD", "请求格式错误");
     return NextResponse.json({ error: "请求格式错误" }, { status: 400, headers: { "X-Request-Id": requestId } });
+  }
+
+  const cap = verifyCaptcha(body.captchaToken, body.captchaCode);
+  if (!cap.ok) {
+    recordLoginEvent({
+      actorType: "user",
+      identifier: body.email ?? null,
+      eventType: "login.blocked",
+      result: "blocked",
+      reasonCode: "CAPTCHA_INVALID",
+      ip,
+      userAgent: ua,
+      requestId,
+    });
+    track(400, "CAPTCHA_INVALID", cap.error);
+    return NextResponse.json({ error: cap.error }, { status: 400, headers: { "X-Request-Id": requestId } });
   }
 
   const user = verifyUserLogin(body.email, body.password);

@@ -7,6 +7,7 @@ import { isSecureRequest } from "@/lib/cookie-secure";
 import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { generateRequestId } from "@/lib/observability/config";
 import { recordLoginEvent } from "@/lib/observability/login-audit";
+import { verifyCaptcha } from "@/lib/captcha";
 
 // 防批量注册：同 IP 每小时最多 20 次
 const checkRate = createGuardedLimiter({
@@ -25,11 +26,38 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: { email?: string; password?: string; nickname?: string };
+  let body: {
+    email?: string;
+    password?: string;
+    nickname?: string;
+    captchaToken?: string;
+    captchaCode?: string;
+    website?: string;
+  };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
+  }
+
+  // 隐藏蜜罐字段：正常用户留空，自动填表脚本会填充
+  if (typeof body.website === "string" && body.website.trim().length > 0) {
+    return NextResponse.json({ error: "请求被拒绝" }, { status: 400 });
+  }
+
+  const cap = verifyCaptcha(body.captchaToken, body.captchaCode);
+  if (!cap.ok) {
+    recordLoginEvent({
+      actorType: "user",
+      identifier: body.email ?? null,
+      eventType: "login.blocked",
+      result: "blocked",
+      reasonCode: "CAPTCHA_INVALID",
+      ip,
+      userAgent: req.headers.get("user-agent"),
+      requestId: req.headers.get("x-request-id") || generateRequestId(),
+    });
+    return NextResponse.json({ error: cap.error }, { status: 400 });
   }
 
   const result = createUser(body.email, body.password, body.nickname);

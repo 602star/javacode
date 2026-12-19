@@ -1,8 +1,9 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import CaptchaField, { type CaptchaValue } from "@/components/CaptchaField";
 
 export default function LoginForm({
   siteName = "源仓",
@@ -20,6 +21,13 @@ export default function LoginForm({
 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [captcha, setCaptcha] = useState<CaptchaValue>({
+    enabled: true,
+    token: "",
+    code: "",
+  });
+  const [captchaRefresh, setCaptchaRefresh] = useState(0);
+  const handleCaptchaChange = useCallback((v: CaptchaValue) => setCaptcha(v), []);
   const hydrated = useSyncExternalStore(
     () => () => {},
     () => true,
@@ -43,7 +51,12 @@ export default function LoginForm({
       const res = await fetch("/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({
+          username,
+          password,
+          captchaToken: captcha.token,
+          captchaCode: captcha.code,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
@@ -51,9 +64,11 @@ export default function LoginForm({
         router.refresh();
       } else {
         setError(data.error || "登录失败");
+        setCaptchaRefresh((n) => n + 1);
       }
     } catch {
       setError("网络错误，请稍后重试");
+      setCaptchaRefresh((n) => n + 1);
     } finally {
       setLoading(false);
     }
@@ -111,6 +126,12 @@ export default function LoginForm({
               className={inputCls}
             />
           </div>
+
+          <CaptchaField
+            compact
+            refreshSignal={captchaRefresh}
+            onChange={handleCaptchaChange}
+          />
 
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-600">

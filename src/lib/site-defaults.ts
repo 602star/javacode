@@ -64,6 +64,9 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   bark_device_key: "",
   // 可信反向代理 IP/前缀列表（英文逗号分隔；留空时保持原有 XFF 最右段策略）
   trusted_proxies: "",
+  // 安全防护：后台安全入口（留空不拦截；设置后需通过 /admin-gate/<口令> 进入）与图形验证码
+  admin_safe_path: "",
+  captcha_enabled: "true",
   // 可观测性保留天数与采集频率
   obs_sampling_interval_sec: "60",
   obs_high_freq_until: "",
@@ -287,6 +290,19 @@ export const SETTING_FIELDS: Array<{
     type: "password",
     hint: "仅服务端加密/安全保存，绝不写入日志或前端 URL",
     group: "监控与告警",
+  },
+  {
+    key: "admin_safe_path",
+    label: "后台安全入口口令（防扫描隐身）",
+    hint: "留空则不拦截；填入 4~48 位字母/数字/横线（如 vault-8x9k）后，直接访问 /admin 会返回 404，需通过 /admin-gate/你的口令 进入后台。若忘记口令可在环境变量设 ADMIN_SAFE_PATH_DISABLE=true 应急关闭",
+    group: "安全防护",
+  },
+  {
+    key: "captcha_enabled",
+    label: "启用登录 / 注册 / 找回密码图形验证码",
+    type: "bool",
+    hint: "开启后，用户注册、登录、找回密码及管理员登录均需通过内置 SVG 图形验证码（零外部依赖，防撞库与恶意刷注册）",
+    group: "安全防护",
   },
   {
     key: "trusted_proxies",

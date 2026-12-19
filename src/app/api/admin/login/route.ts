@@ -9,6 +9,8 @@ import { logAdmin, logAnonymous } from "@/lib/admin-log";
 import { generateRequestId } from "@/lib/observability/config";
 import { recordLoginEvent } from "@/lib/observability/login-audit";
 import { httpMetrics } from "@/lib/observability/http-metrics";
+import { ADMIN_GATE_COOKIE, getAdminSafePath, verifyAdminGateToken } from "@/lib/admin-gate";
+import { verifyCaptcha } from "@/lib/captcha";
 
 // 防暴力破解：同一 IP 5 分钟 8 次；全站兜底 5 分钟 300 次
 // （后者用于抵御伪造 X-Forwarded-For 轮换 IP 的情况）
@@ -23,6 +25,12 @@ export async function POST(req: NextRequest) {
   const requestId = req.headers.get("x-request-id") || generateRequestId();
   const ip = getClientIp(req);
   const ua = req.headers.get("user-agent");
+
+  // 后台安全入口校验：配置了 admin_safe_path 且未持有效入口 Cookie 时直接伪装 404
+  const safePath = getAdminSafePath();
+  if (safePath && !verifyAdminGateToken(req.cookies.get(ADMIN_GATE_COOKIE)?.value, safePath)) {
+    return NextResponse.json({ error: "Not Found" }, { status: 404 });
+  }
 
   const finish = (status: number, body: Record<string, unknown>, errorCode?: string) => {
     httpMetrics.record({
@@ -56,11 +64,31 @@ export async function POST(req: NextRequest) {
     return finish(429, { error: `尝试次数过多，请 ${rl.retryAfterSec} 秒后再试` }, "RATE_LIMITED");
   }
 
-  let body: { username?: string; password?: string };
+  let body: {
+    username?: string;
+    password?: string;
+    captchaToken?: string;
+    captchaCode?: string;
+  };
   try {
     body = await req.json();
   } catch {
     return finish(400, { error: "请求格式错误" }, "INVALID_PAYLOAD");
+  }
+
+  const cap = verifyCaptcha(body.captchaToken, body.captchaCode);
+  if (!cap.ok) {
+    recordLoginEvent({
+      actorType: "admin",
+      identifier: body.username ?? null,
+      eventType: "login.blocked",
+      result: "blocked",
+      reasonCode: "CAPTCHA_INVALID",
+      ip,
+      userAgent: ua,
+      requestId,
+    });
+    return finish(400, { error: cap.error }, "CAPTCHA_INVALID");
   }
 
   const username = String(body?.username ?? "").trim();
