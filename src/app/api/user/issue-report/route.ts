@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { getUserSession, userUnauthorized } from "@/lib/user-auth";
 import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { sendBarkNotification } from "@/lib/observability/bark";
+import { renderSystemTemplate } from "@/lib/email-templates";
 import { sendMail } from "@/lib/mailer";
 import { getSettings } from "@/lib/settings";
 
@@ -76,27 +77,31 @@ export async function POST(req: NextRequest) {
      VALUES (?, ?, ?, ?, ?, ?)`
   ).run(grant.id, grant.project_id, user.id, user.email, issueType, description);
 
+  const settings = getSettings();
   const typeLabel = ISSUE_TYPES[issueType];
   const projectLabel = grant.project_title || grant.project_id;
+  const tpl = renderSystemTemplate("push_new_issue", {
+    siteName: settings.site_name || "源仓",
+    projectTitle: projectLabel,
+    issueType: typeLabel,
+    detail: description,
+    contact: `${user.email} (ID ${user.id})`,
+  });
+
   await sendBarkNotification({
     eventKind: "firing",
-    title: `买家反馈：${typeLabel}`,
-    body: `项目「${projectLabel}」｜用户 ${user.email}：${description.slice(0, 120)}`,
+    title: tpl.subject,
+    body: tpl.body.slice(0, 260),
     group: "codenice-issues",
   }).catch(() => {});
 
-  const settings = getSettings();
   if (settings.notify_email) {
     await sendMail({
       to: settings.notify_email,
-      subject: `【${settings.site_name}】买家反馈（${typeLabel}）：${projectLabel}`,
-      text: [
-        `项目：${projectLabel} (${grant.project_id})`,
-        `类型：${typeLabel}`,
-        `用户：${user.email} (ID ${user.id})`,
-        `凭证 ID：${grant.id}`,
-        `问题描述：${description}`,
-      ].join("\n"),
+      subject: tpl.subject,
+      text: tpl.body,
+      theme: tpl.theme,
+      kind: "system",
     }).catch(() => {});
   }
 

@@ -7,6 +7,7 @@ import { getDeliveryDir, getImportTmpDir, getMediaChunksDir } from "./storage-pa
 import { normalizeDeliveryLinks } from "./delivery";
 import { getSetting } from "./settings";
 import { sendBarkNotification } from "./observability/bark";
+import { renderSystemTemplate } from "./email-templates";
 
 export type LinkCheckResult = {
   projectId: string;
@@ -326,14 +327,20 @@ export async function runDailyAutoLinkCheckIfDue(): Promise<string> {
   ).run(today);
 
   if (report.failed.length > 0) {
-    const summary = report.failed
+    const brokenList = report.failed
       .slice(0, 5)
-      .map((f) => `${f.projectTitle}(${f.label}): ${f.reason}`)
-      .join("；");
+      .map((f) => `- ${f.projectTitle}(${f.label}): ${f.reason}`)
+      .join("\n");
+    const tpl = renderSystemTemplate("push_link_broken", {
+      siteName: getSetting("site_name") || "源仓",
+      brokenCount: report.failed.length,
+      checkedCount: report.total,
+      brokenList,
+    });
     await sendBarkNotification({
       eventKind: "firing",
-      title: `每日外链巡检发现 ${report.failed.length} 条异常`,
-      body: summary,
+      title: tpl.subject,
+      body: tpl.body,
       group: "codenice-links",
     }).catch(() => {});
   }

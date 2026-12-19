@@ -3,6 +3,7 @@ import { getObsDb } from "@/lib/obs-db";
 import { getSetting } from "@/lib/settings";
 import { OBS_CONFIG } from "./config";
 import { sendBarkNotification } from "./bark";
+import { renderSystemTemplate } from "@/lib/email-templates";
 import { computeQuantile, mergeHistograms } from "./http-metrics";
 
 /**
@@ -259,11 +260,20 @@ export async function evaluateAllAlertRules(): Promise<string> {
         ).run(nowIso, value, summary, activeEvent.id);
 
         if (canReNotify && rule.notify_channels.includes("bark")) {
+          const tpl = renderSystemTemplate("push_alert_firing", {
+            siteName: getSetting("site_name") || "源仓",
+            severity: rule.severity.toUpperCase(),
+            ruleName: rule.name,
+            summary: `${summary}（持续告警提醒）`,
+            metricValue: value,
+            threshold: rule.threshold,
+            time: new Date(nowMs).toLocaleString("zh-CN", { hour12: false }),
+          });
           const sent = await sendBarkNotification({
             eventId: activeEvent.id,
             eventKind: "firing",
-            title: `[${rule.severity.toUpperCase()}] ${rule.name}`,
-            body: `${summary}（持续告警提醒）`,
+            title: tpl.subject,
+            body: tpl.body,
             url: buildAlertLink(),
           });
           if (sent.ok) {
@@ -299,11 +309,20 @@ export async function evaluateAllAlertRules(): Promise<string> {
         fired += 1;
 
         if (rule.notify_channels.includes("bark")) {
+          const tpl = renderSystemTemplate("push_alert_firing", {
+            siteName: getSetting("site_name") || "源仓",
+            severity: rule.severity.toUpperCase(),
+            ruleName: rule.name,
+            summary,
+            metricValue: value,
+            threshold: rule.threshold,
+            time: new Date(nowMs).toLocaleString("zh-CN", { hour12: false }),
+          });
           const sent = await sendBarkNotification({
             eventId,
             eventKind: "firing",
-            title: `[${rule.severity.toUpperCase()}] ${rule.name}`,
-            body: summary,
+            title: tpl.subject,
+            body: tpl.body,
             url: buildAlertLink(),
           });
           if (sent.ok) {
@@ -329,11 +348,17 @@ export async function evaluateAllAlertRules(): Promise<string> {
         resolved += 1;
 
         if (rule.notify_channels.includes("bark")) {
+          const tpl = renderSystemTemplate("push_alert_resolved", {
+            siteName: getSetting("site_name") || "源仓",
+            ruleName: rule.name,
+            metricValue: value,
+            time: new Date(nowMs).toLocaleString("zh-CN", { hour12: false }),
+          });
           await sendBarkNotification({
             eventId: activeEvent.id,
             eventKind: "resolved",
-            title: `[已恢复] ${rule.name}`,
-            body: `指标已恢复正常：当前值 ${value}（恢复阈值 ${rule.recovery_threshold ?? rule.threshold}）`,
+            title: tpl.subject,
+            body: tpl.body,
             url: buildAlertLink(),
           });
         }

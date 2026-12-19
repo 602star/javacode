@@ -4,6 +4,8 @@ import { requireAdmin, unauthorized } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 import { sendMail } from "@/lib/mailer";
+import { renderSystemTemplate } from "@/lib/email-templates";
+import { getSiteUrl } from "@/lib/site-url";
 import { getSettings } from "@/lib/settings";
 
 const ISSUE_TYPE_LABEL: Record<string, string> = {
@@ -97,20 +99,20 @@ export async function PATCH(
         : nextStatus === "closed"
           ? "已关闭"
           : "处理中";
+    const base = getSiteUrl(req.nextUrl.origin);
+    const tpl = renderSystemTemplate("sys_issue_reply", {
+      siteName: settings.site_name || "源仓",
+      projectTitle: projectLabel,
+      statusLabel: `${statusLabel}（${typeLabel}）`,
+      adminNote: adminNote || "管理员已处理完成",
+      redeemUrl: `${base}/account`,
+    });
     mailStatus = await sendMail({
       to: row.email,
-      subject: `【${settings.site_name}】你的售后反馈${statusLabel}：${projectLabel}`,
-      text: [
-        `你好，`,
-        ``,
-        `你提交的关于项目「${projectLabel}」的反馈（${typeLabel}）状态已更新为：${statusLabel}。`,
-        `原始反馈：${row.description}`,
-        adminNote ? `处理说明：${adminNote}` : "",
-        ``,
-        `请前往「我的兑换」重新查看或下载交付内容；若仍有疑问可随时联系客服。`,
-      ]
-        .filter((line) => line !== undefined)
-        .join("\n"),
+      subject: tpl.subject,
+      text: tpl.body,
+      theme: tpl.theme,
+      kind: "system",
     }).catch(() => "failed" as const);
     mailSent = mailStatus === "sent";
   }

@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { ensureBuiltinTemplates } from "./email-templates";
 
 export function migrate(db: Database.Database) {
   db.exec(`
@@ -368,9 +369,78 @@ export function migrate(db: Database.Database) {
     "retry_count INTEGER NOT NULL DEFAULT 0"
   );
   ensureColumn(db, "email_outbox", "next_retry_at", "next_retry_at TEXT");
-  db.exec(
-    "CREATE INDEX IF NOT EXISTS idx_email_retry ON email_outbox(status, next_retry_at);"
+  // 邮件中心增强：群发批次、类型分类、定时发送、营销退订
+  ensureColumn(db, "email_outbox", "campaign_id", "campaign_id INTEGER");
+  ensureColumn(db, "email_outbox", "kind", "kind TEXT NOT NULL DEFAULT 'system'");
+  ensureColumn(db, "email_outbox", "scheduled_at", "scheduled_at TEXT");
+  ensureColumn(
+    db,
+    "email_outbox",
+    "include_unsubscribe",
+    "include_unsubscribe INTEGER NOT NULL DEFAULT 0"
   );
+  ensureColumn(db, "email_outbox", "theme", "theme TEXT NOT NULL DEFAULT 'brand'");
+  ensureColumn(
+    db,
+    "users",
+    "marketing_opt_out",
+    "marketing_opt_out INTEGER NOT NULL DEFAULT 0"
+  );
+  // 邮件模板扩展：系统内置键、分类（system/marketing/alert）、HTML 皮肤、可用变量提示
+  ensureColumn(db, "email_templates", "code", "code TEXT");
+  ensureColumn(
+    db,
+    "email_templates",
+    "category",
+    "category TEXT NOT NULL DEFAULT 'marketing'"
+  );
+  ensureColumn(
+    db,
+    "email_templates",
+    "theme",
+    "theme TEXT NOT NULL DEFAULT 'brand'"
+  );
+  ensureColumn(db, "email_templates", "variables_hint", "variables_hint TEXT");
+  ensureColumn(
+    db,
+    "email_templates",
+    "is_system",
+    "is_system INTEGER NOT NULL DEFAULT 0"
+  );
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS email_campaigns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      subject TEXT NOT NULL,
+      audience_type TEXT NOT NULL,
+      audience_label TEXT NOT NULL,
+      audience_filter_json TEXT NOT NULL DEFAULT '{}',
+      total_count INTEGER NOT NULL DEFAULT 0,
+      sent_count INTEGER NOT NULL DEFAULT 0,
+      failed_count INTEGER NOT NULL DEFAULT 0,
+      cancelled_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'queued',
+      scheduled_at TEXT,
+      throttle_ms INTEGER NOT NULL DEFAULT 400,
+      include_unsubscribe INTEGER NOT NULL DEFAULT 1,
+      theme TEXT NOT NULL DEFAULT 'brand',
+      created_by TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+      started_at TEXT,
+      completed_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS email_unsubscribes (
+      email TEXT PRIMARY KEY,
+      reason TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_email_retry ON email_outbox(status, next_retry_at);
+    CREATE INDEX IF NOT EXISTS idx_email_campaign ON email_outbox(campaign_id, status);
+    CREATE INDEX IF NOT EXISTS idx_email_kind ON email_outbox(kind, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_email_pending_sched ON email_outbox(status, scheduled_at, id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_email_templates_code ON email_templates(code) WHERE code IS NOT NULL;
+  `);
+  ensureColumn(db, "email_campaigns", "theme", "theme TEXT NOT NULL DEFAULT 'brand'");
+  ensureBuiltinTemplates(db);
 
   // 预置 3 个常用邮件模板（仅在空表时写入）
   const tplCount = (

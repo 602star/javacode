@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { requireOperator } from "@/lib/auth";
 import { sendMail } from "@/lib/mailer";
+import { renderSystemTemplate } from "@/lib/email-templates";
 import { getSettings } from "@/lib/settings";
 import { getSiteUrl } from "@/lib/site-url";
 import { logAdmin } from "@/lib/admin-log";
@@ -60,15 +61,13 @@ export async function POST(
     const validEmails = listProjectBuyerEmails(id);
     const settings = getSettings();
     const base = getSiteUrl(req.nextUrl.origin);
-    const subject = `【${settings.site_name}】你已购的项目「${project.title}」已更新至 ${version}`;
-    const text = [
-      `你此前兑换的项目「${project.title}」发布了新版本 ${version}：`,
-      "",
-      content,
-      "",
-      `登录「我的兑换」即可获取最新交付内容：${base}/account`,
-      `项目详情页：${base}/project/${project.id}`,
-    ].join("\n");
+    const tpl = renderSystemTemplate("sys_changelog_notify", {
+      siteName: settings.site_name || "源仓",
+      projectTitle: project.title,
+      version,
+      changelog: content,
+      redeemUrl: `${base}/account`,
+    });
 
     notified = validEmails.length;
     setChangelogNotifiedCount(changelogId, notified);
@@ -80,7 +79,15 @@ export async function POST(
         for (let i = 0; i < validEmails.length; i += BATCH) {
           const slice = validEmails.slice(i, i + BATCH);
           await Promise.allSettled(
-            slice.map((to) => sendMail({ to, subject, text }))
+            slice.map((to) =>
+              sendMail({
+                to,
+                subject: tpl.subject,
+                text: tpl.body,
+                theme: tpl.theme,
+                kind: "system",
+              })
+            )
           );
         }
       });

@@ -4,6 +4,8 @@ import { getUserSession } from "@/lib/user-auth";
 import { findGrantById, findGrantByToken } from "@/lib/grants";
 import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { sendBarkNotification } from "@/lib/observability/bark";
+import { renderSystemTemplate } from "@/lib/email-templates";
+import { getSetting } from "@/lib/settings";
 
 const checkRate = createGuardedLimiter({
   perIpMax: 5,
@@ -80,10 +82,16 @@ export async function POST(req: NextRequest) {
   ).run(grant.id, grant.project_id, user?.id ?? grant.user_id ?? null, contact, reason);
 
   // 异步推送 Bark 通知给站长（不阻塞响应）
+  const tpl = renderSystemTemplate("push_new_renewal", {
+    siteName: getSetting("site_name") || "源仓",
+    projectTitle: proj?.title ?? grant.project_id,
+    reason,
+    email: contact || "访客",
+  });
   void sendBarkNotification({
     eventKind: "firing",
-    title: `凭证续期申请：${proj?.title ?? grant.project_id}`,
-    body: `${contact || "访客"} 申请续期/重置次数：${reason}`,
+    title: tpl.subject,
+    body: tpl.body,
     group: "codenice-renewals",
   }).catch(() => {});
 

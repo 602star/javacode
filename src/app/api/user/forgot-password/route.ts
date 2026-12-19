@@ -6,6 +6,7 @@ import {
   normalizeEmail,
 } from "@/lib/users";
 import { sendMail } from "@/lib/mailer";
+import { renderSystemTemplate } from "@/lib/email-templates";
 import { getSettings } from "@/lib/settings";
 import { getSiteUrl } from "@/lib/site-url";
 import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
@@ -55,21 +56,22 @@ export async function POST(req: NextRequest) {
 
   const user = findUserByEmail(email);
   if (user && user.status === "active") {
-    const { token, expiresAt } = createPasswordResetToken(user.id, 30);
+    const { token } = createPasswordResetToken(user.id, 30);
     const base = getSiteUrl(req.nextUrl.origin);
     const resetUrl = `${base}/reset-password?token=${encodeURIComponent(token)}`;
+    const tpl = renderSystemTemplate("sys_forgot_password", {
+      siteName: settings.site_name || "源仓",
+      resetUrl,
+      expireMinutes: 30,
+      email: user.email,
+    });
 
     await sendMail({
       to: user.email,
-      subject: `【${settings.site_name}】重置密码`,
-      text: [
-        `你正在申请重置「${settings.site_name}」账号密码。`,
-        "",
-        `请点击下方链接设置新密码（有效期至 ${expiresAt}）：`,
-        resetUrl,
-        "",
-        "如果这不是你本人操作，请忽略此邮件，你的密码不会被修改。",
-      ].join("\n"),
+      subject: tpl.subject,
+      text: tpl.body,
+      theme: tpl.theme,
+      kind: "system",
     });
   }
 

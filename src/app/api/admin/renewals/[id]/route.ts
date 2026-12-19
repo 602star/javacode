@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { requireAdmin, unauthorized } from "@/lib/auth";
 import { resetGrantDownloadCount } from "@/lib/grants";
 import { sendMail } from "@/lib/mailer";
+import { renderSystemTemplate } from "@/lib/email-templates";
 import { getSettings } from "@/lib/settings";
 import { getSiteUrl } from "@/lib/site-url";
 import { logAdmin } from "@/lib/admin-log";
@@ -106,15 +107,19 @@ export async function PATCH(
     }
 
     if (row.notify_email) {
+      const tpl = renderSystemTemplate("sys_renewal_approved", {
+        siteName: settings.site_name || "源仓",
+        projectTitle: projectLabel,
+        detail: `已延期 ${days} 天并重置下载次数`,
+        adminNote: adminNote ? `- 管理员备注：${adminNote}` : "",
+        redeemUrl: `${base}/account`,
+      });
       await sendMail({
         to: row.notify_email,
-        subject: `【${settings.site_name}】你的下载凭证续期申请已通过`,
-        text: [
-          `你提交的项目「${projectLabel}」下载凭证续期申请已审核通过！`,
-          `处理说明：已延期 ${days} 天并重置下载次数。${adminNote ? `\n管理员备注：${adminNote}` : ""}`,
-          "",
-          `立即前往「我的兑换」下载：${base}/account`,
-        ].join("\n"),
+        subject: tpl.subject,
+        text: tpl.body,
+        theme: tpl.theme,
+        kind: "system",
       }).catch(() => {});
     }
 
@@ -143,15 +148,18 @@ export async function PATCH(
   }
 
   if (row.notify_email) {
+    const tpl = renderSystemTemplate("sys_renewal_rejected", {
+      siteName: settings.site_name || "源仓",
+      projectTitle: projectLabel,
+      adminNote: adminNote ?? "管理员已拒绝",
+      redeemUrl: `${base}/account`,
+    });
     await sendMail({
       to: row.notify_email,
-      subject: `【${settings.site_name}】你的下载凭证续期申请未通过`,
-      text: [
-        `你提交的项目「${projectLabel}」下载凭证续期申请未通过审核。`,
-        `说明：${adminNote ?? "管理员已拒绝"}`,
-        "",
-        `如有疑问请联系站点客服。`,
-      ].join("\n"),
+      subject: tpl.subject,
+      text: tpl.body,
+      theme: tpl.theme,
+      kind: "system",
     }).catch(() => {});
   }
 
