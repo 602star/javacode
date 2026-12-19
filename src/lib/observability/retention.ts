@@ -1,4 +1,5 @@
 import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { getNumberSetting } from "@/lib/settings";
 
 /**
@@ -13,12 +14,12 @@ function isoDaysAgo(days: number): string {
 }
 
 function batchDeleteByRowId(
+  db: ReturnType<typeof getDb>,
   table: string,
   timeCol: string,
   cutoffIso: string,
   maxBatches = 5
 ): number {
-  const db = getDb();
   let deleted = 0;
   const stmt = db.prepare(
     `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${timeCol} < ? LIMIT 2000)`
@@ -32,24 +33,26 @@ function batchDeleteByRowId(
 }
 
 export function runRetentionCleanup(): string {
+  const obsDb = getObsDb();
+  const appDb = getDb();
   const sysDays = Math.max(getNumberSetting("obs_system_logs_days", 14), 3);
   const loginDays = Math.max(getNumberSetting("obs_login_audit_days", 180), 30);
-  const metricDays = Math.max(getNumberSetting("obs_metrics_days", 14), 3);
+  const metricDays = Math.min(Math.max(getNumberSetting("obs_metrics_days", 30), 3), 365);
   const alertDays = Math.max(getNumberSetting("obs_alerts_days", 90), 14);
 
   const stats: Record<string, number> = {
-    system_logs: batchDeleteByRowId("obs_system_logs", "created_at", isoDaysAgo(sysDays)),
-    http_errors: batchDeleteByRowId("obs_http_error_events", "occurred_at", isoDaysAgo(sysDays)),
-    http_buckets: batchDeleteByRowId("obs_http_metric_buckets", "bucket_at", isoDaysAgo(metricDays)),
-    metric_samples: batchDeleteByRowId("obs_metric_samples", "recorded_at", isoDaysAgo(metricDays)),
-    task_runs: batchDeleteByRowId("obs_task_runs", "started_at", isoDaysAgo(30)),
-    login_events: batchDeleteByRowId("obs_login_events", "occurred_at", isoDaysAgo(loginDays)),
-    alert_events: batchDeleteByRowId("obs_alert_events", "started_at", isoDaysAgo(alertDays)),
-    deliveries: batchDeleteByRowId("obs_notification_deliveries", "created_at", isoDaysAgo(alertDays)),
-    visitors: batchDeleteByRowId("obs_visitor_seen", "last_seen_at", isoDaysAgo(90)),
-    traffic_buckets: batchDeleteByRowId("obs_traffic_buckets", "bucket_at", isoDaysAgo(365)),
-    page_views: batchDeleteByRowId("page_views", "created_at", isoDaysAgo(90).replace("T", " ").slice(0, 19)),
-    expired_reset_tokens: batchDeleteByRowId("password_reset_tokens", "expires_at", isoDaysAgo(7).replace("T", " ").slice(0, 19)),
+    system_logs: batchDeleteByRowId(obsDb, "obs_system_logs", "created_at", isoDaysAgo(sysDays)),
+    http_errors: batchDeleteByRowId(obsDb, "obs_http_error_events", "occurred_at", isoDaysAgo(sysDays)),
+    http_buckets: batchDeleteByRowId(obsDb, "obs_http_metric_buckets", "bucket_at", isoDaysAgo(metricDays)),
+    metric_samples: batchDeleteByRowId(obsDb, "obs_metric_samples", "recorded_at", isoDaysAgo(metricDays)),
+    task_runs: batchDeleteByRowId(obsDb, "obs_task_runs", "started_at", isoDaysAgo(30)),
+    login_events: batchDeleteByRowId(obsDb, "obs_login_events", "occurred_at", isoDaysAgo(loginDays)),
+    alert_events: batchDeleteByRowId(obsDb, "obs_alert_events", "started_at", isoDaysAgo(alertDays)),
+    deliveries: batchDeleteByRowId(obsDb, "obs_notification_deliveries", "created_at", isoDaysAgo(alertDays)),
+    visitors: batchDeleteByRowId(obsDb, "obs_visitor_seen", "last_seen_at", isoDaysAgo(90)),
+    traffic_buckets: batchDeleteByRowId(obsDb, "obs_traffic_buckets", "bucket_at", isoDaysAgo(365)),
+    page_views: batchDeleteByRowId(appDb, "page_views", "created_at", isoDaysAgo(90).replace("T", " ").slice(0, 19)),
+    expired_reset_tokens: batchDeleteByRowId(appDb, "password_reset_tokens", "expires_at", isoDaysAgo(7).replace("T", " ").slice(0, 19)),
   };
 
   const total = Object.values(stats).reduce((a, b) => a + b, 0);

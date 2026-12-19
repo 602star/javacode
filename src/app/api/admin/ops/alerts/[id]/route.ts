@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { requireSuper } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
@@ -26,7 +26,7 @@ export async function PATCH(
     return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
   }
 
-  const db = getDb();
+  const db = getObsDb();
   const nowIso = new Date().toISOString();
 
   if (body.action === "ack") {

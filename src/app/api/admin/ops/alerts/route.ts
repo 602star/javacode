@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { requireSuper } from "@/lib/auth";
 import { getSetting } from "@/lib/settings";
 import { evaluateAllAlertRules } from "@/lib/observability/alerts";
@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
   if ("error" in guard) return guard.error;
 
   const status = (req.nextUrl.searchParams.get("status") ?? "").trim();
-  const db = getDb();
+  const db = getObsDb();
 
   let eventsWhere = "";
   const args: string[] = [];

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { requireSuper } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
@@ -22,7 +23,10 @@ export async function GET(req: NextRequest) {
   const statusFilter = (sp.get("status") ?? "").trim();
   const from = (sp.get("from") ?? "").trim();
   const to = (sp.get("to") ?? "").trim();
-  const db = getDb();
+  const db =
+    type === "system" || type === "access" || type === "login" || type === "tasks"
+      ? getObsDb()
+      : getDb();
 
   const args: (string | number)[] = [];
   let where = "WHERE 1=1";

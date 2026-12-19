@@ -11,6 +11,7 @@ process.env.ADMIN_SESSION_SECRET = "test-secret-key-for-unit-tests-only-123456";
 
 // 动态导入以保证 APP_DATA_DIR 在模块初始化前生效
 const { getDb } = await import("../src/lib/db");
+const { getObsDb } = await import("../src/lib/obs-db");
 const {
   createGrant,
   checkGrantState,
@@ -295,7 +296,7 @@ describe("项目收藏、CSV 安全转义与异常下载风控告警", () => {
     ins.run(grant.id, project.id, "203.0.113.3");
 
     await evaluateAllAlertRules();
-    const evt = db
+    const evt = getObsDb()
       .prepare(
         "SELECT status, last_value FROM obs_alert_events WHERE rule_key = 'grant_multi_ip_download' ORDER BY id DESC LIMIT 1"
       )

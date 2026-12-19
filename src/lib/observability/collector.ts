@@ -1,4 +1,5 @@
 import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { OBS_CONFIG } from "./config";
 import { sampleNodeRuntime, shutdownNodeRuntimeMonitor } from "./node-runtime";
 import { sampleCgroupMemory } from "./cgroup";
@@ -27,10 +28,145 @@ const g = globalThis as unknown as {
   __obsMainTimer?: ReturnType<typeof setInterval>;
   __obsCleanupTimer?: ReturnType<typeof setInterval>;
   __obsLastDroppedTotal?: number;
+  __obsCurrentIntervalSec?: number;
 };
 
-function recordRuntimeSamples(): string {
+/** 从数据库直接读取当前配置的采集间隔（秒，允许 15~3600s，绕过 React cache 以便后台热读取） */
+export function getSamplingIntervalSec(): number {
+  try {
+    const row = getDb()
+      .prepare("SELECT value FROM site_settings WHERE key = 'obs_sampling_interval_sec'")
+      .get() as { value: string | null } | undefined;
+    const n = Number(row?.value);
+    if (Number.isFinite(n) && n >= 15 && n <= 3600) {
+      return Math.round(n);
+    }
+  } catch {
+    // 数据库尚未初始化时回退默认值
+  }
+  return OBS_CONFIG.samplingIntervalSec;
+}
+
+/** 从数据库直接读取指标保留天数（天，允许 3~365 天） */
+export function getMetricsRetentionDays(): number {
+  try {
+    const row = getDb()
+      .prepare("SELECT value FROM site_settings WHERE key = 'obs_metrics_days'")
+      .get() as { value: string | null } | undefined;
+    const n = Number(row?.value);
+    if (Number.isFinite(n) && n >= 3 && n <= 365) {
+      return Math.round(n);
+    }
+  } catch {
+    // ignore
+  }
+  return 30;
+}
+
+/** 高频采集（<60s）最长持续时长，到期自动回退为 60s 防止长期压迫磁盘 */
+export const HIGH_FREQ_MAX_HOURS = 24;
+
+/** 读取高频排障模式到期时间（仅当当前频率 <60s 且未过期时返回 ISO 字符串） */
+export function getHighFreqUntilIso(): string | null {
+  try {
+    const sec = getSamplingIntervalSec();
+    if (sec >= 60) return null;
+    const row = getDb()
+      .prepare("SELECT value FROM site_settings WHERE key = 'obs_high_freq_until'")
+      .get() as { value: string | null } | undefined;
+    const raw = (row?.value ?? "").trim();
+    if (!raw) return null;
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 调整采集频率时同步高频 24 小时自动回退保护时间 */
+export function syncHighFreqGuard(intervalSec: number): string | null {
   const db = getDb();
+  const stmt = db.prepare(
+    `INSERT INTO site_settings (key, value) VALUES ('obs_high_freq_until', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  );
+  if (intervalSec < 60) {
+    const untilIso = new Date(Date.now() + HIGH_FREQ_MAX_HOURS * 3600 * 1000).toISOString();
+    stmt.run(untilIso);
+    return untilIso;
+  }
+  stmt.run("");
+  return null;
+}
+
+/** 检查高频采样是否已满 24 小时，到期则自动回退至 60s 并热重置定时器 */
+function checkAndRevertHighFreqIfExpired(): void {
+  try {
+    const sec = getSamplingIntervalSec();
+    if (sec >= 60) return;
+    const db = getDb();
+    const row = db
+      .prepare("SELECT value FROM site_settings WHERE key = 'obs_high_freq_until'")
+      .get() as { value: string | null } | undefined;
+    const raw = (row?.value ?? "").trim();
+    if (!raw) {
+      // 若通过其他途径设置了 <60s 但未写到期时间，补写 24h 保护窗
+      syncHighFreqGuard(sec);
+      return;
+    }
+    const untilMs = Date.parse(raw);
+    if (!Number.isFinite(untilMs) || Date.now() >= untilMs) {
+      const tx = db.transaction(() => {
+        db.prepare(
+          `INSERT INTO site_settings (key, value) VALUES ('obs_sampling_interval_sec', '60')
+           ON CONFLICT(key) DO UPDATE SET value = '60'`
+        ).run();
+        db.prepare(
+          `INSERT INTO site_settings (key, value) VALUES ('obs_high_freq_until', '')
+           ON CONFLICT(key) DO UPDATE SET value = ''`
+        ).run();
+      });
+      tx();
+      reloadObservabilityCollectorSchedule();
+      logger.info("高频排障采集已满 24 小时，已自动回退为 60 秒默认频率", {
+        component: "collector",
+        eventType: "collector.high_freq_reverted",
+        extra: { previousIntervalSec: sec, newIntervalSec: 60 },
+      });
+    }
+  } catch {
+    // 忽略异常，避免影响主采集
+  }
+}
+
+/** 修改采集频率设置后调用，无需重启即可热切换后台采样定时器 */
+export function reloadObservabilityCollectorSchedule(): number {
+  const sec = getSamplingIntervalSec();
+  if (!g.__obsCollectorStarted) return sec;
+  if (g.__obsCurrentIntervalSec === sec && g.__obsMainTimer) return sec;
+
+  if (g.__obsMainTimer) {
+    clearInterval(g.__obsMainTimer);
+  }
+  g.__obsCurrentIntervalSec = sec;
+  g.__obsMainTimer = setInterval(() => {
+    void runOneCollectionCycle();
+  }, sec * 1000);
+  if (typeof g.__obsMainTimer.unref === "function") g.__obsMainTimer.unref();
+
+  logger.info("可观测性采集频率已热更新", {
+    component: "collector",
+    eventType: "collector.rescheduled",
+    extra: {
+      instanceId: OBS_CONFIG.instanceId,
+      samplingIntervalSec: sec,
+    },
+  });
+  return sec;
+}
+
+function recordRuntimeSamples(): string {
+  const db = getObsDb();
   const recordedAt = new Date().toISOString();
   const node = sampleNodeRuntime();
   const cg = sampleCgroupMemory();
@@ -107,12 +243,14 @@ function recordRuntimeSamples(): string {
 }
 
 export async function runOneCollectionCycle(): Promise<void> {
+  checkAndRevertHighFreqIfExpired();
+  const intervalSec = getSamplingIntervalSec();
   await runJob(
     {
       jobKey: "metrics_collector",
-      expectedIntervalSec: OBS_CONFIG.samplingIntervalSec,
+      expectedIntervalSec: intervalSec,
       maxRuntimeSec: 15,
-      recordRunLog: false, // 每分钟跑，只写心跳避免 task_runs 膨胀
+      recordRunLog: false, // 周期执行，只写心跳避免 task_runs 膨胀
     },
     () => recordRuntimeSamples()
   );
@@ -120,7 +258,7 @@ export async function runOneCollectionCycle(): Promise<void> {
   await runJob(
     {
       jobKey: "alert_evaluator",
-      expectedIntervalSec: OBS_CONFIG.samplingIntervalSec,
+      expectedIntervalSec: intervalSec,
       maxRuntimeSec: 25,
       recordRunLog: false,
     },
@@ -130,7 +268,7 @@ export async function runOneCollectionCycle(): Promise<void> {
   await runJob(
     {
       jobKey: "email_outbox_retry",
-      expectedIntervalSec: OBS_CONFIG.samplingIntervalSec,
+      expectedIntervalSec: intervalSec,
       maxRuntimeSec: 25,
       recordRunLog: false,
     },
@@ -151,9 +289,11 @@ export function startObservabilityCollector(): void {
   }, 5000);
   if (typeof bootTimer.unref === "function") bootTimer.unref();
 
+  const intervalSec = getSamplingIntervalSec();
+  g.__obsCurrentIntervalSec = intervalSec;
   g.__obsMainTimer = setInterval(() => {
     void runOneCollectionCycle();
-  }, OBS_CONFIG.samplingIntervalSec * 1000);
+  }, intervalSec * 1000);
   if (typeof g.__obsMainTimer.unref === "function") g.__obsMainTimer.unref();
 
   const runDailyMaintenanceCycle = () => {
@@ -209,7 +349,7 @@ export function startObservabilityCollector(): void {
     eventType: "collector.started",
     extra: {
       instanceId: OBS_CONFIG.instanceId,
-      samplingIntervalSec: OBS_CONFIG.samplingIntervalSec,
+      samplingIntervalSec: intervalSec,
     },
   });
 }

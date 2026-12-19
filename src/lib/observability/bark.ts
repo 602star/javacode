@@ -1,4 +1,4 @@
-import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { getSetting } from "@/lib/settings";
 import { logger } from "./logger";
 
@@ -81,7 +81,7 @@ export async function sendBarkNotification(
   opts?: { ignoreEnabledFlag?: boolean; maxAttempts?: number }
 ): Promise<BarkSendResult> {
   const cfg = getBarkConfig();
-  const db = getDb();
+  const db = getObsDb();
   const nowIso = new Date().toISOString();
 
   if (!opts?.ignoreEnabledFlag && !cfg.enabled) {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSuper } from "@/lib/auth";
 import { getSystemInfo, checkIntegrity } from "@/lib/system-info";
 import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 
@@ -38,12 +39,16 @@ export async function POST(req: NextRequest) {
 
   try {
     const db = getDb();
-    const before = getSystemInfo().database.walBytes;
+    const obsDb = getObsDb();
+    const beforeInfo = getSystemInfo();
+    const before = beforeInfo.database.walBytes + beforeInfo.obsDatabase.walBytes;
 
-    // TRUNCATE 会等所有读事务结束后截断 WAL 文件
+    // TRUNCATE 会等所有读事务结束后截断双库 WAL 文件
     db.pragma("wal_checkpoint(TRUNCATE)");
+    obsDb.pragma("wal_checkpoint(TRUNCATE)");
 
-    const after = getSystemInfo().database.walBytes;
+    const afterInfo = getSystemInfo();
+    const after = afterInfo.database.walBytes + afterInfo.obsDatabase.walBytes;
     const freed = Math.max(before - after, 0);
 
     logAdmin(

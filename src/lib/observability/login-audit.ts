@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { getSessionSecret } from "@/lib/secret";
 import { logger } from "./logger";
 
@@ -65,7 +65,7 @@ export function recordLoginEvent(input: LoginAuditInput): void {
   const ip = input.ip && input.ip !== "unknown" ? input.ip.slice(0, 64) : null;
 
   try {
-    getDb()
+    getObsDb()
       .prepare(
         `INSERT INTO obs_login_events (
           occurred_at, actor_type, user_id, identifier_hash,

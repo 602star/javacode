@@ -1,4 +1,4 @@
-import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { OBS_CONFIG } from "./config";
 
 /**
@@ -78,7 +78,7 @@ class BoundedLogSink {
     this.flushing = true;
     const batch = this.queue.splice(0, OBS_CONFIG.logSink.batchSize);
     try {
-      const db = getDb();
+      const db = getObsDb();
       const stmt = db.prepare(`
         INSERT INTO obs_system_logs (
           created_at, service, instance_id, level, component,

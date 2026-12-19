@@ -1,4 +1,5 @@
 import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { getSetting } from "@/lib/settings";
 import { OBS_CONFIG } from "./config";
 import { sendBarkNotification } from "./bark";
@@ -96,12 +97,13 @@ function queryMetricValue(
   metricKey: string,
   windowSeconds: number
 ): { value: number | null; samples: number } {
-  const db = getDb();
+  const obsDb = getObsDb();
+  const appDb = getDb();
   const sinceIso = new Date(Date.now() - Math.max(windowSeconds, 60) * 1000).toISOString();
 
   // HTTP 衍生指标直接从分钟指标桶聚合（精确合并直方图）
   if (metricKey === "http_5xx_rate_percent" || metricKey === "http_latency_p95_ms") {
-    const rows = db
+    const rows = obsDb
       .prepare(
         `SELECT request_count, error_count, histogram_json
          FROM obs_http_metric_buckets
@@ -136,7 +138,7 @@ function queryMetricValue(
   // 业务风控指标：窗口内单个交付凭证出现的最大不同 IP 数（检测链接疑似被转发）
   if (metricKey === "grant_max_distinct_ips") {
     const winSec = Math.max(Math.floor(windowSeconds), 60);
-    const row = db
+    const row = appDb
       .prepare(
         `SELECT grant_id, COUNT(DISTINCT ip) AS ip_cnt, COUNT(*) AS dl_cnt
            FROM download_logs
@@ -155,7 +157,7 @@ function queryMetricValue(
 
   // 业务运营指标：已发布且曾配置过兑换码的项目中，当前未用兑换码 < 5 的项目数
   if (metricKey === "projects_low_code_stock") {
-    const row = db
+    const row = appDb
       .prepare(
         `SELECT COUNT(*) AS cnt
            FROM projects p
@@ -168,7 +170,7 @@ function queryMetricValue(
   }
 
   // 常规时序指标从 obs_metric_samples 窗口读取
-  const rows = db
+  const rows = obsDb
     .prepare(
       `SELECT value FROM obs_metric_samples
        WHERE metric_key = ? AND recorded_at >= ?
@@ -193,7 +195,7 @@ function buildAlertLink(): string | undefined {
 }
 
 export async function evaluateAllAlertRules(): Promise<string> {
-  const db = getDb();
+  const db = getObsDb();
   const rules = db
     .prepare(`SELECT * FROM obs_alert_rules WHERE enabled = 1 ORDER BY id ASC`)
     .all() as AlertRuleRow[];

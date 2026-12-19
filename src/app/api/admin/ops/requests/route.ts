@@ -1,14 +1,22 @@
-import { NextRequest } from "next/server";
-import { getDb } from "@/lib/db";
+import { NextRequest, NextResponse } from "next/server";
+import { getObsDb } from "@/lib/obs-db";
 import { requireSuper } from "@/lib/auth";
 import {
   computeQuantile,
   httpMetrics,
   mergeHistograms,
 } from "@/lib/observability/http-metrics";
-import { opsJson, parseRangeMs } from "@/lib/observability/api-envelope";
+import { opsJson, parseTimeWindow } from "@/lib/observability/api-envelope";
+import { logAdmin } from "@/lib/admin-log";
+import { getClientIp } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
+
+function csvCell(v: string | number | null | undefined): string {
+  const s = v === null || v === undefined ? "" : String(v);
+  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
 
 export async function GET(req: NextRequest) {
   const guard = await requireSuper();
@@ -17,18 +25,20 @@ export async function GET(req: NextRequest) {
   // 先把当前内存桶刷入 DB，确保视图实时
   httpMetrics.flush();
 
-  const { range, ms, sinceIso } = parseRangeMs(req.nextUrl.searchParams.get("range"), "24h");
-  const db = getDb();
+  const params = req.nextUrl.searchParams;
+  const { range, ms, sinceIso, untilIso } = parseTimeWindow(params, "24h");
+  const exportFmt = params.get("export");
+  const db = getObsDb();
 
   const rows = db
     .prepare(
       `SELECT bucket_at, route_template, method, status_class,
               request_count, error_count, duration_sum_ms, histogram_json
        FROM obs_http_metric_buckets
-       WHERE bucket_at >= ?
+       WHERE bucket_at >= ? AND bucket_at <= ?
        ORDER BY bucket_at ASC`
     )
-    .all(sinceIso) as Array<{
+    .all(sinceIso, untilIso) as Array<{
     bucket_at: string;
     route_template: string;
     method: string;
@@ -103,7 +113,7 @@ export async function GET(req: NextRequest) {
   }
 
   const merged = mergeHistograms(allHists);
-  const routes = Array.from(routeMap.values())
+  const allRoutes = Array.from(routeMap.values())
     .map((a) => {
       const m = mergeHistograms(a.hists);
       return {
@@ -117,33 +127,80 @@ export async function GET(req: NextRequest) {
         p95Ms: computeQuantile(m, 0.95),
       };
     })
-    .sort((a, b) => b.requests - a.requests)
-    .slice(0, 20);
+    .sort((a, b) => b.requests - a.requests);
 
-  return opsJson(
-    {
-      range,
-      windowStart: sinceIso,
-      windowEnd: new Date().toISOString(),
-      totalRequests,
-      errors5xx,
-      errors4xx,
-      errorRate5xx:
-        totalRequests > 0 ? Math.round((errors5xx / totalRequests) * 10000) / 100 : null,
-      qpsAverage: Math.round((totalRequests / Math.max(ms / 1000, 1)) * 1000) / 1000,
-      avgMs: totalRequests > 0 ? Math.round((totalDuration / totalRequests) * 10) / 10 : null,
-      latencyMs: {
-        p50: computeQuantile(merged, 0.5),
-        p95: computeQuantile(merged, 0.95),
-        p99: computeQuantile(merged, 0.99),
-      },
-      statusBreakdown,
-      routes,
+  const summary = {
+    range,
+    windowStart: sinceIso,
+    windowEnd: untilIso,
+    totalRequests,
+    errors5xx,
+    errors4xx,
+    errorRate5xx:
+      totalRequests > 0 ? Math.round((errors5xx / totalRequests) * 10000) / 100 : null,
+    qpsAverage: Math.round((totalRequests / Math.max(ms / 1000, 1)) * 1000) / 1000,
+    avgMs: totalRequests > 0 ? Math.round((totalDuration / totalRequests) * 10) / 10 : null,
+    latencyMs: {
+      p50: computeQuantile(merged, 0.5),
+      p95: computeQuantile(merged, 0.95),
+      p99: computeQuantile(merged, 0.99),
     },
-    {
-      dataAsOf: latestBucketAt,
-      source: "http_metric_buckets",
-      stale: false,
+    statusBreakdown,
+    routes: exportFmt ? allRoutes : allRoutes.slice(0, 20),
+  };
+
+  if (exportFmt === "csv" || exportFmt === "json") {
+    const tag = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    logAdmin(
+      guard.session,
+      "ops.requests.export",
+      null,
+      `导出 API 请求分析 ${exportFmt.toUpperCase()}（区间 ${range}，${allRoutes.length} 条路由）`,
+      getClientIp(req)
+    );
+    if (exportFmt === "json") {
+      return new NextResponse(
+        JSON.stringify({ exportedAt: new Date().toISOString(), ...summary }, null, 2),
+        {
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Disposition": `attachment; filename="ops-requests-${range}-${tag}.json"`,
+            "Cache-Control": "no-store",
+          },
+        }
+      );
     }
-  );
+    const lines = [
+      ["方法", "路由模板", "请求数", "5xx", "4xx", "5xx错误率(%)", "平均耗时(ms)", "P95(ms)"]
+        .map(csvCell)
+        .join(","),
+      ...allRoutes.map((r) =>
+        [
+          r.method,
+          r.route,
+          r.requests,
+          r.errors5xx,
+          r.errors4xx,
+          r.errorRate5xx,
+          r.avgMs ?? "",
+          r.p95Ms ?? "",
+        ]
+          .map(csvCell)
+          .join(",")
+      ),
+    ];
+    return new NextResponse("\uFEFF" + lines.join("\r\n"), {
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="ops-requests-${range}-${tag}.csv"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  return opsJson(summary, {
+    dataAsOf: latestBucketAt,
+    source: "http_metric_buckets",
+    stale: false,
+  });
 }

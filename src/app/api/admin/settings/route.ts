@@ -5,6 +5,11 @@ import { getSettings, updateSettings } from "@/lib/settings";
 import { SETTING_DEFAULTS } from "@/lib/site-defaults";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
+import {
+  getSamplingIntervalSec,
+  reloadObservabilityCollectorSchedule,
+  syncHighFreqGuard,
+} from "@/lib/observability/collector";
 
 // 不应回传给前端的敏感字段：返回占位符，表示"已设置"但不泄露内容
 const SECRET_KEYS = ["smtp_pass", "issue_api_secret", "bark_device_key"] as const;
@@ -99,6 +104,10 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  if ("obs_sampling_interval_sec" in patch) {
+    syncHighFreqGuard(getSamplingIntervalSec());
+    reloadObservabilityCollectorSchedule();
+  }
 
   revalidatePath("/", "layout");
   revalidatePath("/sitemap.xml");
@@ -141,6 +150,10 @@ export async function PUT(req: NextRequest) {
   const n = updateSettings(patch);
   if (n === 0) {
     return NextResponse.json({ error: "没有可更新的设置项" }, { status: 400 });
+  }
+  if ("obs_sampling_interval_sec" in patch) {
+    syncHighFreqGuard(getSamplingIntervalSec());
+    reloadObservabilityCollectorSchedule();
   }
 
   // 站点设置影响 Header/Footer/sitemap/robots 等被 ISR 缓存的壳，主动失效。

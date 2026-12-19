@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { OBS_CONFIG } from "./config";
 import { logger } from "./logger";
 
@@ -120,7 +120,7 @@ export async function runJob(
   const startedAt = new Date(startedMs).toISOString();
 
   try {
-    const db = getDb();
+    const db = getObsDb();
     db.prepare(`
       INSERT INTO obs_job_heartbeats (
         job_key, instance_id, last_status, last_started_at,
@@ -197,7 +197,7 @@ export async function runJob(
     const status = errorCode === "JOB_TIMEOUT" ? "timeout" : "failed";
 
     try {
-      const db = getDb();
+      const db = getObsDb();
       db.prepare(`
         UPDATE obs_job_heartbeats
         SET last_status = ?,
@@ -258,7 +258,7 @@ export async function runJob(
 
 export function listHeartbeats(): EvaluatedHeartbeat[] {
   try {
-    const rows = getDb()
+    const rows = getObsDb()
       .prepare(
         `SELECT * FROM obs_job_heartbeats ORDER BY updated_at DESC`
       )

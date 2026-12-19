@@ -64,10 +64,12 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   bark_device_key: "",
   // 可信反向代理 IP/前缀列表（英文逗号分隔；留空时保持原有 XFF 最右段策略）
   trusted_proxies: "",
-  // 可观测性保留天数
+  // 可观测性保留天数与采集频率
+  obs_sampling_interval_sec: "60",
+  obs_high_freq_until: "",
   obs_system_logs_days: "14",
   obs_login_audit_days: "180",
-  obs_metrics_days: "14",
+  obs_metrics_days: "30",
   obs_alerts_days: "90",
   // 自动在线备份与每日外链巡检
   auto_backup_enabled: "true",
@@ -290,6 +292,26 @@ export const SETTING_FIELDS: Array<{
     key: "trusted_proxies",
     label: "可信反向代理网段/IP",
     hint: "英文逗号分隔（如 127.0.0.1,10.0.0.0/8,172.16.0.0/12）。配置后仅信任列表内的代理透传头",
+    group: "监控与告警",
+  },
+  {
+    key: "obs_sampling_interval_sec",
+    label: "运行监控采集间隔",
+    type: "select",
+    options: [
+      { value: "15", label: "每 15 秒（高精细）" },
+      { value: "30", label: "每 30 秒" },
+      { value: "60", label: "每 1 分钟（默认）" },
+      { value: "300", label: "每 5 分钟（省空间）" },
+      { value: "600", label: "每 10 分钟（超省空间）" },
+    ],
+    hint: "控制后台采集 Node/容器/SQLite 运行指标的频率，保存后立即热生效，无需重启",
+    group: "监控与告警",
+  },
+  {
+    key: "obs_metrics_days",
+    label: "监控图表指标保留天数",
+    hint: "默认 30 天（支持 3～365 天）。长期保留建议将采集间隔调大至 5 分钟以减少数据库占用",
     group: "监控与告警",
   },
   {

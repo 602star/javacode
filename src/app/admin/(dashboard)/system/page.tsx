@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import SystemStatus from "@/components/admin/SystemStatus";
-import MaintenancePanel from "@/components/admin/MaintenancePanel";
 
 export const metadata = { title: "系统状态 - 管理后台" };
 
@@ -14,7 +13,6 @@ export default async function SystemPage() {
   return (
     <div>
       <SystemStatus />
-      <MaintenancePanel />
     </div>
   );
 }

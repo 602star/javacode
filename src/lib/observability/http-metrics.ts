@@ -1,4 +1,4 @@
-import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { OBS_CONFIG } from "./config";
 
 /**
@@ -141,7 +141,7 @@ class HttpMetricsBuffer {
     // 4xx/5xx 或慢请求（>1000ms）记录访问错误/慢请求明细
     if (opts.status >= 400 || opts.durationMs >= 1000) {
       try {
-        getDb()
+        getObsDb()
           .prepare(
             `INSERT INTO obs_http_error_events (
               occurred_at, request_id, method, route_template, path,
@@ -174,7 +174,7 @@ class HttpMetricsBuffer {
     this.buckets.clear();
 
     try {
-      const db = getDb();
+      const db = getObsDb();
       const selectExisting = db.prepare(`
         SELECT request_count, error_count, duration_sum_ms, histogram_json
         FROM obs_http_metric_buckets

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { requireSuper } from "@/lib/auth";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
@@ -29,7 +29,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "无效的规则 ID" }, { status: 400 });
   }
 
-  const db = getDb();
+  const db = getObsDb();
   const existing = db
     .prepare(`SELECT * FROM obs_alert_rules WHERE id = ?`)
     .get(ruleId) as { id: number; rule_key: string; name: string } | undefined;

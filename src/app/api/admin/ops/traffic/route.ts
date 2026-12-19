@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { requireSuper } from "@/lib/auth";
 import {
   COUNTRY_LABELS,
@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   if ("error" in guard) return guard.error;
 
   const { range, sinceIso } = parseRangeMs(req.nextUrl.searchParams.get("range"), "24h");
-  const db = getDb();
+  const db = getObsDb();
 
   // PV 与会话数
   const sumRow = db

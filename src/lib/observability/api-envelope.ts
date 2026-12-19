@@ -52,6 +52,9 @@ export function parseRangeMs(raw: string | null, fallback = "24h"): {
     "24h": 24 * 3600 * 1000,
     "7d": 7 * 86400 * 1000,
     "30d": 30 * 86400 * 1000,
+    "90d": 90 * 86400 * 1000,
+    "180d": 180 * 86400 * 1000,
+    "365d": 365 * 86400 * 1000,
   };
   const key = raw && raw in map ? raw : fallback;
   const ms = map[key];
@@ -59,5 +62,43 @@ export function parseRangeMs(raw: string | null, fallback = "24h"): {
     range: key,
     ms,
     sinceIso: new Date(Date.now() - ms).toISOString(),
+  };
+}
+
+/** 支持预设区间（15m~365d）或自定义 from/to 时间区间 */
+export function parseTimeWindow(
+  params: URLSearchParams,
+  fallback = "24h"
+): {
+  range: string;
+  ms: number;
+  sinceIso: string;
+  untilIso: string;
+  isCustom: boolean;
+} {
+  const rawFrom = params.get("from");
+  const rawTo = params.get("to");
+  if (rawFrom) {
+    const fromMs = Date.parse(rawFrom);
+    const toMs = rawTo ? Date.parse(rawTo) : Date.now();
+    if (Number.isFinite(fromMs) && Number.isFinite(toMs) && toMs > fromMs) {
+      // 最长限制 366 天防止极端查询
+      const clampedFrom = Math.max(fromMs, toMs - 366 * 86400 * 1000);
+      return {
+        range: "custom",
+        ms: Math.max(toMs - clampedFrom, 60 * 1000),
+        sinceIso: new Date(clampedFrom).toISOString(),
+        untilIso: new Date(toMs).toISOString(),
+        isCustom: true,
+      };
+    }
+  }
+  const preset = parseRangeMs(params.get("range"), fallback);
+  return {
+    range: preset.range,
+    ms: preset.ms,
+    sinceIso: preset.sinceIso,
+    untilIso: new Date().toISOString(),
+    isCustom: false,
   };
 }

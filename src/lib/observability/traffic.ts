@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { getSessionSecret } from "@/lib/secret";
 import { normalizeRoute } from "./http-metrics";
 
@@ -112,7 +112,7 @@ export function recordTrafficPageView(opts: {
   const visitorHash = deriveVisitorHash(identitySeed);
 
   try {
-    const db = getDb();
+    const db = getObsDb();
     const prev = db
       .prepare(`SELECT last_seen_at, last_session_at FROM obs_visitor_seen WHERE visitor_hash = ?`)
       .get(visitorHash) as { last_seen_at: string; last_session_at: string } | undefined;

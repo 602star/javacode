@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { getDb } from "@/lib/db";
+import { getObsDb } from "@/lib/obs-db";
 import { requireSuper } from "@/lib/auth";
 import { logSink } from "@/lib/observability/log-sink";
 import { opsJson } from "@/lib/observability/api-envelope";
@@ -35,7 +36,7 @@ export async function GET(req: NextRequest) {
   const from = (sp.get("from") ?? "").trim();
   const to = (sp.get("to") ?? "").trim();
 
-  const db = getDb();
+  const db = type === "operations" ? getDb() : getObsDb();
   const args: (string | number)[] = [];
   let where = "WHERE 1=1";
 
