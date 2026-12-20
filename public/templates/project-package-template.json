@@ -12,7 +12,7 @@
     "5. features 按端分组，如 { group: '微信小程序 · 用户端', desc: '可选说明', items: ['功能点1', '功能点2'] }。",
     "6. difficulty 只能取「入门」「进阶」「高级」三者之一。",
     "7. status 取 published（已发布）或 draft（草稿）；新导入建议 published。",
-    "8. cover / gallery 用站内相对路径（/covers/xxx.png）或 http(s) 地址；gallery 最多 20 张。",
+    "8. cover 用图片。gallery 可按顺序混排图片和多段视频，合计最多 20 项。路径用站内相对路径或 http(s) 直链。videoId 单独指定一段主视频，可复用相册视频。",
     "9. delivery 整块可选：支持多站内托管文件 files（[{ label, path, size }]）与多网盘外链 links（[{ label, url, code, note }]）；没有交付物就整块省略。",
     "10. purchaseUrl（发卡/购买直达链接）与 sortOrder（置顶权重，越大越靠前）均可选。",
     "11. 不要写 views 字段——浏览量是线上运行数据，不属于模板。",

@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 import { fmtBytes, uploadMedia } from "@/lib/media-upload-client";
+import ZipImportGuide from "./ZipImportGuide";
 
 type Issue = { path: string; message: string; level: "error" | "warning" };
 
@@ -234,6 +235,7 @@ export default function ImportExportPanel({ onImported }: { onImported: () => vo
           不会修改任何已有项目。分类与标签缺失时会自动补建。
         </p>
 
+        <ZipImportGuide />
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <input
             ref={fileRef}

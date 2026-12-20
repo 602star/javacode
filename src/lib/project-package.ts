@@ -334,7 +334,7 @@ export function validateProjectPackage(raw: unknown): ValidateResult {
         if (!ref && g) {
           issues.push({
             path: `${at}.gallery[${j}]`,
-            message: "不是合法图片路径，已忽略",
+            message: "不是合法的相册图片或视频路径，已忽略",
             level: "warning",
           });
         }
@@ -345,7 +345,7 @@ export function validateProjectPackage(raw: unknown): ValidateResult {
     if (galleryRaw.length > 20) {
       issues.push({
         path: `${at}.gallery`,
-        message: `相册最多 20 张，超出部分已丢弃`,
+        message: `相册图片和视频合计最多 20 项，超出部分已丢弃`,
         level: "warning",
       });
     }
