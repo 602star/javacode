@@ -8,7 +8,7 @@ import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { logAdmin, logAnonymous } from "@/lib/admin-log";
 import { generateRequestId } from "@/lib/observability/config";
 import { recordLoginEvent } from "@/lib/observability/login-audit";
-import { httpMetrics } from "@/lib/observability/http-metrics";
+import { noteAccess } from "@/lib/observability/request-context";
 import { ADMIN_GATE_COOKIE, getAdminSafePath, verifyAdminGateToken } from "@/lib/admin-gate";
 import { verifyCaptcha } from "@/lib/captcha";
 
@@ -21,7 +21,6 @@ const checkRate = createGuardedLimiter({
 });
 
 export async function POST(req: NextRequest) {
-  const started = Date.now();
   const requestId = req.headers.get("x-request-id") || generateRequestId();
   const ip = getClientIp(req);
   const ua = req.headers.get("user-agent");
@@ -33,17 +32,7 @@ export async function POST(req: NextRequest) {
   }
 
   const finish = (status: number, body: Record<string, unknown>, errorCode?: string) => {
-    httpMetrics.record({
-      method: "POST",
-      path: "/api/admin/login",
-      status,
-      durationMs: Date.now() - started,
-      requestId,
-      ip,
-      userAgent: ua,
-      errorCode: errorCode ?? null,
-      message: typeof body.error === "string" ? body.error : null,
-    });
+    noteAccess(requestId, { errorCode, message: typeof body.error === "string" ? body.error : undefined });
     return NextResponse.json(body, {
       status,
       headers: { "X-Request-Id": requestId },

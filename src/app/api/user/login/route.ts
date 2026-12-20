@@ -8,7 +8,7 @@ import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { isIpBlocked } from "@/lib/ip-block";
 import { generateRequestId } from "@/lib/observability/config";
 import { recordLoginEvent } from "@/lib/observability/login-audit";
-import { httpMetrics } from "@/lib/observability/http-metrics";
+import { noteAccess } from "@/lib/observability/request-context";
 import { verifyCaptcha } from "@/lib/captcha";
 
 // 防撞库：同 IP 每分钟最多 8 次登录尝试
@@ -19,7 +19,6 @@ const checkRate = createGuardedLimiter({
 });
 
 export async function POST(req: NextRequest) {
-  const started = Date.now();
   const requestId = req.headers.get("x-request-id") || generateRequestId();
   const ip = getClientIp(req);
   const ua = req.headers.get("user-agent");
@@ -30,18 +29,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const track = (status: number, errorCode?: string, message?: string) => {
-    httpMetrics.record({
-      method: "POST",
-      path: "/api/user/login",
-      status,
-      durationMs: Date.now() - started,
-      requestId,
-      ip,
-      userAgent: ua,
-      errorCode: errorCode ?? null,
-      message: message ?? null,
-    });
+  const track = (errorCode: string, message: string) => {
+    noteAccess(requestId, { errorCode, message });
   };
 
   const rl = checkRate(ip);
@@ -56,7 +45,7 @@ export async function POST(req: NextRequest) {
       requestId,
     });
     const msg = `尝试次数过多，请 ${rl.retryAfterSec} 秒后再试`;
-    track(429, "RATE_LIMITED", msg);
+    track("RATE_LIMITED", msg);
     return NextResponse.json({ error: msg }, { status: 429, headers: { "X-Request-Id": requestId } });
   }
 
@@ -69,7 +58,7 @@ export async function POST(req: NextRequest) {
   try {
     body = await req.json();
   } catch {
-    track(400, "INVALID_PAYLOAD", "请求格式错误");
+    track("INVALID_PAYLOAD", "请求格式错误");
     return NextResponse.json({ error: "请求格式错误" }, { status: 400, headers: { "X-Request-Id": requestId } });
   }
 
@@ -85,7 +74,7 @@ export async function POST(req: NextRequest) {
       userAgent: ua,
       requestId,
     });
-    track(400, "CAPTCHA_INVALID", cap.error);
+    track("CAPTCHA_INVALID", cap.error);
     return NextResponse.json({ error: cap.error }, { status: 400, headers: { "X-Request-Id": requestId } });
   }
 
@@ -101,7 +90,7 @@ export async function POST(req: NextRequest) {
       userAgent: ua,
       requestId,
     });
-    track(401, "BAD_CREDENTIALS", "邮箱或密码不正确");
+    track("BAD_CREDENTIALS", "邮箱或密码不正确");
     return NextResponse.json(
       { error: "邮箱或密码不正确" },
       { status: 401, headers: { "X-Request-Id": requestId } }
@@ -123,7 +112,6 @@ export async function POST(req: NextRequest) {
     userAgent: ua,
     requestId,
   });
-  track(200);
 
   const res = NextResponse.json(
     {

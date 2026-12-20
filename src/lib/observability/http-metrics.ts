@@ -6,7 +6,7 @@ import { OBS_CONFIG } from "./config";
  *
  * - 内存按分钟聚合，定时刷盘到 obs_http_metric_buckets（禁止每请求写库）；
  * - 固定上界直方图支持多桶合并后准确估算 P50 / P95 / P99（绝不把分钟 P95 求平均）；
- * - 4xx / 5xx 错误请求按需写入 obs_http_error_events 供访问日志检索与 requestId 关联。
+ * - 请求明细由 access.ts 独立批量写入。
  */
 
 const BOUNDS = OBS_CONFIG.histogramBoundsMs;
@@ -119,6 +119,7 @@ class HttpMetricsBuffer {
     const statusClass = statusClassOf(opts.status);
     const key = `${bucketAt}|${routeTemplate}|${method}|${statusClass}`;
 
+    if (this.buckets.size >= 5000) this.flush();
     let b = this.buckets.get(key);
     if (!b) {
       b = {
@@ -138,33 +139,6 @@ class HttpMetricsBuffer {
     b.durationSumMs += Math.max(0, opts.durationMs);
     b.histogram[histogramIndex(opts.durationMs)] += 1;
 
-    // 4xx/5xx 或慢请求（>1000ms）记录访问错误/慢请求明细
-    if (opts.status >= 400 || opts.durationMs >= 1000) {
-      try {
-        getObsDb()
-          .prepare(
-            `INSERT INTO obs_http_error_events (
-              occurred_at, request_id, method, route_template, path,
-              status, duration_ms, ip, user_agent, error_code, message
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .run(
-            new Date().toISOString(),
-            opts.requestId ?? null,
-            method,
-            routeTemplate,
-            opts.path.slice(0, 400),
-            opts.status,
-            Math.round(opts.durationMs * 10) / 10,
-            opts.ip && opts.ip !== "unknown" ? opts.ip.slice(0, 64) : null,
-            opts.userAgent ? opts.userAgent.slice(0, 240) : null,
-            opts.errorCode ?? null,
-            opts.message ? opts.message.slice(0, 500) : null
-          );
-      } catch {
-        // 不影响业务响应
-      }
-    }
   }
 
   /** 将内存桶累加 upsert 到 SQLite（累加而非覆盖，安全应对并发刷新） */

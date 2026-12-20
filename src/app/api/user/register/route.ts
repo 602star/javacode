@@ -1,3 +1,4 @@
+import { noteAccess } from "@/lib/observability/request-context";
 import { NextRequest, NextResponse } from "next/server";
 import { createUser, touchUserLogin } from "@/lib/users";
 import { claimGrantsFromCookies } from "@/lib/grants";
@@ -65,6 +66,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: result.error }, { status: 400 });
   }
 
+  noteAccess(req.headers.get("x-request-id"), { action: "register" });
   const user = result.user;
   touchUserLogin(user.id);
   const claimedGrants = claimGrantsFromCookies(user.id, req.cookies.getAll());

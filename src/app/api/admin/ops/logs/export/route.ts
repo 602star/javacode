@@ -1,3 +1,4 @@
+import { accessQuery } from "@/lib/observability/access-query";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getObsDb } from "@/lib/obs-db";
@@ -65,38 +66,9 @@ export async function GET(req: NextRequest) {
         .join(",")
     );
   } else if (type === "access") {
-    if (requestId) {
-      where += " AND request_id = ?";
-      args.push(requestId);
-    }
-    if (statusFilter === "5xx") {
-      where += " AND status >= 500";
-    } else if (statusFilter === "4xx") {
-      where += " AND status >= 400 AND status < 500";
-    } else if (statusFilter === "slow") {
-      where += " AND duration_ms >= 1000";
-    }
-    if (q) {
-      where += " AND (route_template LIKE ? OR path LIKE ? OR message LIKE ? OR request_id LIKE ? OR ip LIKE ?)";
-      args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
-    }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
-      where += " AND occurred_at >= ?";
-      args.push(`${from}T00:00:00.000Z`);
-    }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-      where += " AND occurred_at <= ?";
-      args.push(`${to}T23:59:59.999Z`);
-    }
-    headers = ["时间(UTC)", "方法", "路由模板", "状态码", "耗时(ms)", "IP", "RequestID", "消息"];
-    const rows = db
-      .prepare(`SELECT occurred_at, method, route_template, status, duration_ms, ip, request_id, message FROM obs_http_error_events ${where} ORDER BY id DESC LIMIT ?`)
-      .all(...args, MAX_EXPORT) as Array<Record<string, unknown>>;
-    lines = rows.map((r) =>
-      [r.occurred_at, r.method, r.route_template, r.status, r.duration_ms, r.ip, r.request_id, r.message]
-        .map(safeCsvCell)
-        .join(",")
-    );
+    const {rows}=accessQuery(sp,MAX_EXPORT,0,true);
+    headers=["时间(UTC)","方法","路径","状态码","耗时(ms)","IP","地区","来源","设备","浏览器","系统","RequestID","消息"];
+    lines=rows.map(r=>[r.occurred_at,r.method,r.path,r.status,r.duration_ms,r.ip,r.region,r.source,r.device,r.browser,r.os,r.request_id,r.message].map(safeCsvCell).join(","));
   } else if (type === "login") {
     if (result && ["success", "failure", "blocked"].includes(result)) {
       where += " AND result = ?";

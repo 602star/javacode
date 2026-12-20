@@ -1,3 +1,4 @@
+import { noteAccess } from "@/lib/observability/request-context";
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getDb } from "@/lib/db";
@@ -477,6 +478,7 @@ export async function POST(req: NextRequest) {
         ? `（另有 ${skippedBundleIds.length} 个项目已下架或暂未配置交付，如有疑问请联系客服）`
         : "";
 
+    noteAccess(req.headers.get("x-request-id"), { action: "redeem", projects: bundleItems.map(item => item.projectId) });
     return NextResponse.json({
       ok: true,
       isBundle: true,
@@ -682,6 +684,7 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  noteAccess(req.headers.get("x-request-id"), { action: "redeem", projects: [row.project_id] });
   return NextResponse.json({
     ok: true,
     message:

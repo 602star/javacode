@@ -112,6 +112,10 @@ function isIpInRule(ip: string, rule: string): boolean {
   return false;
 }
 
+export function isTrustedPeer(ip: string) {
+  return getTrustedProxies().some(rule => isIpInRule(ip, rule));
+}
+
 function getTrustedProxies(): string[] {
   const raw = process.env.TRUSTED_PROXIES ?? "";
   return raw
@@ -128,7 +132,7 @@ function getTrustedProxies(): string[] {
  * - 未配置时，取 X-Forwarded-For 最右段（单层反代追加的真实对端地址），
  *   忽略客户端可能伪造的左侧段。
  */
-export function getClientIp(req: NextRequest): string {
+export function getClientIp(req: Pick<NextRequest, "headers">): string {
   const trusted = getTrustedProxies();
   const fwd = req.headers.get("x-forwarded-for");
   if (fwd) {

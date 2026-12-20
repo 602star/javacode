@@ -22,6 +22,13 @@ import { isSecureRequest } from "@/lib/cookie-secure";
 const SECRET_KEYS = ["smtp_pass", "issue_api_secret", "bark_device_key"] as const;
 const SECRET_PLACEHOLDER = "__SET__";
 
+function invalidRetention(patch: Record<string, unknown>) {
+  return Object.entries(patch).some(([key, value]) =>
+    /^obs_(access|errors|visits|minute|hour|day)_days$/.test(key) &&
+    (!/^\d+$/.test(String(value)) || Number(value) < 1 || Number(value) > 365)
+  );
+}
+
 function maskSecrets(s: Record<string, string>): Record<string, string> {
   const out = { ...s };
   for (const k of SECRET_KEYS) {
@@ -104,6 +111,9 @@ export async function POST(req: NextRequest) {
     patch[k] = str;
   }
 
+  if (invalidRetention(patch)) {
+    return NextResponse.json({error:"访问数据保留天数须为 1～365 的整数"},{status:400});
+  }
   const n = updateSettings(patch);
   if (n === 0) {
     return NextResponse.json(
@@ -154,6 +164,9 @@ export async function PUT(req: NextRequest) {
     if (patch[k] === SECRET_PLACEHOLDER) delete patch[k];
   }
 
+  if (invalidRetention(patch)) {
+    return NextResponse.json({error:"访问数据保留天数须为 1～365 的整数"},{status:400});
+  }
   const n = updateSettings(patch);
   if (n === 0) {
     return NextResponse.json({ error: "没有可更新的设置项" }, { status: 400 });

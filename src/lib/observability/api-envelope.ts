@@ -56,7 +56,7 @@ export function parseRangeMs(raw: string | null, fallback = "24h"): {
     "180d": 180 * 86400 * 1000,
     "365d": 365 * 86400 * 1000,
   };
-  const key = raw && raw in map ? raw : fallback;
+  const key = raw && Object.hasOwn(map, raw) ? raw : fallback;
   const ms = map[key];
   return {
     range: key,

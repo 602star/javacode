@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { contexts } from "@/lib/observability/request-context";
+import { safePath, sourceHost } from "@/lib/observability/audience";
 import { getDb } from "@/lib/db";
 import { createGuardedLimiter, getClientIp } from "@/lib/rate-limit";
 import { getUserSession } from "@/lib/user-auth";
-import {
-  extractCountryCode,
-  isBotUserAgent,
-  recordTrafficPageView,
-} from "@/lib/observability/traffic";
+import { recordAction, recordTrafficPageView } from "@/lib/observability/traffic";
 
 // 埋点限流：单 IP + 全站兜底，避免脚本轮换假 IP 刷爆数据库
 const checkRate = createGuardedLimiter({
@@ -23,6 +21,8 @@ export async function POST(req: NextRequest) {
   }
 
   let body: {
+    kind?: string;
+    referrer?: string;
     path?: string;
     title?: string;
     visitorKey?: string;
@@ -34,11 +34,19 @@ export async function POST(req: NextRequest) {
     body = {};
   }
 
-  const rawPath = String(body.path ?? "").split("?")[0].slice(0, 500);
+  if (!body || req.headers.get("dnt") === "1") return NextResponse.json({ ok: true, skipped: true });
+  const requestId = req.headers.get("x-request-id") || "";
+  if (body.kind === "bundle") {
+    if (typeof body.visitorKey === "string")
+      recordAction({ visitorKey: body.visitorKey, kind: "bundle", project: null, requestId });
+    return NextResponse.json({ ok: true });
+  }
+  const rawPath = safePath(String(body.path ?? ""));
   const path = rawPath || "/";
 
   // 只统计前台页面，后台/接口/资源不记录
   if (
+    !path.startsWith("/") ||
     path.startsWith("/admin") ||
     path.startsWith("/api") ||
     path.startsWith("/_next") ||
@@ -49,7 +57,7 @@ export async function POST(req: NextRequest) {
 
   const title = String(body.title ?? "").slice(0, 200) || null;
   const ua = (req.headers.get("user-agent") || "").slice(0, 300) || null;
-  const countryCode = extractCountryCode(req.headers);
+  const region = contexts.get(requestId)?.region ?? "未知";
 
   let userId: number | null = null;
   try {
@@ -67,16 +75,16 @@ export async function POST(req: NextRequest) {
     userId,
     ip,
     userAgent: ua,
-    countryCode,
+    region,
+    requestId,
+    source: sourceHost(body.referrer, req.headers.get("host") || ""),
   });
 
   // 兼容旧仪表盘 page_views（仅非 Bot 才写入，不写原始 IP 以满足隐私最小化）
-  if (trackRes.recorded || !isBotUserAgent(ua)) {
+  if (trackRes.recorded) {
     try {
       getDb()
-        .prepare(
-          "INSERT INTO page_views (path, title, ip, user_agent) VALUES (?, ?, NULL, ?)"
-        )
+        .prepare("INSERT INTO page_views (path, title, ip, user_agent) VALUES (?, ?, NULL, ?)")
         .run(path, title, ua);
     } catch {
       // 埋点失败不影响页面

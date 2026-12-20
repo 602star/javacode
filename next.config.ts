@@ -10,7 +10,8 @@ const nextConfig: NextConfig = {
     "*.local",
   ],
   // 原生模块不参与打包，运行时从 node_modules 加载
-  serverExternalPackages: ["better-sqlite3"],
+  serverExternalPackages: ["better-sqlite3", "ip2region"],
+  outputFileTracingIncludes: { "/*": ["./node_modules/ip2region/data/**", "./node_modules/ip2region/dist/cjs/**"] },
   // 独立产物：部署时无需带完整 node_modules，显著减小体积
   output: "standalone",
   // 不要把本地数据库、交付文件及源码/运维脚本打进产物：

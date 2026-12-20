@@ -8,6 +8,8 @@ export async function register() {
     const { startObservabilityCollector } = await import(
       "@/lib/observability/collector"
     );
+    const { observeHttp } = await import("@/lib/observability/access");
+    observeHttp();
     startObservabilityCollector();
   }
 }
@@ -19,10 +21,9 @@ export const onRequestError: Instrumentation.onRequestError = async (
 ) => {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   try {
-    const [{ logger }, { httpMetrics }, { generateRequestId }] =
+    const [{ logger }, { generateRequestId }] =
       await Promise.all([
         import("@/lib/observability/logger"),
-        import("@/lib/observability/http-metrics"),
         import("@/lib/observability/config"),
       ]);
 
@@ -36,14 +37,14 @@ export const onRequestError: Instrumentation.onRequestError = async (
         ? String((err as { digest?: unknown }).digest)
         : undefined;
 
-    logger.error(`服务端请求异常: ${request.method} ${request.path}`, {
+    logger.error(`服务端请求异常: ${request.method} ${context.routePath}`, {
       component: "next-server",
       eventType: "http.unhandled_error",
       requestId,
       error: err,
       extra: {
         method: request.method,
-        path: request.path,
+        path: context.routePath,
         routePath: context.routePath,
         routeType: context.routeType,
         renderSource: context.renderSource,
@@ -51,15 +52,6 @@ export const onRequestError: Instrumentation.onRequestError = async (
       },
     });
 
-    httpMetrics.record({
-      method: request.method || "GET",
-      path: request.path || context.routePath || "/",
-      status: 500,
-      durationMs: 0,
-      requestId,
-      errorCode: digest || "UNHANDLED_SERVER_ERROR",
-      message: err instanceof Error ? err.message : String(err),
-    });
   } catch {
     // 观测代码绝不反噬主请求
   }

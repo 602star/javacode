@@ -1,3 +1,4 @@
+import { noteAccess } from "@/lib/observability/request-context";
 import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
 import path from "node:path";
@@ -487,6 +488,7 @@ export async function GET(
         nodeStream.once("close", freeSlot);
         nodeStream.once("error", freeSlot);
         const stream = Readable.toWeb(nodeStream) as unknown as ReadableStream;
+        noteAccess(req.headers.get("x-request-id"), { action: "partial", projects: [grant.project_id] });
         return new NextResponse(stream, {
           status: 206,
           headers: {
@@ -506,6 +508,7 @@ export async function GET(
       nodeStream.once("close", freeSlot);
       nodeStream.once("error", freeSlot);
       const stream = Readable.toWeb(nodeStream) as unknown as ReadableStream;
+      noteAccess(req.headers.get("x-request-id"), { action: "download", projects: [grant.project_id] });
       return new NextResponse(stream, {
         status: 200,
         headers: {
@@ -550,6 +553,7 @@ export async function GET(
       channel: "link",
       itemLabel: selectedLink.label,
     });
+    noteAccess(req.headers.get("x-request-id"), { action: "redirect", projects: [grant.project_id] });
     return NextResponse.redirect(selectedLink.url, {
       status: 302,
       headers: { "Cache-Control": "private, no-store" },

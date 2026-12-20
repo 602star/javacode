@@ -1,3 +1,4 @@
+import { accessQuery } from "@/lib/observability/access-query";
 import { NextRequest } from "next/server";
 import { getDb } from "@/lib/db";
 import { getObsDb } from "@/lib/obs-db";
@@ -46,6 +47,7 @@ export async function GET(req: NextRequest) {
   }
 
   let rows: Record<string, unknown>[] = [];
+  let summary:Record<string,number>|null=null;
   let total = 0;
 
   if (type === "system") {
@@ -78,37 +80,10 @@ export async function GET(req: NextRequest) {
       .prepare(`SELECT * FROM obs_system_logs ${where} ORDER BY id DESC LIMIT ?`)
       .all(...args, limit) as Record<string, unknown>[];
   } else if (type === "access") {
-    if (requestId) {
-      where += " AND request_id = ?";
-      args.push(requestId);
-    }
-    if (ip) {
-      where += " AND ip LIKE ?";
-      args.push(`%${ip}%`);
-    }
-    if (statusFilter === "5xx") {
-      where += " AND status >= 500";
-    } else if (statusFilter === "4xx") {
-      where += " AND status >= 400 AND status < 500";
-    } else if (statusFilter === "slow") {
-      where += " AND duration_ms >= 1000";
-    }
-    if (q) {
-      where += " AND (route_template LIKE ? OR path LIKE ? OR message LIKE ? OR request_id LIKE ? OR ip LIKE ?)";
-      args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
-    }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
-      where += " AND occurred_at >= ?";
-      args.push(`${from}T00:00:00.000Z`);
-    }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-      where += " AND occurred_at <= ?";
-      args.push(`${to}T23:59:59.999Z`);
-    }
-    total = (db.prepare(`SELECT COUNT(*) AS c FROM obs_http_error_events ${where}`).get(...args) as { c: number }).c;
-    rows = db
-      .prepare(`SELECT * FROM obs_http_error_events ${where} ORDER BY id DESC LIMIT ?`)
-      .all(...args, limit) as Record<string, unknown>[];
+    const access=accessQuery(sp,limit,cursorId);
+    rows=access.rows;
+    summary=access.summary;
+    total=summary?.total ?? 0;
   } else if (type === "login") {
     if (result && ["success", "failure", "blocked"].includes(result)) {
       where += " AND result = ?";
@@ -191,7 +166,7 @@ export async function GET(req: NextRequest) {
       type,
       rows,
       total,
-      nextCursor,
+      nextCursor, summary,
     },
     {
       dataAsOf: new Date().toISOString(),

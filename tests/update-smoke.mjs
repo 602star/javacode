@@ -128,6 +128,24 @@ try {
   } finally {
     db.close();
   }
+  // 在实际的 standalone 包中验证服务端响应采集、访客统计和访问日志关联。
+  const view = await fetch(base + "/api/track", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 Chrome/130.0" },
+    body: JSON.stringify({ path: "/project/1?token=do-not-log", visitorKey: "qa-smoke-visitor" }),
+  });
+  assert.equal(view.status, 200);
+  const rid = view.headers.get("x-request-id");
+  assert.ok(rid);
+  const access = await (await fetch(base + "/api/admin/ops/logs?type=access&requestId=" + rid, { headers: { cookie } })).json();
+  assert.equal(access.data.total, 1);
+  assert.equal(access.data.rows[0].status, 200);
+  assert.equal(access.data.rows[0].path, "/api/track");
+  const traffic = await (await fetch(base + "/api/admin/ops/traffic?range=1h", { headers: { cookie } })).json();
+  assert.equal(traffic.data.pv, 1);
+  assert.equal(traffic.data.recent[0].path, "/project/1");
+  assert.equal(traffic.data.recent[0].request_id, rid);
+
   const check = await fetch(base + "/api/admin/updates/check", { headers: { cookie } });
   assert.equal((await check.json()).canAutoUpdate, true);
   const update = { version: "1.1.0", confirm: true };

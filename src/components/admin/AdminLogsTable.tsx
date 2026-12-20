@@ -6,7 +6,7 @@ type LogTab = "system" | "access" | "login" | "operations" | "tasks";
 
 const TABS: Array<{ key: LogTab; label: string; desc: string }> = [
   { key: "system", label: "系统日志", desc: "应用 warn/error/fatal 与重要系统事件索引（脱敏后入库）" },
-  { key: "access", label: "访问日志", desc: "HTTP 4xx/5xx 错误与慢请求明细（支持按 Request ID 关联）" },
+  { key: "access", label: "访问日志", desc: "HTTP 请求明细 · IP 已脱敏 · 排除静态资源及探针" },
   { key: "login", label: "登录日志", desc: "管理员与前台用户登录成功、失败与限流拦截审计" },
   { key: "operations", label: "操作日志", desc: "后台管理数据变更与高危操作审计" },
   { key: "tasks", label: "任务日志", desc: "后台清理、备份等定时任务执行历史" },
@@ -44,8 +44,27 @@ function Badge({
   );
 }
 
-export default function AdminLogsTable() {
-  const [tab, setTab] = useState<LogTab>("operations");
+function accessParams(sp:URLSearchParams,ip:string,method:string,scope:string) {
+  if(ip) sp.set("ip",ip);
+  if(method) sp.set("method",method);
+  if(scope) sp.set("scope",scope);
+  for(const key of ["from","to"]){
+    const value=sp.get(key);
+    if(value){
+      const d=new Date(value.length===10?value+"T00:00":value);
+      if(key==="to" && value.length===10)d.setDate(d.getDate()+1);
+      if(Number.isFinite(d.getTime())) sp.set(key,d.toISOString());
+    }
+  }
+}
+export default function AdminLogsTable({initial}:{initial:Record<string,string>}) {
+  const [tab, setTab] = useState<LogTab>(initial.type==="access"?"access":"operations");
+  const [ip,setIp]=useState("");
+  const [scope,setScope]=useState("");
+  const [method,setMethod]=useState("");
+  const [summary,setSummary]=useState<Record<string,number>|null>(null);
+  const [error,setError]=useState(false);
+  const seq=useRef(0);
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
   const [total, setTotal] = useState(0);
   const [nextCursor, setNextCursor] = useState<number | null>(null);
@@ -55,13 +74,13 @@ export default function AdminLogsTable() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // 筛选输入
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(typeof initial.q==="string"?initial.q:"");
   const [level, setLevel] = useState("");
   const [result, setResult] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [requestId, setRequestId] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [requestId, setRequestId] = useState(typeof initial.requestId==="string"?initial.requestId:"");
+  const [from, setFrom] = useState(typeof initial.from==="string"?initial.from:"");
+  const [to, setTo] = useState(typeof initial.to==="string"?initial.to:"");
   const skipNextTabEffectRef = useRef(false);
 
   const fetchLogs = useCallback(
@@ -80,6 +99,7 @@ export default function AdminLogsTable() {
         to?: string;
       };
     }) => {
+      const current=++seq.current;
       const targetTab = opts?.overrideTab ?? tab;
       const f = opts?.overrideFilters;
       const targetQ = f?.q !== undefined ? f.q : q;
@@ -111,50 +131,40 @@ export default function AdminLogsTable() {
         if (targetFrom) sp.set("from", targetFrom);
         if (targetTo) sp.set("to", targetTo);
 
+        if(targetTab==="access" && !f) accessParams(sp,ip,method,scope);
         const res = await fetch(`/api/admin/ops/logs?${sp.toString()}`);
         const json = await res.json();
-        const data = json.data ?? {};
+        if(current!==seq.current)return;
+        if(!res.ok||!json.data)throw Error();
+        setError(false);
+        const data = json.data;
+        if(!isAppend) setSummary(data.summary??null);
         const list = (data.rows as Record<string, unknown>[]) || [];
         setRows((prev) => (isAppend ? [...prev, ...list] : list));
-        setTotal(Number(data.total ?? 0));
+        if(!isAppend)setTotal(Number(data.total ?? 0));
         setNextCursor(data.nextCursor ?? null);
+      } catch {
+        if(current===seq.current) setError(true);
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if(current===seq.current){setLoading(false);setLoadingMore(false);}
       }
     },
-    [tab, q, level, result, statusFilter, requestId, from, to]
+    [tab, q, level, result, statusFilter, requestId, from, to,ip,method,scope]
   );
 
   useEffect(() => {
-    if (skipNextTabEffectRef.current) {
-      skipNextTabEffectRef.current = false;
-      return;
-    }
-    let active = true;
-    (async () => {
-      try {
-        const sp = new URLSearchParams();
-        sp.set("type", tab);
-        sp.set("limit", "40");
-        const res = await fetch(`/api/admin/ops/logs?${sp.toString()}`);
-        const json = await res.json();
-        if (!active) return;
-        const data = json.data ?? {};
-        setRows((data.rows as Record<string, unknown>[]) || []);
-        setTotal(Number(data.total ?? 0));
-        setNextCursor(data.nextCursor ?? null);
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [tab]);
+    if (skipNextTabEffectRef.current) {skipNextTabEffectRef.current=false;return;}
+    void fetchLogs();
+    // 仅在切换分类时自动查询，其余筛选由按钮提交
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[tab]);
 
   function switchTab(next: LogTab) {
+    if(next===tab)return;
+    setRows([]);setTotal(0);setNextCursor(null);setSummary(null);
+    setQ("");setFrom("");setTo("");setRequestId("");
     setTab(next);
+    setIp("");setMethod("");setScope("");
     setLevel("");
     setResult("");
     setStatusFilter("");
@@ -168,6 +178,7 @@ export default function AdminLogsTable() {
 
   function handleReset() {
     setQ("");
+    setIp("");setMethod("");setScope("");
     setLevel("");
     setResult("");
     setStatusFilter("");
@@ -190,7 +201,10 @@ export default function AdminLogsTable() {
   }
 
   function jumpByRequestId(rid: string, targetTab: LogTab) {
+    setQ("");setFrom("");setTo("");
+    setRows([]);setTotal(0);setNextCursor(null);setSummary(null);
     setRequestId(rid);
+    setIp("");setMethod("");setScope("");
     setLevel("");
     setResult("");
     setStatusFilter("");
@@ -205,6 +219,7 @@ export default function AdminLogsTable() {
       overrideTab: targetTab,
       overrideReqId: rid,
       overrideFilters: {
+        q:"",from:"",to:"",
         level: "",
         result: "",
         statusFilter: "",
@@ -228,6 +243,7 @@ export default function AdminLogsTable() {
     if (requestId.trim()) sp.set("requestId", requestId.trim());
     if (from) sp.set("from", from);
     if (to) sp.set("to", to);
+    if(tab==="access")accessParams(sp,ip,method,scope);
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.href = `/api/admin/ops/logs/export?${sp.toString()}`;
   }
@@ -277,6 +293,11 @@ export default function AdminLogsTable() {
         ))}
       </div>
 
+      {error&&<p role="alert" className="mt-3 text-danger">日志加载失败，请刷新重试</p>}
+      {tab==="access"&&<div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+        {Object.entries({total:"请求总数",success:"成功 2xx",client:"错误 4xx",server:"错误 5xx",slow:"慢请求",mean:"平均 ms",p95:"P95 ms"}).map(([key,label])=>
+          <div key={key} className="rounded-xl border border-line bg-surface p-3 text-xs text-muted">{label}<div className="mt-1 text-xl font-semibold tabular-nums text-ink">{summary?.[key]??"—"}</div></div>)}
+      </div>}
       {/* 独立筛选栏 */}
       <form onSubmit={handleSearch} className="mt-4 rounded-2xl border border-line bg-surface p-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -304,7 +325,9 @@ export default function AdminLogsTable() {
           )}
           {tab === "access" && (
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${inputCls} w-full`}>
-              <option value="">全部异常/慢请求</option>
+              <option value="">全部请求</option>
+              <option value="2xx">成功 2xx</option><option value="3xx">重定向 3xx</option>
+              <option value="issues">异常 / 慢请求</option>
               <option value="5xx">仅 5xx 错误</option>
               <option value="4xx">仅 4xx 错误</option>
               <option value="slow">慢请求 (≥1000ms)</option>
@@ -353,10 +376,16 @@ export default function AdminLogsTable() {
         </div>
         {tab !== "tasks" && (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
+            {tab==="access"&&<>
+              <input className={inputCls} placeholder="IP 或网段" value={ip} onChange={e=>setIp(e.target.value)}/>
+              <select className={inputCls} value={method} onChange={e=>setMethod(e.target.value)}><option value="">所有方法</option>{["GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"].map(m=><option key={m}>{m}</option>)}</select>
+              <select className={inputCls} value={scope} onChange={e=>setScope(e.target.value)}><option value="">所有类型</option><option value="web">前台页面</option><option value="api">API 接口</option><option value="admin">后台请求</option><option value="bot">疑似爬虫</option></select>
+              <a className="text-primary" href={"/admin/analytics?"+new URLSearchParams({from,to})}>访问分析 →</a>
+            </>}
             <span>日期范围：</span>
-            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={`${inputCls} py-1 text-xs`} />
+            <input step={tab==="access"?"0.001":undefined} type={tab==="access"?"datetime-local":"date"} value={from} onChange={(e) => setFrom(e.target.value)} className={`${inputCls} py-1 text-xs`} />
             <span>至</span>
-            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={`${inputCls} py-1 text-xs`} />
+            <input step={tab==="access"?"0.001":undefined} type={tab==="access"?"datetime-local":"date"} value={to} onChange={(e) => setTo(e.target.value)} className={`${inputCls} py-1 text-xs`} />
           </div>
         )}
       </form>
@@ -468,7 +497,7 @@ export default function AdminLogsTable() {
                           <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted">{fmtTime(r.occurred_at)}</td>
                           <td className="px-4 py-2.5 font-mono text-xs text-ink">
                             <span className="mr-1.5 font-semibold text-primary">{String(r.method)}</span>
-                            {String(r.route_template)}
+                            {String(r.path)}
                           </td>
                           <td className="px-4 py-2.5">
                             <Badge
@@ -480,7 +509,7 @@ export default function AdminLogsTable() {
                             {Number(r.duration_ms ?? 0)} ms
                           </td>
                           <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-muted">
-                            {String(r.ip ?? "-")}
+                            {String(r.ip ?? "-")}<div>{String(r.region??"")}</div>
                           </td>
                           <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-muted">
                             {reqId ?? "-"}
@@ -628,9 +657,12 @@ export default function AdminLogsTable() {
             </div>
 
             <div className="mt-4 flex-1 space-y-3 overflow-y-auto text-xs">
-              <pre className="whitespace-pre-wrap break-all rounded-xl border border-line bg-bg p-3 font-mono text-ink-soft">
+              {tab==="access" ? <dl className="divide-y divide-line">
+                {Object.entries({occurred_at:"请求时间",method:"方法",path:"路径",route_template:"路由模板",status:"HTTP 状态",duration_ms:"耗时 (ms)",ip:"IP 网段",region:"地区",source:"来源",device:"设备",browser:"浏览器",os:"系统",bot:"疑似爬虫",error_code:"错误码",message:"消息"}).map(([key,label])=>
+                  <div key={key} className="flex gap-3 py-3"><dt className="w-24 shrink-0 text-muted">{label}</dt><dd className="break-all">{key==="occurred_at"?fmtTime(selected[key]):key==="bot"&&selected[key]!=null?(selected[key]==="1"?"是":"否"):String(selected[key]??"—")}</dd></div>)}
+              </dl>:<pre className="whitespace-pre-wrap break-all rounded-xl border border-line bg-bg p-3 font-mono text-ink-soft">
                 {JSON.stringify(selected, null, 2)}
-              </pre>
+              </pre>}
             </div>
           </div>
         </div>

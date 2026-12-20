@@ -29,6 +29,7 @@ export const OBS_TABLE_NAMES = [
   "obs_notification_deliveries",
   "obs_traffic_buckets",
   "obs_visitor_seen",
+  "obs_visits",
 ] as const;
 
 export function getObsDbPath(): string {
@@ -233,6 +234,18 @@ function migrateObsSchema(db: Database.Database): void {
       PRIMARY KEY (bucket_at, granularity, path_template, country_code)
     );
 
+    CREATE TABLE IF NOT EXISTS obs_visits (
+      id INTEGER PRIMARY KEY,
+      at TEXT NOT NULL, visitor TEXT NOT NULL, session TEXT NOT NULL,
+      kind TEXT NOT NULL, path TEXT NOT NULL, project TEXT,
+      region TEXT NOT NULL, source TEXT NOT NULL, device TEXT NOT NULL,
+      browser TEXT NOT NULL, os TEXT NOT NULL, logged INTEGER NOT NULL,
+      entry INTEGER NOT NULL, request_id TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_visits_conversion ON obs_visits(visitor,project,kind,id) WHERE project IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_visits_time ON obs_visits(at);
+    CREATE INDEX IF NOT EXISTS idx_visits_session ON obs_visits(session, at);
+    CREATE INDEX IF NOT EXISTS idx_visits_visitor ON obs_visits(visitor, at);
     CREATE TABLE IF NOT EXISTS obs_visitor_seen (
       visitor_hash TEXT PRIMARY KEY,
       first_seen_at TEXT NOT NULL,
@@ -547,6 +560,10 @@ export function getObsDb(): Database.Database {
   try {
     const initSchema = db.transaction(() => {
       migrateObsSchema(db);
+      const columns = db.pragma("table_info(obs_http_error_events)") as {name:string}[];
+      for (const name of ["region", "source", "device", "browser", "os", "bot"]) {
+        if (!columns.some(c => c.name === name)) db.exec("ALTER TABLE obs_http_error_events ADD COLUMN " + name + " TEXT");
+      }
     });
     initSchema();
 
