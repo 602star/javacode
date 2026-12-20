@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { settingsSections, visibleSettings } from "./settings-sections";
 import { SETTING_FIELDS, SETTING_DEFAULTS } from "@/lib/site-defaults";
 import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 
@@ -19,7 +20,9 @@ export default function SettingsForm() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
-  const [msg, setMsg] = useState("");
+  const [active, setActive] = useState("brand");
+  const [query, setQuery] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const [error, setError] = useState("");
   // 测试邮件
   const [testTo, setTestTo] = useState("");
@@ -28,8 +31,19 @@ export default function SettingsForm() {
   const [testErr, setTestErr] = useState("");
 
   useEffect(() => {
-    fetch("/api/admin/settings")
-      .then((r) => r.json())
+    const syncHash = () => {
+      const id = window.location.hash.slice(1);
+      setActive(settingsSections.find((s) => s.id === id)?.id ?? "brand");
+      setQuery("");
+    };
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    const controller = new AbortController();
+    fetch("/api/admin/settings", { signal: controller.signal })
+      .then(async (r) => {
+        if (!r.ok) throw new Error();
+        return r.json();
+      })
       .then((d) => {
         const merged = { ...SETTING_DEFAULTS, ...(d.settings ?? {}) };
         setValues(merged);
@@ -37,15 +51,20 @@ export default function SettingsForm() {
         setLoading(false);
       })
       .catch(() => {
-        setError("加载设置失败");
+        if (controller.signal.aborted) return;
+        setLoadFailed(true);
         setLoading(false);
       });
+    return () => {
+      controller.abort();
+      window.removeEventListener("hashchange", syncHash);
+    };
   }, []);
 
-  const isDirty = useMemo(
-    () => !loading && JSON.stringify(values) !== JSON.stringify(savedValues),
-    [loading, values, savedValues]
-  );
+  const changed = new Set(SETTING_FIELDS.filter((f) => values[f.key] !== savedValues[f.key]).map((f) => f.key));
+  const isDirty = changed.size > 0;
+  const busy = saving || importing || uploading !== null;
+  const groups = visibleSettings(active, query);
 
   useEffect(() => {
     if (!isDirty) return;
@@ -57,17 +76,8 @@ export default function SettingsForm() {
     return () => window.removeEventListener("beforeunload", handler);
   }, [isDirty]);
 
-  const groups = useMemo(() => {
-    const map = new Map<string, typeof SETTING_FIELDS>();
-    for (const f of SETTING_FIELDS) {
-      const list = map.get(f.group) ?? [];
-      list.push(f);
-      map.set(f.group, list);
-    }
-    return Array.from(map.entries());
-  }, []);
-
   function set(key: string, value: string) {
+    setError("");
     setValues((v) => ({ ...v, [key]: value }));
   }
 
@@ -89,19 +99,30 @@ export default function SettingsForm() {
   }
 
   async function save() {
+    if (busy || !isDirty) return;
+    const invalid = [...changed].find((k) =>
+      /^obs_(access|errors|visits|minute|hour|day)_days$/.test(k) &&
+      (!/^\d+$/.test(values[k]) || Number(values[k]) < 1 || Number(values[k]) > 365)
+    );
+    if (invalid) {
+      setQuery("");
+      window.location.hash = "retention";
+      setActive("retention");
+      setError("访问数据保留天数须为 1 至 365 的整数");
+      requestAnimationFrame(() => document.getElementById(`setting-${invalid}`)?.focus());
+      return;
+    }
     setSaving(true);
-    setMsg("");
     setError("");
     try {
       const res = await fetch("/api/admin/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(values),
+        body: JSON.stringify(Object.fromEntries([...changed].map((key) => [key, values[key]]))),
       });
       const data = await res.json();
       if (res.ok) {
         const merged = { ...SETTING_DEFAULTS, ...(data.settings ?? {}) };
-        setMsg("已保存，前台立即生效");
         setValues(merged);
         setSavedValues(merged);
         toast("站点设置已保存并立即生效");
@@ -158,11 +179,12 @@ export default function SettingsForm() {
     const ok = await confirmDialog({
       title: "导入站点配置 JSON",
       message:
-        "确定使用该文件覆盖当前站点设置？\n\n注：文件中留空或脱敏的敏感密钥（SMTP 密码、发卡密钥、Bark Key）会自动跳过，不会覆盖现有密钥。",
+        (isDirty ? "尚未保存的修改将丢失。\n" : "") + "确定使用该文件覆盖当前站点设置？\n\n注：文件中留空或脱敏的敏感密钥（SMTP 密码、发卡密钥、Bark Key）会自动跳过，不会覆盖现有密钥。",
       confirmText: "确认导入",
     });
     if (!ok) return;
 
+    setError("");
     setImporting(true);
     try {
       const res = await fetch("/api/admin/settings", {
@@ -184,10 +206,12 @@ export default function SettingsForm() {
       toast("网络错误，导入失败", "error");
     } finally {
       setImporting(false);
-      if (importInputRef.current) importInputRef.current.value = "";
     }
   }
 
+  if (loadFailed) {
+    return <p role="alert" className="text-sm text-red-600">站点设置加载失败，请刷新后重试。</p>;
+  }
   if (loading) {
     return <p className="text-sm text-muted">加载中...</p>;
   }
@@ -198,7 +222,7 @@ export default function SettingsForm() {
         <div>
           <h1 className="font-display text-2xl font-semibold text-ink">站点设置</h1>
           <p className="mt-1 text-sm text-muted">
-            站点名称、首页文案、页脚与联系方式、站长验证与第三方统计等，保存后前台立即生效。
+            切换标签会保留修改，可一次保存全部改动。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -206,7 +230,7 @@ export default function SettingsForm() {
             href="/api/admin/settings?export=json"
             className="rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary"
           >
-            📤 导出配置 JSON（已脱敏）
+            导出配置（已脱敏）
           </a>
           <input
             ref={importInputRef}
@@ -216,46 +240,83 @@ export default function SettingsForm() {
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) void handleImportFile(f);
+              e.target.value = "";
             }}
           />
           <button
             type="button"
-            disabled={importing}
+            disabled={busy}
             onClick={() => importInputRef.current?.click()}
             className="rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-soft transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
           >
-            {importing ? "导入中..." : "📥 导入配置 JSON"}
-          </button>
-          <button
-            type="button"
-            onClick={save}
-            disabled={saving}
-            className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
-          >
-            {saving ? "保存中..." : isDirty ? "保存设置 *" : "保存设置"}
+            {importing ? "导入中..." : "导入配置 JSON"}
           </button>
         </div>
       </div>
 
-      <div className="mt-6 space-y-6">
-        {groups.map(([group, fields]) => (
-          <div
-            key={group}
-            className="rounded-2xl border border-line bg-surface p-5"
-          >
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <div className="w-full sm:w-80">
+          <input
+            type="search"
+            aria-label="搜索全部设置"
+            placeholder="搜索全部设置，如 SMTP、备案、备份"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+          />
+        </div>
+        {query.trim() && (
+          <span role="status" className="text-xs text-muted">
+            找到 {groups.reduce((sum, group) => sum + group.fields.length, 0)} 项
+          </span>
+        )}
+      </div>
+
+      <nav aria-label="站点设置分类" className="mt-4 grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1 min-[360px]:grid-cols-4 sm:grid-cols-6 xl:flex">
+        {settingsSections.map((section) => {
+          const selected = !query.trim() && section.id === active;
+          const dirty = section.fields.some((f) => changed.has(f.key));
+          return (
+            <a
+              key={section.id}
+              href={`#${section.id}`}
+              aria-current={selected ? "page" : undefined}
+              onClick={() => { setQuery(""); setActive(section.id); }}
+              className={`relative flex-auto rounded-lg px-1 py-2 xl:px-2 text-center text-sm font-medium transition-colors ${
+                selected ? "bg-primary-soft text-primary" : "text-ink-soft hover:bg-bg hover:text-primary"
+              }`}
+            >
+              {section.label}
+              {dirty && (
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary">
+                  <span className="sr-only">有未保存的修改</span>
+                </span>
+              )}
+            </a>
+          );
+        })}
+      </nav>
+
+      {!groups.length && (
+        <div className="mt-5 rounded-xl border border-line bg-surface p-8 text-center text-sm text-muted">
+          没有匹配的设置
+          <button type="button" className="ml-3 text-primary" onClick={() => setQuery("")}>清空搜索</button>
+        </div>
+      )}
+
+      <fieldset disabled={saving || importing} className="mt-4 min-w-0 space-y-4">
+        {groups.map(({ id, title, fields }) => (
+          <section key={id} className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
             <h2 className="font-display text-base font-semibold text-ink">
-              {group}
+              {title}
             </h2>
-            <div className="mt-4 space-y-4">
+            <div className="mt-4 grid gap-5 md:grid-cols-2">
               {fields.map((f) => (
-                <div key={f.key}>
+                <div key={f.key} className={f.type === "textarea" ? "min-w-0 md:col-span-2" : "min-w-0"}>
                   <label htmlFor={`setting-${f.key}`} className="mb-1 block text-sm font-medium text-ink">
                     {f.label}
+                    {changed.has(f.key) && <span className="ml-2 text-xs font-normal text-primary">已修改</span>}
                   </label>
-                  {f.hint && (
-                    <p className="mb-1 text-xs text-muted">{f.hint}</p>
-                  )}
-
                   {f.type === "textarea" ? (
                     <textarea
                       id={`setting-${f.key}`}
@@ -274,7 +335,7 @@ export default function SettingsForm() {
                       placeholder={
                         values[f.key] === "__SET__"
                           ? "已设置（留空则不修改）"
-                          : "邮箱授权码 / 密码"
+                          : f.label
                       }
                       className={inputCls}
                     />
@@ -294,6 +355,7 @@ export default function SettingsForm() {
                   ) : f.type === "bool" ? (
                     <label className="flex items-center gap-2">
                       <input
+                        id={`setting-${f.key}`}
                         type="checkbox"
                         checked={values[f.key] === "true"}
                         onChange={(e) =>
@@ -320,7 +382,7 @@ export default function SettingsForm() {
                           无
                         </span>
                       )}
-                      <div className="flex-1 space-y-2">
+                      <div className="min-w-0 flex-1 space-y-2">
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
@@ -330,11 +392,12 @@ export default function SettingsForm() {
                             if (file) upload(f.key, file);
                             e.target.value = "";
                           }}
-                          disabled={uploading === f.key}
+                          disabled={uploading !== null}
                           className="block w-full text-xs text-ink-soft file:mr-2 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary"
                         />
                         <div className="flex gap-2">
                           <input
+                            id={`setting-${f.key}`}
                             value={values[f.key] ?? ""}
                             onChange={(e) => set(f.key, e.target.value)}
                             placeholder="或填写图片路径 /covers/xxx.png"
@@ -361,12 +424,15 @@ export default function SettingsForm() {
                       className={inputCls}
                     />
                   )}
+                  {f.hint && (
+                    <p className="mt-1.5 break-words text-xs leading-5 text-muted">{f.hint}</p>
+                  )}
                 </div>
               ))}
             </div>
 
             {/* SMTP 分组附送测试邮件工具 */}
-            {group === "邮件发送（SMTP）" && (
+            {id === "mail" && (
               <div className="mt-4 rounded-xl border border-dashed border-line bg-bg p-4">
                 <h3 className="text-sm font-semibold text-ink">✉️ 发送测试邮件</h3>
                 <p className="mt-1 text-xs text-muted">
@@ -395,44 +461,22 @@ export default function SettingsForm() {
                 {testErr && <p className="mt-2 text-xs text-red-600">{testErr}</p>}
               </div>
             )}
-          </div>
+          </section>
         ))}
-      </div>
+      </fieldset>
 
-      {msg && (
-        <div className="mt-4 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-sm text-success">
-          {msg}
-        </div>
-      )}
-      {error && (
-        <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
-          {error}
-        </div>
-      )}
-
-      <div className="mt-5 flex justify-end">
-        <button
-          onClick={save}
-          disabled={saving}
-          className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
-        >
-          {saving ? "保存中..." : "保存设置"}
-        </button>
-      </div>
-
-      {isDirty && (
-        <div className="sticky bottom-4 z-30 mt-4 flex items-center justify-between gap-3 rounded-xl border border-primary/30 bg-surface/95 px-4 py-3 shadow-lg backdrop-blur">
-          <span className="text-xs font-medium text-ink">
-            有未保存的站点设置更改
-          </span>
-          <button
-            type="button"
-            onClick={save}
-            disabled={saving}
-            className="rounded-lg bg-primary px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
-          >
-            {saving ? "保存中..." : "立即保存设置"}
-          </button>
+      {(isDirty || error || busy) && (
+        <div className="sticky bottom-3 z-30 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3 shadow-lg">
+          <div className="text-sm text-ink" role="status">
+            {error ? <span className="text-red-600">{error}</span>
+              : uploading ? "正在上传图片…" : importing ? "正在导入配置…" : `有 ${changed.size} 项修改尚未保存`}
+          </div>
+          {isDirty && (
+            <button type="button" onClick={save} disabled={busy}
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover disabled:opacity-50">
+              {saving ? "保存中…" : "保存全部修改"}
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -305,7 +305,7 @@ export default function AlertsCenter() {
               <span className="ml-2 font-mono">({data.barkUrl})</span>
             </span>
           </div>
-          <Link href="/admin/settings" className="text-xs text-primary hover:underline">
+          <Link href="/admin/settings#monitor" className="text-xs text-primary hover:underline">
             前往站点设置配置 Bark Key →
           </Link>
         </div>

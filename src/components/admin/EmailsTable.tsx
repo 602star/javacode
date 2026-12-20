@@ -487,7 +487,7 @@ export default function EmailsTable({ role = "support" }: { role?: string }) {
             <>
               请到
               <a
-                href="/admin/settings"
+                href="/admin/settings#mail"
                 className="mx-1 font-medium underline underline-offset-2"
               >
                 站点设置 → 邮件发送（SMTP）
