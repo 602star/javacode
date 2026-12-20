@@ -1,4 +1,5 @@
 // npm run build 后执行。只模拟 GitHub 请求，使用真实的签名包、SQLite、管理 API 和启动器。
+import Database from "better-sqlite3";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -109,7 +110,24 @@ try {
     };
   `);
   await start("1.0.0");
-  await post("login", { username: "admin", password });
+  const credentials = { username: "admin", password };
+  const blocked = await post("login", credentials, 400);
+  assert.equal(blocked.error, "请输入图形验证码");
+
+  // 仅在本次测试的临时库中短暂关闭验证码，升级和备份前恢复默认配置。
+  const db = new Database(path.join(temp, "data", "app.db"), { fileMustExist: true });
+  try {
+    const setCaptcha = db.prepare("UPDATE site_settings SET value = ? WHERE key = 'captcha_enabled'");
+    assert.equal(setCaptcha.run("false").changes, 1);
+    try {
+      await post("login", credentials);
+      assert.ok(cookie, "管理员登录未返回会话 Cookie");
+    } finally {
+      setCaptcha.run("true");
+    }
+  } finally {
+    db.close();
+  }
   const check = await fetch(base + "/api/admin/updates/check", { headers: { cookie } });
   assert.equal((await check.json()).canAutoUpdate, true);
   const update = { version: "1.1.0", confirm: true };
