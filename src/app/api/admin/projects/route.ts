@@ -6,6 +6,7 @@ import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 import {
   bulkRestoreProjects,
+  bulkEditTags,
   bulkUpdateCategory,
   bulkUpdateDeliveryLimits,
   bulkUpdatePrice,
@@ -64,6 +65,8 @@ export async function PATCH(req: NextRequest) {
     ids?: unknown;
     action?: string;
     category?: string;
+    mode?: unknown;
+    tags?: unknown;
     price?: string;
     deliveryExpireDays?: number | null;
     deliveryMaxDownloads?: number | null;
@@ -97,6 +100,27 @@ export async function PATCH(req: NextRequest) {
     revalidatePath("/");
     revalidatePath("/sitemap.xml");
     return NextResponse.json({ ok: true, affected });
+  }
+
+  if (action === "edit_tags") {
+    const mode = body.mode;
+    if (mode !== "add" && mode !== "remove" && mode !== "replace") {
+      return NextResponse.json({ error: "无效的标签操作" }, { status: 400 });
+    }
+    if (Array.isArray(body.ids) && body.ids.length > 200) {
+      return NextResponse.json({ error: "每次最多修改 200 个项目" }, { status: 400 });
+    }
+    const tags = Array.isArray(body.tags)
+      ? [...new Set(body.tags.map((t) => typeof t === "string" ? t.trim() : ""))] : [];
+    if (!tags.length || tags.length > 30 || tags.some((t) => !t || t === "全部" || t.length > 30)) {
+      return NextResponse.json({ error: "请提供 1 至 30 个有效标签，每项最多 30 字" }, { status: 400 });
+    }
+    const result = bulkEditTags(ids, mode, tags);
+    if (result.error) return NextResponse.json({ error: result.error }, { status: 400 });
+    logAdmin(session, "project.bulk_tags", `${ids.length} 个项目`, `${mode} · 修改 ${result.affected} 项`, ip);
+    revalidatePath("/");
+    revalidatePath("/project/[id]", "page");
+    return NextResponse.json({ ok: true, affected: result.affected });
   }
 
   if (action === "set_price") {
@@ -139,6 +163,14 @@ export async function PATCH(req: NextRequest) {
 
   if (action === "set_publish_at") {
     const publishAt = String(body.publishAt ?? "").trim().slice(0, 32) || null;
+    if (publishAt) {
+      const iso = publishAt.replace(" ", "T") + "Z";
+      const date = new Date(iso);
+      if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(publishAt) ||
+          !Number.isFinite(date.getTime()) || date.toISOString() !== iso.replace("Z", ".000Z")) {
+        return NextResponse.json({ error: "时间格式应为 YYYY-MM-DD HH:MM:SS" }, { status: 400 });
+      }
+    }
     const affected = bulkUpdatePublishAt(ids, publishAt);
     logAdmin(
       session,

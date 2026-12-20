@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useFetchOnMount } from "@/lib/use-fetch-on-mount";
 import ImportExportPanel from "@/components/admin/ImportExportPanel";
 import {
@@ -19,6 +19,8 @@ import { useAdminFeedback } from "@/components/admin/AdminFeedbackProvider";
 import { emptyDetail, normalizeDetail } from "@/lib/detail";
 import ProjectChangelogModal from "./projects/ProjectChangelogModal";
 import ProjectFormModal from "./projects/ProjectFormModal";
+import { BulkTags } from "./projects/ProjectListEditors";
+import { codeKey, duplicateCodes, missingContent, missingLabels, sortProjects } from "./projects/project-list";
 import ProjectTable from "./projects/ProjectTable";
 import {
   EMPTY_FORM,
@@ -58,9 +60,12 @@ export default function ProjectsManager({
   const [error, setError] = useState("");
   const [searchQ, setSearchQ] = useState(initialQuery);
   const [statusFilter, setStatusFilter] = useState(initialStatus);
+  const [contentFilter, setContentFilter] = useState("");
+  const [order, setOrder] = useState("");
+  const [ageFilter, setAgeFilter] = useState("");
   const [catFilter, setCatFilter] = useState("");
-  const [opsFilter, setOpsFilter] = useState<"" | "no_delivery" | "no_stock">(
-    initialOpsFilter === "no_delivery" || initialOpsFilter === "no_stock"
+  const [opsFilter, setOpsFilter] = useState<"" | "no_delivery" | "no_stock" | "no_code">(
+    initialOpsFilter === "no_delivery" || initialOpsFilter === "no_stock" || initialOpsFilter === "no_code"
       ? initialOpsFilter
       : ""
   );
@@ -71,7 +76,7 @@ export default function ProjectsManager({
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   // 更新日志弹窗
-  const [changelogProj, setChangelogProj] = useState<{ id: string; title: string } | null>(null);
+  const [changelogProj, setChangelogProj] = useState<{ id: string; title: string; internal: boolean } | null>(null);
 
   // 外链死链巡检
   const { toast, confirmDialog } = useAdminFeedback();
@@ -128,6 +133,16 @@ export default function ProjectsManager({
     }
   );
 
+  const refreshScheduled = useEffectEvent(load);
+  // 依据服务器返回的剩余秒数刷新，避免浏览器和站点时区不同。
+  useEffect(() => {
+    const upcoming = projects.filter((p) => p.listing_state === "scheduled" && p.schedule_seconds);
+    if (!upcoming.length) return;
+    const seconds = Math.min(...upcoming.map((p) => p.schedule_seconds!));
+    const timer = window.setTimeout(() => refreshScheduled(), Math.min((seconds + 1) * 1000, 2147483647));
+    return () => window.clearTimeout(timer);
+  }, [projects]);
+
   const isDirty = formOpen && JSON.stringify(form) !== initialSnapshot;
 
   const DRAFT_KEY = editingId ? `cn_proj_draft_${editingId}` : "cn_proj_draft_new";
@@ -136,7 +151,7 @@ export default function ProjectsManager({
     if (!isDirty) return;
     // 自动暂存草稿到 localStorage，防止编辑长表单时会话过期或误关页面丢稿
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(form));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...form, internalCode: "", adminNote: "", sourceName: "", sourceDir: "", repoUrl: "", cost: "" }));
     } catch {
       // ignore quota errors
     }
@@ -247,6 +262,12 @@ export default function ProjectsManager({
   function openEdit(p: ProjectRow) {
     const init = {
       title: p.title,
+      sourceName: p.source_name ?? "",
+      sourceDir: p.source_dir ?? "",
+      repoUrl: p.repo_url ?? "",
+      cost: p.cost_cents == null ? "" : (p.cost_cents / 100).toFixed(2),
+      internalCode: p.internal_code ?? "",
+      adminNote: p.admin_note ?? "",
       summary: p.summary,
       category: p.category,
       price: p.price ?? "",
@@ -286,6 +307,9 @@ export default function ProjectsManager({
   function openClone(p: ProjectRow) {
     const init = {
       title: `${p.title}（副本）`,
+      sourceName: "", sourceDir: "", repoUrl: "", cost: "",
+      internalCode: "",
+      adminNote: "",
       summary: p.summary,
       category: p.category,
       price: p.price ?? "",
@@ -319,8 +343,8 @@ export default function ProjectsManager({
     setFormOpen(true);
   }
 
-  function openChangelog(p: ProjectRow) {
-    setChangelogProj({ id: p.id, title: p.title });
+  function openChangelog(p: ProjectRow, internal = true) {
+    setChangelogProj({ id: p.id, title: p.title, internal });
   }
 
   async function checkLinks() {
@@ -386,7 +410,7 @@ export default function ProjectsManager({
       title: isPurge ? "批量彻底删除（不可恢复）" : "批量恢复项目",
       message: isPurge
         ? `确定永久彻底删除已选中的 ${selectedIds.length} 个回收站项目？\n\n此操作将撤销名下凭证、清空兑换码/评价/工单，并删除磁盘上专属托管文件，无法恢复！`
-        : `确定恢复已选中的 ${selectedIds.length} 个项目？\n\n恢复后将处于草稿状态，确认无误后可重新上架。`,
+        : `确定恢复已选中的 ${selectedIds.length} 个项目？\n\n恢复后不会自动上架，确认无误后可重新上架。`,
       danger: isPurge,
       confirmText: isPurge ? "彻底删除" : "确认恢复",
     });
@@ -406,7 +430,7 @@ export default function ProjectsManager({
       toast(
         isPurge
           ? `已彻底删除 ${d.affected ?? selectedIds.length} 个项目`
-          : `已恢复 ${d.affected ?? selectedIds.length} 个项目（当前为草稿状态）`
+          : `已恢复 ${d.affected ?? selectedIds.length} 个项目（当前未上架）`
       );
       setSelectedIds([]);
       load();
@@ -553,6 +577,12 @@ export default function ProjectsManager({
     setError("");
     const payload = {
       title: form.title,
+      sourceName: form.sourceName,
+      sourceDir: form.sourceDir,
+      repoUrl: form.repoUrl,
+      cost: form.cost,
+      internalCode: form.internalCode,
+      adminNote: form.adminNote,
       summary: form.summary,
       category: form.category,
       price: form.price || null,
@@ -608,7 +638,14 @@ export default function ProjectsManager({
 
   async function toggleStatus(p: ProjectRow) {
     const nextStatus = p.status === "published" ? "draft" : "published";
-    if (nextStatus === "draft") {
+    const scheduled = p.listing_state === "scheduled";
+    if (scheduled) {
+      if (!(await confirmDialog({
+        title: "取消定时上架",
+        message: `取消「${p.title}」在 ${p.publish_at} 的上架计划？`,
+        confirmText: "取消定时上架",
+      }))) return;
+    } else if (nextStatus === "draft") {
       const notes: string[] = [];
       if ((p.unused_codes_count ?? 0) > 0) {
         notes.push(
@@ -663,7 +700,7 @@ export default function ProjectsManager({
         toast(err.error || "切换状态失败，请重试", "error");
         return;
       }
-      toast(nextStatus === "published" ? `已上架「${p.title}」` : `已下架「${p.title}」`);
+      toast(scheduled ? "已取消定时上架" : nextStatus === "published" ? `已上架「${p.title}」` : `已下架「${p.title}」`);
       load();
     } catch {
       toast("网络错误，请重试", "error");
@@ -711,7 +748,7 @@ export default function ProjectsManager({
       toast(err.error || "恢复失败", "error");
       return;
     }
-    toast(`已恢复项目「${p.title}」（当前为草稿状态，确认后可重新上架）`);
+    toast(`已恢复项目「${p.title}」（未上架）`);
     load();
   }
 
@@ -735,9 +772,19 @@ export default function ProjectsManager({
     load();
   }
 
-  const filteredProjects = projects.filter((p) => {
-    if (statusFilter && p.status !== statusFilter) return false;
+  const duplicates = duplicateCodes(projects);
+  const filteredProjects = sortProjects(projects.filter((p) => {
+    if (contentFilter === "duplicate" && !duplicates.has(codeKey(p.internal_code))) return false;
+    if (contentFilter && contentFilter !== "duplicate") {
+      const missing = missingContent(p);
+      if (contentFilter === "any" ? !missing.length : !missing.includes(contentFilter)) return false;
+    }
+    if (statusFilter && p.listing_state !== statusFilter) return false;
+    if (ageFilter === "none" && p.version_at) return false;
+    if (ageFilter && ageFilter !== "none" &&
+        (p.version_days === null || p.version_days < Number(ageFilter))) return false;
     if (catFilter && p.category !== catFilter) return false;
+    if (opsFilter === "no_code" && p.internal_code) return false;
     if (opsFilter === "no_delivery") {
       const fCount = normalizeDeliveryFiles(p.delivery_files, p.delivery_file).length;
       const lCount = normalizeDeliveryLinks(
@@ -756,11 +803,16 @@ export default function ProjectsManager({
       const hit =
         p.title.toLowerCase().includes(kw) ||
         p.id.toLowerCase().includes(kw) ||
+        p.internal_code?.toLowerCase().includes(kw) ||
+        p.admin_note?.toLowerCase().includes(kw) ||
+        p.source_name?.toLowerCase().includes(kw) ||
+        p.source_dir?.toLowerCase().includes(kw) ||
+        p.repo_url?.toLowerCase().includes(kw) ||
         (p.tags || []).some((t) => t.toLowerCase().includes(kw));
       if (!hit) return false;
     }
     return true;
-  });
+  }), order);
 
   const allFilteredSelected =
     filteredProjects.length > 0 &&
@@ -879,29 +931,31 @@ export default function ProjectsManager({
       </div>
 
       {/* 搜索与筛选栏 */}
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div onChange={() => setSelectedIds([])} className="mt-4 flex flex-wrap items-center gap-2">
         <input
           value={searchQ}
           onChange={(e) => setSearchQ(e.target.value)}
-          placeholder="搜索标题 / ID / 标签..."
+          placeholder="标题、ID、标签、编码、备注、来源"
           aria-label="搜索项目"
-          className="w-52 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink focus:border-primary focus:outline-none"
+          className="w-64 max-w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-ink focus:border-primary focus:outline-none"
         />
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           aria-label="按状态筛选"
-          className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink-soft focus:border-primary focus:outline-none"
+          className="rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-ink-soft focus:border-primary focus:outline-none"
         >
           <option value="">全部状态</option>
-          <option value="published">已发布</option>
+          <option value="published">已上架</option>
+          <option value="offline">已下架</option>
+          <option value="scheduled">定时待上架</option>
           <option value="draft">草稿</option>
         </select>
         <select
           value={catFilter}
           onChange={(e) => setCatFilter(e.target.value)}
           aria-label="按分类筛选"
-          className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink-soft focus:border-primary focus:outline-none"
+          className="rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-ink-soft focus:border-primary focus:outline-none"
         >
           <option value="">全部分类</option>
           {categories.map((c) => (
@@ -913,21 +967,57 @@ export default function ProjectsManager({
         <select
           value={opsFilter}
           onChange={(e) =>
-            setOpsFilter(e.target.value as "" | "no_delivery" | "no_stock")
+            setOpsFilter(e.target.value as "" | "no_delivery" | "no_stock" | "no_code")
           }
           aria-label="按运营检查筛选"
-          className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink-soft focus:border-primary focus:outline-none"
+          className="rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-ink-soft focus:border-primary focus:outline-none"
         >
-          <option value="">全部交付/库存</option>
-          <option value="no_delivery">⚠️ 未配置交付</option>
-          <option value="no_stock">🎟️ 无可用兑换码</option>
+          <option value="">全部运营检查</option>
+          <option value="no_code">未填内部编码</option>
+          <option value="no_delivery">未配置交付</option>
+          <option value="no_stock">无可用兑换码</option>
         </select>
-        {(searchQ || statusFilter || catFilter || opsFilter) && (
+        <select
+          value={ageFilter}
+          onChange={(e) => setAgeFilter(e.target.value)}
+          aria-label="按公开版本更新间隔筛选"
+          className="rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-ink-soft"
+        >
+          <option value="">全部版本记录</option>
+          <option value="none">无公开版本记录</option>
+          {[30, 90, 180, 365].map((days) => (
+            <option key={days} value={days}>≥{days} 天未发版</option>
+          ))}
+        </select>
+        <select value={contentFilter} onChange={(e) => setContentFilter(e.target.value)}
+          aria-label="项目完整度检查" className="rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-ink-soft">
+          <option value="">完整度与编码</option>
+          <option value="any">资料不完整</option>
+          {missingLabels.map((label) => <option key={label}>{label}</option>)}
+          <option value="duplicate">内部编码重复</option>
+        </select>
+        <select value={order} onChange={(e) => setOrder(e.target.value)}
+          aria-label="项目排序" className="rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-ink-soft">
+          <option value="">默认排序</option>
+          <option value="views-desc">浏览量降序</option>
+          <option value="views-asc">浏览量升序</option>
+          <option value="price-desc">售价降序</option>
+          <option value="price-asc">售价升序</option>
+          <option value="stock-desc">库存降序</option>
+          <option value="stock-asc">库存升序</option>
+          <option value="updated-desc">最近更新</option>
+          <option value="updated-asc">最早更新</option>
+        </select>
+        {(searchQ || statusFilter || catFilter || opsFilter || ageFilter || contentFilter || order) && (
           <button
             type="button"
             onClick={() => {
+              setSelectedIds([]);
               setSearchQ("");
               setStatusFilter("");
+              setAgeFilter("");
+              setContentFilter("");
+              setOrder("");
               setCatFilter("");
               setOpsFilter("");
             }}
@@ -973,6 +1063,7 @@ export default function ProjectsManager({
               >
                 批量上架
               </button>
+              <BulkTags ids={selectedIds} options={tagOptions} busy={bulkBusy} setBusy={setBulkBusy} reload={load} />
               <button
                 type="button"
                 disabled={bulkBusy}
@@ -1079,7 +1170,7 @@ export default function ProjectsManager({
                 disabled={bulkBusy}
                 onClick={async () => {
                   const publishAt = prompt(
-                    "输入定时上架时间（格式 YYYY-MM-DD HH:MM:SS，留空=立即上架）：",
+                    "输入服务器本地时间（格式 YYYY-MM-DD HH:MM:SS，留空=立即上架）：",
                     ""
                   );
                   if (publishAt === null) return;
@@ -1124,6 +1215,9 @@ export default function ProjectsManager({
       <ProjectTable
         loading={loading}
         projects={filteredProjects}
+        allProjects={projects}
+        duplicates={duplicates}
+        reload={load}
         categories={categories}
         viewMode={viewMode}
         selectedIds={selectedIds}

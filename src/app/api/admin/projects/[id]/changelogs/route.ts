@@ -8,6 +8,8 @@ import { getSiteUrl } from "@/lib/site-url";
 import { logAdmin } from "@/lib/admin-log";
 import { getClientIp } from "@/lib/rate-limit";
 import {
+  addInternalLog,
+  listInternalLogs,
   createProjectChangelog,
   deleteProjectChangelog,
   findProjectMeta,
@@ -24,7 +26,7 @@ export async function GET(
   if ("error" in guard) return guard.error;
 
   const { id } = await params;
-  return NextResponse.json({ changelogs: listProjectChangelogs(id) });
+  return NextResponse.json({ changelogs: listProjectChangelogs(id), internalLogs: listInternalLogs(id) });
 }
 
 export async function POST(
@@ -41,11 +43,20 @@ export async function POST(
     return NextResponse.json({ error: "项目不存在" }, { status: 404 });
   }
 
-  let body: { version?: string; content?: string; notifyBuyers?: boolean };
+  let body: { internalNote?: string; version?: string; content?: string; notifyBuyers?: boolean };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
+  }
+
+  if (body.internalNote !== undefined) {
+    const note = String(body.internalNote).trim();
+    if (!note || note.length > 2000) {
+      return NextResponse.json({ error: "内部日志须为 1 至 2000 字" }, { status: 400 });
+    }
+    addInternalLog(id, session.username, note);
+    return NextResponse.json({ internalLogs: listInternalLogs(id) });
   }
 
   const version = String(body.version ?? "").trim().slice(0, 40);

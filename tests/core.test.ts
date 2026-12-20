@@ -610,3 +610,158 @@ describe("项目上架/下架数据隔离与已购用户售后保障", () => {
     for (let i = 0; i < 4; i++) releaseDownloadSlot(ip);
   });
 });
+
+it("内部编码和备注仅后台可见，旧客户端保存时保留，支持显式清空", async () => {
+  const { createProject, updateProject, listAdminProjects } = await import("../src/lib/projects-repo");
+  const id = "private-fields-test";
+  const parse = (fields: Record<string, string>) => {
+    const result = parseProjectInput({ title: "测试项目", status: "published", ...fields });
+    assert.ok(result.ok);
+    return result.data;
+  };
+  const read = () => {
+    const project = listAdminProjects(false).projects.find((p) => p.id === id);
+    assert.ok(project);
+    return project;
+  };
+  assert.ok(createProject(id, parse({ internalCode: " SKU-PRIVATE ", adminNote: "原始备注" })));
+  assert.equal(read().internal_code, "SKU-PRIVATE");
+  assert.equal(read().admin_note, "原始备注");
+  updateProject(id, parse({ adminNote: "内部版本记录" }));
+  updateProject(id, parse({}));
+  assert.equal(read().internal_code, "SKU-PRIVATE");
+  assert.equal(read().admin_note, "内部版本记录");
+  for (const value of [getProjectById(id), getProjectForDelivery(id), exportProjectPackage({ ids: [id] })]) {
+    assert.ok(value);
+    assert.doesNotMatch(JSON.stringify(value), /SKU-PRIVATE|内部版本记录|internal_code|admin_note|internalCode|adminNote/);
+  }
+  updateProject(id, parse({ internalCode: "", adminNote: "" }));
+  assert.equal(read().internal_code, "");
+  assert.equal(read().admin_note, "");
+});
+
+it("区分草稿、定时、上下架和回收站，保留实际上架时间", async () => {
+  const repo = await import("../src/lib/projects-repo");
+  const id = "listing-history-test";
+  const parsed = parseProjectInput({ title: "定时项目", status: "draft" });
+  assert.ok(parsed.ok);
+  assert.ok(repo.createProject(id, parsed.data));
+  const read = () => repo.listAdminProjects(false).projects.find((p) => p.id === id)!;
+  assert.equal(read().listing_state, "draft");
+  repo.bulkUpdatePublishAt([id], "2099-12-01 10:00:00");
+  assert.equal(read().listing_state, "scheduled");
+  assert.equal(getProjectById(id), undefined);
+  repo.setProjectStatus(id, "draft");
+  assert.equal(read().listing_state, "draft");
+  assert.equal(read().last_unlisted_at, null);
+  repo.bulkUpdateStatus([id], "published");
+  assert.equal(read().listing_state, "published");
+  assert.ok(read().listed_at);
+  assert.ok(getProjectById(id));
+  repo.bulkUpdateStatus([id], "draft");
+  assert.equal(read().listing_state, "offline");
+  assert.ok(read().last_unlisted_at);
+  repo.bulkUpdatePublishAt([id], "2099-12-01 10:00:00");
+  repo.updateProject(id, { ...parsed.data, status: "published" });
+  assert.equal(read().listing_state, "scheduled");
+  // 将计划调至过去，模拟到点生效。
+  const time = "2023-12-01 10:00:00";
+  getDb().prepare("UPDATE projects SET publish_at = ? WHERE id = ?").run(time, id);
+  assert.equal(read().listed_at, time);
+  assert.ok(getProjectById(id));
+  repo.trashProject(id);
+  repo.restoreProject(id);
+  assert.equal(read().listing_state, "offline");
+  assert.equal(read().listed_at, time);
+  repo.setProjectStatus(id, "published");
+  assert.notEqual(read().listed_at, time);
+});
+
+it("内部记录不进入公开日志，版本间隔只取最近两次发版", async () => {
+  const repo = await import("../src/lib/projects-repo");
+  const id = "version-history-test";
+  const parsed = parseProjectInput({ title: "版本项目", status: "published" });
+  assert.ok(parsed.ok);
+  assert.ok(repo.createProject(id, parsed.data));
+  const read = () => repo.listAdminProjects(false).projects.find((p) => p.id === id)!;
+  repo.addInternalLog(id, "admin", "仅内部维护信息");
+  assert.equal(repo.listInternalLogs(id).length, 1);
+  assert.equal(repo.listProjectChangelogs(id).length, 0);
+  assert.equal(read().version_days, null);
+  const insert = getDb().prepare(`INSERT INTO project_changelogs(project_id,version,content,created_at)
+    VALUES (?,?,'公开更新',datetime('now','localtime',?))`);
+  insert.run(id, "v1", "-120 days");
+  insert.run(id, "v2", "-40 days");
+  repo.updateProject(id, parsed.data);
+  assert.equal(read().latest_version, "v2");
+  assert.equal(read().version_days, 40);
+  assert.equal(read().version_gap, 80);
+  assert.doesNotMatch(JSON.stringify(exportProjectPackage({ ids: [id] })), /仅内部维护信息/);
+});
+
+it("项目来源和成本仅后台保存，快编与旧客户端更新不覆盖来源或交付", async () => {
+  const repo = await import("../src/lib/projects-repo");
+  const id = "project-cost-test";
+  const base = { title: "价格测试", status: "published", deliveryCode: "abcd" };
+  const parsed = parseProjectInput({
+    ...base, sourceName: "secretVendor", sourceDir: "/private/path",
+    repoUrl: "git@example.test:private/repo", cost: "49.99",
+  });
+  assert.ok(parsed.ok);
+  assert.ok(repo.createProject(id, parsed.data));
+  const read = () => getDb().prepare("SELECT * FROM projects WHERE id = ?").get(id) as Record<string, unknown>;
+  const legacy = parseProjectInput(base);
+  assert.ok(legacy.ok);
+  repo.updateProject(id, legacy.data);
+  repo.quickEditProject(id, "¥159", "C-002", "内部说明");
+  const row = read();
+  assert.equal(row.cost_cents, 4999);
+  assert.equal(row.source_name, "secretVendor");
+  assert.equal(row.source_dir, "/private/path");
+  assert.equal(row.repo_url, "git@example.test:private/repo");
+  assert.equal(row.internal_code, "C-002");
+  assert.equal(row.price, "¥159");
+  assert.equal(row.delivery_code, "abcd");
+  for (const value of [getProjectById(id), getProjectForDelivery(id), exportProjectPackage({ ids: [id] })]) {
+    assert.doesNotMatch(JSON.stringify(value), /secretVendor|private\/path|private\/repo|4999|cost_cents|内部说明/);
+  }
+  for (const cost of ["-1", "1.234", "NaN"]) assert.equal(parseProjectInput({ ...base, cost }).ok, false);
+  for (const cost of ["0", ""]) {
+    const change = parseProjectInput({ ...base, cost });
+    assert.ok(change.ok);
+    repo.updateProject(id, change.data);
+    assert.equal(read().cost_cents, cost ? 0 : null);
+  }
+});
+
+it("批量追加、移除和替换标签，超过上限不部分写入", async () => {
+  const repo = await import("../src/lib/projects-repo");
+  const ids = ["batch-tags-a", "batch-tags-b"];
+  const read = () => repo.listAdminProjects(false).projects.filter((p) => ids.includes(p.id)).map((p) => p.tags);
+  for (const id of ids) {
+    const parsed = parseProjectInput({ title: id, tags: ["初始"] });
+    assert.ok(parsed.ok);
+    assert.ok(repo.createProject(id, parsed.data));
+  }
+  assert.equal(repo.bulkEditTags(ids, "add", ["初始", "追加"]).affected, 2);
+  assert.deepEqual(read(), [["初始", "追加"], ["初始", "追加"]]);
+  repo.bulkEditTags(ids, "remove", ["初始"]);
+  assert.deepEqual(read(), [["追加"], ["追加"]]);
+  repo.bulkEditTags(ids, "replace", ["替换"]);
+  assert.deepEqual(read(), [["替换"], ["替换"]]);
+  repo.bulkEditTags([ids[1]], "replace", Array.from({ length: 30 }, (_, i) => "标签" + i));
+  const before = read();
+  assert.ok(repo.bulkEditTags(ids, "add", ["越界"]).error);
+  assert.deepEqual(read(), before);
+});
+
+it("相册媒体完整度、重复编码及价格排序", async () => {
+  const { duplicateCodes, missingContent, sortProjects } = await import("../src/components/admin/projects/project-list");
+  const { emptyDetail } = await import("../src/lib/detail");
+  const sample = { cover: "/a.jpg", gallery: ["/a.webm"], video_id: null, detail: emptyDetail() };
+  assert.deepEqual(missingContent(sample), ["缺截图", "缺详情"]);
+  assert.deepEqual(missingContent({ ...sample, cover: null, gallery: ["/a.jpg"] }), ["缺封面", "缺视频", "缺详情"]);
+  assert.deepEqual(duplicateCodes([" AbC", "abc", null, ""].map((internal_code) => ({ internal_code }))), new Set(["abc"]));
+  const rows = ["¥1,000", "面议", "¥3", "¥11"].map((price) => ({ price })) as Parameters<typeof sortProjects>[0];
+  assert.deepEqual(sortProjects(rows, "price-asc").map((r) => r.price), ["¥3", "¥11", "¥1,000", "面议"]);
+});

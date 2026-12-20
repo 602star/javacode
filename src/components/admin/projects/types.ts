@@ -9,6 +9,12 @@ export const INPUT_CLS =
 export type ProjectRow = {
   id: string;
   title: string;
+  source_name: string | null;
+  source_dir: string | null;
+  repo_url: string | null;
+  cost_cents: number | null;
+  internal_code: string | null;
+  admin_note: string | null;
   summary: string;
   cover: string | null;
   tags: string[];
@@ -20,6 +26,15 @@ export type ProjectRow = {
   sort_order?: number;
   video_id: string | null;
   status: string;
+  listing_state: "published" | "offline" | "draft" | "scheduled";
+  publish_at: string | null;
+  schedule_seconds: number | null;
+  listed_at: string | null;
+  last_unlisted_at: string | null;
+  latest_version: string | null;
+  version_at: string | null;
+  version_days: number | null;
+  version_gap: number | null;
   updated_at: string;
   delivery_url: string | null;
   delivery_code: string | null;
@@ -51,6 +66,9 @@ export type ChangelogItem = {
 
 export const EMPTY_FORM = {
   title: "",
+  sourceName: "", sourceDir: "", repoUrl: "", cost: "",
+  internalCode: "",
+  adminNote: "",
   summary: "",
   category: "featured",
   price: "",

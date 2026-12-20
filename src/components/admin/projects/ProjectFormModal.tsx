@@ -7,6 +7,7 @@ import BilibiliPlayerModal from "@/components/BilibiliPlayerModal";
 import { parseVideoSource } from "@/lib/video";
 import { VIDEO_ACCEPT } from "@/lib/media-upload-client";
 import { isEmptyDetail, normalizeDetail } from "@/lib/detail";
+import { CodeWarning } from "./ProjectListEditors";
 import ProjectMediaFields from "./ProjectMediaFields";
 import {
   INPUT_CLS,
@@ -71,6 +72,9 @@ export default function ProjectFormModal({
   onMoveGallery: (from: number, to: number) => void;
   onDeliveryUploadingChange: (busy: boolean) => void;
 }) {
+  const current = projects.find((p) => p.id === editingId);
+  const scheduled = current?.listing_state === "scheduled";
+  const hiddenLabel = current?.last_unlisted_at || current?.listing_state === "published" ? "下架" : "草稿";
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
@@ -185,6 +189,53 @@ export default function ProjectFormModal({
                   className={INPUT_CLS}
                 />
               </div>
+
+              <fieldset className="rounded-xl border border-line p-3">
+                <legend className="px-1 text-sm font-medium text-ink">内部信息 · 仅后台可见</legend>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label className="text-sm text-ink">
+                    内部编码
+                    <input
+                      value={form.internalCode}
+                      maxLength={64}
+                      onChange={(e) => setForm({ ...form, internalCode: e.target.value })}
+                      placeholder="如 JAVA-023"
+                      className={INPUT_CLS + " mt-1"}
+                    />
+                  </label>
+                  <label className="text-sm text-ink sm:col-span-2">
+                    内部备注
+                    <textarea
+                      value={form.adminNote}
+                      maxLength={2000}
+                      rows={2}
+                      onChange={(e) => setForm({ ...form, adminNote: e.target.value })}
+                      placeholder="如源码目录、版本差异、维护记录"
+                      className={INPUT_CLS + " mt-1"}
+                    />
+                  </label>
+                </div>
+                <CodeWarning projects={projects} id={editingId} code={form.internalCode} />
+                <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+                  <label>源码来源
+                    <input value={form.sourceName} maxLength={200} placeholder="如自研、供应商或平台"
+                      className={INPUT_CLS + " mt-1"} onChange={(e) => setForm({ ...form, sourceName: e.target.value })} />
+                  </label>
+                  <label>成本价（元）
+                    <input value={form.cost} inputMode="decimal" placeholder="未填写" maxLength={13}
+                      className={INPUT_CLS + " mt-1"} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
+                  </label>
+                  <label>原始目录
+                    <input value={form.sourceDir} maxLength={1000} placeholder="本地或服务器路径"
+                      className={INPUT_CLS + " mt-1"} onChange={(e) => setForm({ ...form, sourceDir: e.target.value })} />
+                  </label>
+                  <label>仓库地址
+                    <input value={form.repoUrl} maxLength={1000} placeholder="HTTPS 或 SSH 地址，请勿包含密钥"
+                      className={INPUT_CLS + " mt-1"} onChange={(e) => setForm({ ...form, repoUrl: e.target.value })} />
+                  </label>
+                </div>
+                <p className="mt-2 text-xs text-muted">内部信息不随项目复制或导出，也不暂存到浏览器草稿。</p>
+              </fieldset>
 
               <div>
                 <label htmlFor="pm-summary" className="mb-1 block text-sm font-medium text-ink">
@@ -377,8 +428,8 @@ export default function ProjectFormModal({
                     onChange={(e) => setForm({ ...form, status: e.target.value })}
                     className={INPUT_CLS}
                   >
-                    <option value="published">发布</option>
-                    <option value="draft">草稿</option>
+                    <option value="published">{scheduled ? "保留定时上架" : "上架"}</option>
+                    <option value="draft">{hiddenLabel}</option>
                   </select>
                 </div>
               </div>
@@ -462,8 +513,8 @@ export default function ProjectFormModal({
                 {!form.title.trim()
                   ? "请先在「基本信息」填写项目标题"
                   : form.status === "published"
-                    ? "当前状态：已发布（保存后前台可见）"
-                    : "当前状态：草稿（保存后仅管理员可预览）"}
+                    ? scheduled ? `计划上架 ${current.publish_at}` : "保存后上架"
+                    : `保存为${hiddenLabel}，前台不可见`}
               </span>
               <div className="flex gap-3">
                 <button

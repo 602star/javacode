@@ -11,6 +11,12 @@ import {
 
 export type ParsedProject = {
   title: string;
+  sourceName?: string;
+  sourceDir?: string;
+  repoUrl?: string;
+  costCents?: number | null;
+  internalCode?: string;
+  adminNote?: string;
   summary: string;
   cover: string | null;
   tags: string;
@@ -109,6 +115,24 @@ export function parseProjectInput(
   if (title.length > 200)
     return { ok: false, error: "项目标题不能超过 200 个字符" };
 
+  // 旧客户端未提交字段时保留原值，显式提交空字符串则清空。
+  const internalCode = body.internalCode == null ? undefined : String(body.internalCode).trim();
+  const adminNote = body.adminNote == null ? undefined : String(body.adminNote).trim();
+  if (internalCode && internalCode.length > 64)
+    return { ok: false, error: "内部编码不能超过 64 个字符" };
+  if (adminNote && adminNote.length > 2000)
+    return { ok: false, error: "内部备注不能超过 2000 个字符" };
+
+  const sourceName = body.sourceName == null ? undefined : String(body.sourceName).trim();
+  const sourceDir = body.sourceDir == null ? undefined : String(body.sourceDir).trim();
+  const repoUrl = body.repoUrl == null ? undefined : String(body.repoUrl).trim();
+  if ((sourceName?.length ?? 0) > 200 || (sourceDir?.length ?? 0) > 1000 || (repoUrl?.length ?? 0) > 1000)
+    return { ok: false, error: "来源最多 200 字，目录和仓库地址最多 1000 字" };
+  const cost = String(body.cost ?? "").trim();
+  if (cost && !/^\d{1,10}(?:\.\d{1,2})?$/.test(cost))
+    return { ok: false, error: "成本价应为非负金额，最多 10 位整数和 2 位小数" };
+  const costCents = body.cost === undefined ? undefined : cost ? Math.round(Number(cost) * 100) : null;
+
   const galleryRaw = Array.isArray(body.gallery) ? body.gallery : [];
   const gallery = galleryRaw
     .map((g) => imageRefOrNull(g))
@@ -140,6 +164,9 @@ export function parseProjectInput(
     ok: true,
     data: {
       title,
+      sourceName, sourceDir, repoUrl, costCents,
+      internalCode,
+      adminNote,
       summary: String(body.summary ?? "").slice(0, 5000),
       cover: imageRefOrNull(body.cover),
       tags: JSON.stringify(

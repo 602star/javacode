@@ -7,6 +7,7 @@ import { getClientIp } from "@/lib/rate-limit";
 import {
   findProjectMeta,
   purgeProjects,
+  quickEditProject,
   restoreProject,
   setProjectStatus,
   trashProject,
@@ -69,7 +70,7 @@ export async function PATCH(
   const session = guard.session;
 
   const { id } = await params;
-  let body: { status?: unknown; action?: unknown };
+  let body: Record<string, unknown>;
   try {
     body = await req.json();
   } catch {
@@ -91,6 +92,25 @@ export async function PATCH(
     );
     revalidateProject(id);
     return NextResponse.json({ ok: true, restored: true });
+  }
+
+  if (body.action === "quick_edit") {
+    if (!existing || existing.deleted_at) {
+      return NextResponse.json({ error: "项目不存在或已删除" }, { status: 404 });
+    }
+    if (typeof body.price !== "string" || typeof body.internalCode !== "string" || typeof body.adminNote !== "string") {
+      return NextResponse.json({ error: "请提交价格、内部编码和备注" }, { status: 400 });
+    }
+    const price = body.price.trim();
+    const code = body.internalCode.trim();
+    const note = body.adminNote.trim();
+    if (price.length > 32 || code.length > 64 || note.length > 2000) {
+      return NextResponse.json({ error: "价格、内部编码或备注过长" }, { status: 400 });
+    }
+    quickEditProject(id, price, code, note);
+    logAdmin(session, "project.quick_edit", id, existing.title, getClientIp(req));
+    revalidateProject(id);
+    return NextResponse.json({ ok: true });
   }
 
   const nextStatus = body.status;

@@ -183,6 +183,12 @@ export function migrate(db: Database.Database) {
     "delivery_max_downloads INTEGER NOT NULL DEFAULT 0"
   );
   ensureColumn(db, "projects", "demo_url", "demo_url TEXT");
+  ensureColumn(db, "projects", "source_name", "source_name TEXT");
+  ensureColumn(db, "projects", "source_dir", "source_dir TEXT");
+  ensureColumn(db, "projects", "repo_url", "repo_url TEXT");
+  ensureColumn(db, "projects", "cost_cents", "cost_cents INTEGER");
+  ensureColumn(db, "projects", "internal_code", "internal_code TEXT");
+  ensureColumn(db, "projects", "admin_note", "admin_note TEXT");
   ensureColumn(db, "projects", "purchase_url", "purchase_url TEXT");
   ensureColumn(db, "projects", "gallery", "gallery TEXT");
   ensureColumn(
@@ -351,6 +357,47 @@ export function migrate(db: Database.Database) {
   ensureColumn(db, "projects", "publish_at", "publish_at TEXT");
   // 项目软删除时间（进入回收站，彻底清理时才删除磁盘文件）
   ensureColumn(db, "projects", "deleted_at", "deleted_at TEXT");
+  // 记录实际上下架，普通编辑不改变时间。定时上架到点后由查询读取，
+  // 在计划被替换或取消前将已生效的时间存入历史。
+  ensureColumn(db, "projects", "last_listed_at", "last_listed_at TEXT");
+  const addedUnlisted = ensureColumn(db, "projects", "last_unlisted_at", "last_unlisted_at TEXT");
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_admin_logs_target_action ON admin_logs(target, action, id DESC);
+    CREATE TABLE IF NOT EXISTS project_internal_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      username TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_project_internal_logs ON project_internal_logs(project_id, id DESC);
+    CREATE TRIGGER IF NOT EXISTS project_listing_insert AFTER INSERT ON projects
+    WHEN NEW.status = 'published' AND NEW.deleted_at IS NULL
+      AND COALESCE(NEW.publish_at,'') <= datetime('now','localtime')
+    BEGIN
+      UPDATE projects SET last_listed_at = datetime('now','localtime') WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS project_listing_change AFTER UPDATE OF status, publish_at, deleted_at ON projects
+    WHEN NEW.status IS NOT OLD.status OR NEW.publish_at IS NOT OLD.publish_at OR NEW.deleted_at IS NOT OLD.deleted_at
+    BEGIN
+      UPDATE projects SET
+        last_listed_at = CASE
+          WHEN OLD.status = 'published' AND OLD.deleted_at IS NULL
+            AND COALESCE(OLD.publish_at,'') <= datetime('now','localtime')
+            THEN COALESCE(NULLIF(OLD.publish_at,''), OLD.last_listed_at)
+          WHEN NEW.status = 'published' AND NEW.deleted_at IS NULL
+            AND COALESCE(NEW.publish_at,'') <= datetime('now','localtime')
+            THEN datetime('now','localtime')
+          ELSE OLD.last_listed_at END,
+        last_unlisted_at = CASE
+          WHEN OLD.status = 'published' AND OLD.deleted_at IS NULL
+            AND COALESCE(OLD.publish_at,'') <= datetime('now','localtime')
+            AND (NEW.status <> 'published' OR NEW.deleted_at IS NOT NULL OR NEW.publish_at > datetime('now','localtime'))
+            THEN datetime('now','localtime')
+          ELSE OLD.last_unlisted_at END
+      WHERE id = NEW.id;
+    END;
+  `);
   // 限时特价与截止时间（选填，到点自动恢复原价）
   ensureColumn(db, "projects", "promo_price", "promo_price TEXT");
   ensureColumn(db, "projects", "promo_ends_at", "promo_ends_at TEXT");
@@ -535,6 +582,14 @@ export function migrate(db: Database.Database) {
   );
   ensureColumn(db, "admin_logs", "request_id", "request_id TEXT");
 
+  // 仅从旧版明确的单项下架记录补录。新建草稿和取消定时不能推断为下架。
+  if (addedUnlisted) db.exec(`
+    UPDATE projects AS p SET last_unlisted_at = (
+      SELECT created_at FROM admin_logs WHERE target = p.id AND action = 'project.unpublish'
+      AND result = 'success' AND created_at >= p.created_at ORDER BY id DESC LIMIT 1
+    ) WHERE p.status = 'draft' AND p.last_unlisted_at IS NULL AND p.publish_at IS NULL;
+  `);
+
   // —— 迁移：确保至少有一个启用的超管，否则后台会把自己锁在门外 ——
   // 仅当当前没有任何超管时，把最早创建的启用账号提升为超管。
   const hasSuper = (
@@ -593,9 +648,10 @@ function ensureColumn(
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as {
     name: string;
   }[];
-  if (cols.some((c) => c.name === column)) return;
+  if (cols.some((c) => c.name === column)) return false;
   try {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+    return true;
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (!/duplicate column name/i.test(msg)) throw e;
